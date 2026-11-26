@@ -48,6 +48,7 @@ export {
   getCalendarWorkspaceMeta,
   getCalendarWorkspaceConflicts,
   resolveCalendarConflict,
+  getCalendarChanges,
   getCalendarInvitations,
   respondToCalendarInvitation,
   decideCalendarOrganizer,
