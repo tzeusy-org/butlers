@@ -501,6 +501,18 @@ export function useCalendarChanges(since: string, options?: CalendarWorkspaceQue
   });
 }
 
+/** Resolve an overlap by one of its offered options, then re-read the scan and the grid. */
+export function useResolveCalendarConflict() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: resolveCalendarConflict,
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["calendar-conflicts"] });
+      void queryClient.invalidateQueries({ queryKey: ["calendar-workspace"] });
+    },
+  });
+}
+
 /** Keep successful invitation pages on refresh/error; every page retains availability. */
 export function useCalendarInvitations(params: Omit<CalendarInvitationsParams, "cursor">) {
   const busAwareInterval = useBusAwarePollInterval();
