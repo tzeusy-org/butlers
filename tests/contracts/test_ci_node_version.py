@@ -21,10 +21,13 @@ def test_setup_node_pins_one_exact_version():
     required frontend reconcile refuses the run although every test passed.
     """
     versions = {}
+    declared = 0  # Every setup-node use in the source text, whether or not it parses as a step.
     sources = sorted((ROOT / ".github/workflows").glob("*.yml"))
     sources += sorted((ROOT / ".github/actions").glob("*/action.yml"))
     for path in sources:
-        source = yaml.safe_load(path.read_text())
+        text = path.read_text()
+        declared += len(re.findall(r"uses:\s*actions/setup-node@", text))
+        source = yaml.safe_load(text)
         groups = source["jobs"].values() if "jobs" in source else [source.get("runs", {})]
         for job in groups:
             for step in job.get("steps", []):
@@ -35,4 +38,6 @@ def test_setup_node_pins_one_exact_version():
     assert len(versions) == 1, f"setup-node versions differ: {versions}"
     [version] = versions
     assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"node-version {version!r} is not exact"
-    assert len(versions[version]) == 4
+    # No setup-node step may hide from the parsed walk above (the count follows the repo, so a new
+    # job needs no edit here).
+    assert len(versions[version]) == declared

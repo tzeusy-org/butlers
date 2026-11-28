@@ -4,6 +4,8 @@
 import { spawnSync } from "node:child_process";
 
 const DECOY = "src/test/clock-shift-decoy.test.ts";
+// The failure must be this test's own, not a crash or an unrelated nonzero exit.
+const DECOY_TEST = "an unpinned fixture date 30 days ahead is still in the future";
 
 function run(shiftDays) {
   const env = { ...process.env, CLOCK_SHIFT_DECOY: "1" };
@@ -25,6 +27,13 @@ if (real.status !== 0) {
 const shifted = run(60);
 if (shifted.status === 0) {
   console.error("clock-shift guard: the decoy still passed at +60d, so the shift is not applied");
+  process.exit(1);
+}
+if (!shifted.output.includes(DECOY_TEST)) {
+  console.error(
+    `clock-shift guard: the +60d run failed, but not on the decoy test "${DECOY_TEST}"\n` +
+      shifted.output,
+  );
   process.exit(1);
 }
 console.log("clock-shift guard: decoy passes unshifted and fails at +60d");
