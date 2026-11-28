@@ -161,6 +161,29 @@ describe("ConflictRadarBanner", () => {
     expect(onResolve).toHaveBeenCalledTimes(1);
   });
 
+  it("numbers only the options the route accepts: ask_organizer gets no digit", () => {
+    const onResolve = vi.fn();
+    const issue = overlapIssue({
+      issue_digest: "d1",
+      options: [
+        option("ask_organizer", { entry_id: "b" }),
+        option("decline", { entry_id: "b" }),
+        option("keep_both"),
+      ],
+    });
+    render(<ConflictRadarBanner issues={[issue]} available onResolve={onResolve} />);
+    fireEvent.click(screen.getByText("Review"));
+
+    // decline is the first numbered option, keep both the second; the organizer ask has no digit
+    expect(screen.getByRole("button", { name: /Ask the organizer/ }).getAttribute("aria-keyshortcuts")).toBeNull();
+    expect(screen.getByRole("button", { name: /Decline 1:1/ }).getAttribute("aria-keyshortcuts")).toBe("1");
+    expect(screen.getByRole("button", { name: /Keep both/ }).getAttribute("aria-keyshortcuts")).toBe("2");
+    fireEvent.keyDown(window, { key: "1" });
+    expect(onResolve).toHaveBeenLastCalledWith(issue, issue.options?.[1]);
+    fireEvent.keyDown(window, { key: "3" }); // no third numbered option
+    expect(onResolve).toHaveBeenCalledTimes(1);
+  });
+
   it("digit keys do nothing while collapsed, typing, or resolving", () => {
     const onResolve = vi.fn();
     const issue = overlapIssue(OFFERED);

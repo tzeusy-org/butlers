@@ -84,11 +84,6 @@ export function NeedsYouQueue({
   const ids = useMemo(() => queue.items.map((item) => item.id), [queue.items]);
   // A selection whose item left the queue (answered, refetched away) is no selection.
   const selected = queue.items.find((item) => item.id === selectedId) ?? null;
-  const overlapSelected = selected?.kind === "conflict";
-  useEffect(() => {
-    onOverlapSelectedChange?.(overlapSelected);
-    return () => onOverlapSelectedChange?.(false);
-  }, [overlapSelected, onOverlapSelectedChange]);
   const invitationById = useMemo(
     () => new Map(invitations.map((entry) => [entry.entry_id, entry] as const)),
     [invitations],
@@ -103,6 +98,26 @@ export function NeedsYouQueue({
       ),
     [conflicts],
   );
+
+  // What the selected overlap can be resolved with. An overlap the server bound no digest and id
+  // to, one already answered, or one being answered has no resolve keys: a key without an action
+  // is unbound, never a silent no-op.
+  const conflictBinding = useMemo(() => {
+    if (selected?.kind !== "conflict" || !onResolveConflict) return null;
+    const issue = conflictByItemId.get(selected.id);
+    if (!issue) return null;
+    const open =
+      Boolean(issue.issue_digest && issue.pair_id) &&
+      !isResolvingConflict &&
+      !(issue.pair_id && conflictReceipts?.has(issue.pair_id));
+    return open ? { issue, options: supportedOptions(issue) } : null;
+  }, [selected, onResolveConflict, conflictByItemId, isResolvingConflict, conflictReceipts]);
+  // The radar banner gives up its digits only while this queue really binds some.
+  const digitsBound = (conflictBinding?.options.length ?? 0) > 0;
+  useEffect(() => {
+    onOverlapSelectedChange?.(digitsBound);
+    return () => onOverlapSelectedChange?.(false);
+  }, [digitsBound, onOverlapSelectedChange]);
 
   const { respond, receipts } = responses;
   const verbs = useMemo<ListTriageVerb[]>(() => {
@@ -158,34 +173,24 @@ export function NeedsYouQueue({
         },
       );
     }
-    if (selected.kind === "conflict" && onResolveConflict) {
-      const issue = conflictByItemId.get(selected.id);
-      const options = issue ? supportedOptions(issue) : [];
-      // An overlap the server did not bind a digest and id to, one already answered, or one being
-      // answered has no resolve keys: a key without an action is unbound, never a silent no-op.
-      const open =
-        issue !== undefined &&
-        Boolean(issue.issue_digest && issue.pair_id) &&
-        !isResolvingConflict &&
-        !(issue.pair_id && conflictReceipts?.has(issue.pair_id));
-      if (issue && open) {
-        // Only the verb is lowercased in the palette form; the event's own title keeps its case.
-        const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
-        const bind = (key: string, option: ResolutionOption, id: string, text: string) =>
-          list.push({
-            key,
-            description: text,
-            handler: () => onResolveConflict(issue, option),
-            command: { id, label: `Needs you: ${lowerFirst(text)}` },
-          });
-        options.slice(0, 9).forEach((option, index) =>
-          bind(String(index + 1), option, `needs-you-conflict-option-${index + 1}`, optionLabel(issue, option)),
-        );
-        const move = options.find((o) => o.kind === "move_block" || o.kind === "move_own");
-        if (move) bind("m", move, "needs-you-conflict-move", optionLabel(issue, move));
-        const keep = options.find((o) => o.kind === "keep_both");
-        if (keep) bind("x", keep, "needs-you-conflict-dismiss", "Dismiss (keep both)");
-      }
+    if (conflictBinding) {
+      const { issue, options } = conflictBinding;
+      // Only the verb is lowercased in the palette form; the event's own title keeps its case.
+      const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+      const bind = (key: string, option: ResolutionOption, id: string, text: string) =>
+        list.push({
+          key,
+          description: text,
+          handler: () => onResolveConflict?.(issue, option),
+          command: { id, label: `Needs you: ${lowerFirst(text)}` },
+        });
+      options.slice(0, 9).forEach((option, index) =>
+        bind(String(index + 1), option, `needs-you-conflict-option-${index + 1}`, optionLabel(issue, option)),
+      );
+      const move = options.find((o) => o.kind === "move_block" || o.kind === "move_own");
+      if (move) bind("m", move, "needs-you-conflict-move", optionLabel(issue, move));
+      const keep = options.find((o) => o.kind === "keep_both");
+      if (keep) bind("x", keep, "needs-you-conflict-dismiss", "Dismiss (keep both)");
     }
     return list;
   }, [
@@ -196,10 +201,8 @@ export function NeedsYouQueue({
     onOpenEntry,
     onAcceptProposal,
     onDismissProposal,
-    conflictByItemId,
+    conflictBinding,
     onResolveConflict,
-    isResolvingConflict,
-    conflictReceipts,
   ]);
 
   const { hints } = useListTriage({

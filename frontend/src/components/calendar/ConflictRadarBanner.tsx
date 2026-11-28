@@ -19,6 +19,7 @@ import { format, parseISO } from "date-fns";
 
 import type { ConflictIssue, ResolutionOption } from "@/api/types.ts";
 import { FetchingDim } from "@/components/ui/fetching-dim";
+import { supportedOptions } from "@/pages/calendar/use-conflict-resolution";
 import { useRegisterShortcut, type ShortcutBinding } from "@/hooks/use-register-shortcut";
 import { cn } from "@/lib/utils.ts";
 import { optionLabel } from "./conflict-option-label.ts";
@@ -113,6 +114,7 @@ function IssueCard({
   onResolve?: (issue: ConflictIssue, option: ResolutionOption) => void;
   isResolving: boolean;
 }) {
+  const supported = supportedOptions(issue);
   const options = issue.options ?? [];
   return (
     <li
@@ -148,8 +150,11 @@ function IssueCard({
       )}
       {options.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {options.map((option, index) => {
-            const digit = firstShortcut === null ? null : firstShortcut + index;
+          {options.map((option) => {
+            // Digits number the options the route accepts, in order; ask_organizer gets none.
+            const supportedIndex = supported.indexOf(option);
+            const digit =
+              firstShortcut === null || supportedIndex < 0 ? null : firstShortcut + supportedIndex;
             return (
               <button
                 key={option.id}
@@ -190,16 +195,16 @@ export function ConflictRadarBanner({
   const [expanded, setExpanded] = useState(false);
 
   const summary = useMemo(() => summariseByDay(issues), [issues]);
-  // Digits 1-9 act on the first overlap that has options; its siblings carry no shortcuts.
+  // Digits 1-9 act on the first overlap that has options the route accepts; its siblings carry no shortcuts.
   const shortcutIssue = useMemo(
-    () => issues.find((i) => (i.options ?? []).length > 0) ?? null,
+    () => issues.find((i) => supportedOptions(i).length > 0) ?? null,
     [issues],
   );
 
   // The one shared registry owns the editable-field and dialog suspension.
   const shortcuts = useMemo<ShortcutBinding[]>(() => {
     if (!expanded || !shortcutIssue || !onResolve || isResolving || yieldDigits) return [];
-    return (shortcutIssue.options ?? []).slice(0, 9).map((option, index) => ({
+    return supportedOptions(shortcutIssue).slice(0, 9).map((option, index) => ({
       key: String(index + 1),
       display: [String(index + 1)],
       description: `Radar: ${optionLabel(shortcutIssue, option)}`,

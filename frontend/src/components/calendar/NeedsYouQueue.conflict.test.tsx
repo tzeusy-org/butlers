@@ -246,12 +246,52 @@ it("with a Needs-you overlap selected and the radar open, each digit is register
   view([issue()], true);
   const user = userEvent.setup();
   await user.click(screen.getByText("Review"));
-  // Nothing selected in the queue: the radar owns 1-9 (its four options, all numbered).
-  const before = keys.current.filter((k) => /^[1-9]$/.test(k));
-  expect(before).toEqual(["1", "2", "3", "4"]);
+  // Nothing selected in the queue: the radar owns 1-N, numbering only what the route accepts.
+  expect(keys.current.filter((k) => /^[1-9]$/.test(k))).toEqual(["1", "2", "3"]);
   await select(user);
-  const during = keys.current.filter((k) => /^[1-9]$/.test(k));
-  expect(during).toEqual(["1", "2", "3"]); // the queue's, once each
+  expect(keys.current.filter((k) => /^[1-9]$/.test(k))).toEqual(["1", "2", "3"]); // the queue's now
+  expect(new Set(keys.current).size).toBe(keys.current.length);
+  expect(sheet.current.filter((d) => d.startsWith("Radar:"))).toEqual([]);
+});
+
+it("an answered overlap stays selected without keys, so the radar takes its digits back", async () => {
+  answered("parked");
+  view([issue()], true);
+  const user = userEvent.setup();
+  await user.click(screen.getByText("Review"));
+  await select(user);
+  await user.keyboard("m");
+  await act(async () => {});
+  expect(screen.getByText("Move sent for your approval.")).toBeTruthy();
+  expect(keys.current.filter((k) => /^[1-9]$/.test(k))).toEqual(["1", "2", "3"]);
+  expect(sheet.current.filter((d) => d.startsWith("Radar:")).length).toBe(3);
+  expect(new Set(keys.current).size).toBe(keys.current.length);
+});
+
+it("a selected stale-source overlap has no options, so the radar keeps its digits", async () => {
+  const stale = issue({
+    options: [],
+    pair_id: "pair-0",
+    summary: "Standup overlaps planning",
+    events: [
+      {
+        entry_id: "s-1",
+        title: "Standup",
+        start_at: "2026-11-30T09:00:00Z",
+        end_at: "2026-11-30T10:00:00Z",
+        timezone: "UTC",
+        status: "confirmed",
+      },
+    ],
+  });
+  view([stale, issue()], true);
+  const user = userEvent.setup();
+  await user.click(screen.getByText("Review"));
+  await select(user);
+  // The selected queue item is the stale one, not the overlap with options.
+  expect(document.querySelector('[aria-current="true"]')?.textContent).toContain("Standup");
+  expect(keys.current.filter((k) => /^[1-9]$/.test(k))).toEqual(["1", "2", "3"]);
+  expect(sheet.current.filter((d) => d.startsWith("Radar:")).length).toBe(3);
   expect(new Set(keys.current).size).toBe(keys.current.length);
 });
 
