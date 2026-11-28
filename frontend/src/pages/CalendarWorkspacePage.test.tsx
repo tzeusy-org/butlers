@@ -84,7 +84,7 @@ describe("CalendarWorkspacePage", () => {
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
     expect(toast.success).toHaveBeenCalledWith(
-      "Kept both. The radar stays quiet until one of them changes.",
+      "Kept both. This stays quiet until one of them changes.",
     );
   });
 

@@ -2,11 +2,12 @@
 /**
  * Needs-you queue: the overlap verbs (bu-5ii4gj.11.2). 1-9 carry out the nth option the route
  * accepts, m the first move, x keeps both (recorded server-side, so it survives a reload) and leaves
- * a receipt. On this stack the route accepts keep both only: a key for any other kind would be
- * refused with a 422, so none is bound (the mock below refuses them the way the route does).
+ * a receipt. The route accepts the moves, decline, tentative and keep both: a key for any other
+ * kind would be refused with a 422, so none is bound (the mock below refuses it the way the route
+ * does). While an overlap is selected here, the radar banner gives up its own 1-9.
  */
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -17,6 +18,7 @@ import { toast } from "sonner";
 import { ApiError } from "@/api/client";
 import { resolveCalendarConflict } from "@/api/index";
 import type { ConflictIssue, ResolutionOption } from "@/api/types";
+import { ConflictRadarBanner } from "@/components/calendar/ConflictRadarBanner";
 import { NeedsYouQueue } from "@/components/calendar/NeedsYouQueue";
 import { useInvitationResponses } from "@/components/calendar/use-invitation-responses";
 import { ShortcutRegistryProvider, useShortcutHintEntries } from "@/hooks/use-register-shortcut";
@@ -54,7 +56,6 @@ function issue(overrides: Partial<ConflictIssue> = {}): ConflictIssue {
     date: "2026-11-30",
     summary: "Planning overlaps lunch",
     severity: "warning",
-    proposal_ids: [],
     events: [
       {
         entry_id: "c-1",
@@ -104,7 +105,13 @@ function PageKeys() {
 }
 
 /** The queue wired exactly as the page wires it: the real resolution hook over the mocked API. */
-function Queue({ issues }: { issues: ConflictIssue[] }) {
+function Queue({
+  issues,
+  onOverlapSelectedChange,
+}: {
+  issues: ConflictIssue[];
+  onOverlapSelectedChange?: (selected: boolean) => void;
+}) {
   const responses = useInvitationResponses({ entries: [], unavailable: false });
   const resolution = useConflictResolution(WINDOW);
   const queue = buildNeedsYouQueue({
@@ -124,6 +131,7 @@ function Queue({ issues }: { issues: ConflictIssue[] }) {
       onResolveConflict={resolution.resolve}
       isResolvingConflict={resolution.isResolving}
       conflictReceipts={resolution.receipts}
+      onOverlapSelectedChange={onOverlapSelectedChange}
       onMarkChangesSeen={() => {}}
       onOpenEntry={() => {}}
       onAcceptProposal={() => {}}
@@ -132,13 +140,29 @@ function Queue({ issues }: { issues: ConflictIssue[] }) {
   );
 }
 
-function view(issues: ConflictIssue[] = [issue()]) {
+/** The queue and the radar banner wired as the page wires them: the queue says what it selected. */
+function QueueAndRadar({ issues }: { issues: ConflictIssue[] }) {
+  const [overlapSelected, setOverlapSelected] = useState(false);
+  return (
+    <>
+      <ConflictRadarBanner
+        issues={issues}
+        available
+        onResolve={() => {}}
+        yieldDigits={overlapSelected}
+      />
+      <Queue issues={issues} onOverlapSelectedChange={setOverlapSelected} />
+    </>
+  );
+}
+
+function view(issues: ConflictIssue[] = [issue()], withRadar = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const tree = (list: ConflictIssue[]) => (
     <QueryClientProvider client={client}>
       <CommandRegistryProvider>
         <ShortcutRegistryProvider>
-          <Queue issues={list} />
+          {withRadar ? <QueueAndRadar issues={list} /> : <Queue issues={list} />}
           <PageKeys />
           <Reader />
         </ShortcutRegistryProvider>
@@ -157,10 +181,10 @@ const KINDS: Record<string, string> = {
   "o-keep": "keep_both",
 };
 
-/** The route as it is on this stack: keep both only, anything else is a 422. */
+/** The route: every kind but ask_organizer, which is a 422. */
 const answered = (status: string) =>
   vi.mocked(resolveCalendarConflict).mockImplementation((async (body: { option_id: string }) => {
-    if (KINDS[body.option_id] !== "keep_both") throw new ApiError("invalid", "unsupported", 422);
+    if (KINDS[body.option_id] === "ask_organizer") throw new ApiError("invalid", "unsupported", 422);
     return { data: { status, pair_id: "pair-1", option_id: body.option_id }, meta: {} };
   }) as never);
 
@@ -168,7 +192,7 @@ async function select(user: ReturnType<typeof userEvent.setup>) {
   await user.keyboard("j");
 }
 
-it("1 carries out the first SUPPORTED option, bound to the digest and the scan window", async () => {
+it("1 carries out the first supported option, bound to the digest and the scan window", async () => {
   answered("acknowledged");
   view();
   const user = userEvent.setup();
@@ -177,7 +201,7 @@ it("1 carries out the first SUPPORTED option, bound to the digest and the scan w
   expect(resolveCalendarConflict).toHaveBeenCalledTimes(1);
   expect(vi.mocked(resolveCalendarConflict).mock.calls[0][0]).toEqual({
     pair_id: "pair-1",
-    option_id: "o-keep",
+    option_id: "o-move",
     issue_digest: "digest-1",
     ...WINDOW,
   });
@@ -188,10 +212,8 @@ it("digits number the supported options only, so the labels stay contiguous", as
   view();
   const user = userEvent.setup();
   await select(user);
-  expect(keys.current.filter((k) => /^[1-9]$/.test(k))).toEqual(["1"]);
-  await user.keyboard("2");
-  await user.keyboard("3");
-  await user.keyboard("4");
+  expect(keys.current.filter((k) => /^[1-9]$/.test(k))).toEqual(["1", "2", "3"]);
+  await user.keyboard("4"); // ask_organizer would have been the fourth: it is not numbered
   expect(resolveCalendarConflict).not.toHaveBeenCalled();
 });
 
@@ -203,13 +225,34 @@ it("an ask_organizer option gets no key", async () => {
   expect(sheet.current.join(" ")).not.toContain("Ask the organizer");
 });
 
-it("before R3 lands a move option gets no key: m is unbound", async () => {
+it("m carries out the first move option", async () => {
+  answered("parked");
   view([issue({ options: [option("o-own", "move_own"), option("o-keep", "keep_both")] })]);
   const user = userEvent.setup();
   await select(user);
-  expect(keys.current).not.toContain("m");
+  expect(keys.current).toContain("m");
   await user.keyboard("m");
-  expect(resolveCalendarConflict).not.toHaveBeenCalled();
+  expect(vi.mocked(resolveCalendarConflict).mock.calls[0][0]).toMatchObject({ option_id: "o-own" });
+});
+
+it("m is unbound when no move is offered", async () => {
+  view([issue({ options: [option("o-decline", "decline"), option("o-keep", "keep_both")] })]);
+  const user = userEvent.setup();
+  await select(user);
+  expect(keys.current).not.toContain("m");
+});
+
+it("with a Needs-you overlap selected and the radar open, each digit is registered once", async () => {
+  view([issue()], true);
+  const user = userEvent.setup();
+  await user.click(screen.getByText("Review"));
+  // Nothing selected in the queue: the radar owns 1-9 (its four options, all numbered).
+  const before = keys.current.filter((k) => /^[1-9]$/.test(k));
+  expect(before).toEqual(["1", "2", "3", "4"]);
+  await select(user);
+  const during = keys.current.filter((k) => /^[1-9]$/.test(k));
+  expect(during).toEqual(["1", "2", "3"]); // the queue's, once each
+  expect(new Set(keys.current).size).toBe(keys.current.length);
 });
 
 it("x keeps both, records the server's answer as a receipt, and the keys leave with it", async () => {

@@ -170,6 +170,7 @@ export default function CalendarWorkspacePage() {
   });
   const changesCursor = useChangesSeenCursor();
   const changesQuery = useCalendarChanges(changesCursor.since);
+  const [overlapSelected, setOverlapSelected] = useState(false);
   const conflictResolution = useConflictResolution({ start: queryStart, end: queryEnd });
   const needsYou = useNeedsYouQueue({
     invitations: {
@@ -289,6 +290,7 @@ export default function CalendarWorkspacePage() {
         onResolveConflict={conflictResolution.resolve}
         isResolvingConflict={conflictResolution.isResolving}
         conflictReceipts={conflictResolution.receipts}
+        onOverlapSelectedChange={setOverlapSelected}
         onMarkChangesSeen={changesCursor.markSeen}
         onOpenEntry={(entryId, kind) => {
           void selection.openInvitation(entryId, kind === "invitation" ? "Invitation details" : "Event details");
@@ -418,6 +420,7 @@ export default function CalendarWorkspacePage() {
               available={context.conflictsAvailable}
               conflictsQuery={context.conflictsQuery}
               scanWindow={{ start: queryStart, end: queryEnd }}
+              yieldDigits={overlapSelected}
             />
           }
           timeGridRef={timeGridRef}

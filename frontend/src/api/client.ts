@@ -58,8 +58,6 @@ import type {
   ConflictResolveRequest,
   ConflictResolveResponse,
   CalendarChangesResponse,
-  ConflictResolveRequest,
-  ConflictResolveResponse,
   ConflictScanResponse,
   CalendarInvitationsParams,
   CalendarOrganizerDecisionRequest,

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { CalendarInvitationEntry, ConflictIssue, ResolutionOption } from "@/api/types";
 import { optionLabel } from "@/components/calendar/conflict-option-label";
@@ -55,6 +55,8 @@ export interface NeedsYouQueueProps {
   isResolvingConflict?: boolean;
   /** What the server answered for an overlap answered this session, by `pair_id`. */
   conflictReceipts?: ReadonlyMap<string, string>;
+  /** Told whether an overlap is selected, so the radar banner can yield digits 1-9 to it. */
+  onOverlapSelectedChange?: (selected: boolean) => void;
   onMarkChangesSeen: () => void;
   onOpenEntry: (entryId: string, kind: NeedsYouItem["kind"]) => void;
   onAcceptProposal: (proposalId: string) => void;
@@ -72,6 +74,7 @@ export function NeedsYouQueue({
   onResolveConflict,
   isResolvingConflict = false,
   conflictReceipts,
+  onOverlapSelectedChange,
   onMarkChangesSeen,
   onOpenEntry,
   onAcceptProposal,
@@ -81,6 +84,11 @@ export function NeedsYouQueue({
   const ids = useMemo(() => queue.items.map((item) => item.id), [queue.items]);
   // A selection whose item left the queue (answered, refetched away) is no selection.
   const selected = queue.items.find((item) => item.id === selectedId) ?? null;
+  const overlapSelected = selected?.kind === "conflict";
+  useEffect(() => {
+    onOverlapSelectedChange?.(overlapSelected);
+    return () => onOverlapSelectedChange?.(false);
+  }, [overlapSelected, onOverlapSelectedChange]);
   const invitationById = useMemo(
     () => new Map(invitations.map((entry) => [entry.entry_id, entry] as const)),
     [invitations],

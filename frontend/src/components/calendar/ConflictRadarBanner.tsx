@@ -37,6 +37,11 @@ export interface ConflictRadarBannerProps {
   onResolve?: (issue: ConflictIssue, option: ResolutionOption) => void;
   /** Whether a resolve is in flight. */
   isResolving?: boolean;
+  /**
+   * Needs-you owns digits 1-9 while one of its overlaps is selected: the banner binds none and
+   * shows no digit, so each key has one action.
+   */
+  yieldDigits?: boolean;
   className?: string;
 }
 
@@ -179,6 +184,7 @@ export function ConflictRadarBanner({
   error = null,
   onResolve,
   isResolving = false,
+  yieldDigits = false,
   className,
 }: ConflictRadarBannerProps) {
   const [expanded, setExpanded] = useState(false);
@@ -192,14 +198,14 @@ export function ConflictRadarBanner({
 
   // The one shared registry owns the editable-field and dialog suspension.
   const shortcuts = useMemo<ShortcutBinding[]>(() => {
-    if (!expanded || !shortcutIssue || !onResolve || isResolving) return [];
+    if (!expanded || !shortcutIssue || !onResolve || isResolving || yieldDigits) return [];
     return (shortcutIssue.options ?? []).slice(0, 9).map((option, index) => ({
       key: String(index + 1),
       display: [String(index + 1)],
       description: `Radar: ${optionLabel(shortcutIssue, option)}`,
       handler: () => onResolve(shortcutIssue, option),
     }));
-  }, [expanded, shortcutIssue, onResolve, isResolving]);
+  }, [expanded, shortcutIssue, onResolve, isResolving, yieldDigits]);
   useRegisterShortcut(shortcuts);
 
   if (isError) {
@@ -259,7 +265,7 @@ export function ConflictRadarBanner({
             <IssueCard
               key={`${issue.kind}-${issue.date}-${index}`}
               issue={issue}
-              firstShortcut={issue === shortcutIssue ? 1 : null}
+              firstShortcut={issue === shortcutIssue && !yieldDigits ? 1 : null}
               onResolve={onResolve}
               isResolving={isResolving}
             />

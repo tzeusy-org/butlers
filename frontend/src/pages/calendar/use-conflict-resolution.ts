@@ -9,40 +9,25 @@ import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
 import { ApiError } from "@/api/client.ts";
-import type { ConflictIssue, ConflictResolveResponse, ResolutionOption } from "@/api/types.ts";
-import { optionLabel } from "@/components/calendar/conflict-option-label.ts";
+import type { ConflictIssue, ResolutionOption } from "@/api/types.ts";
+import { conflictReceiptText, optionLabel } from "@/components/calendar/conflict-option-label.ts";
 import { useResolveCalendarConflict } from "@/hooks/use-calendar-workspace";
 
 /**
- * The option kinds the resolve route on this stack accepts. A key for any other kind would post
- * a request the server refuses with a 422, so the queue binds none. Widened to the move, decline
- * and tentative kinds when R3 (the route's other kinds) lands underneath.
+ * The option kinds the resolve route accepts: the moves, decline, tentative and keep both. Any
+ * other kind (ask_organizer) would be refused with a 422, so the queue binds no key for it.
  */
-export const SUPPORTED_KINDS: ReadonlySet<ResolutionOption["kind"]> = new Set(["keep_both"]);
+export const SUPPORTED_KINDS: ReadonlySet<ResolutionOption["kind"]> = new Set([
+  "move_block",
+  "move_own",
+  "decline",
+  "tentative",
+  "keep_both",
+]);
 
 /** The offered options the route accepts, in the order offered (digits number these only). */
 export function supportedOptions(issue: ConflictIssue): ResolutionOption[] {
   return (issue.options ?? []).filter((option) => SUPPORTED_KINDS.has(option.kind));
-}
-
-/** What the server answered, in the owner's words. */
-export function conflictReceiptText(result: ConflictResolveResponse): string {
-  switch (result.status) {
-    case "acknowledged":
-    case "already_acknowledged":
-      return "Kept both. This stays quiet until one of them changes.";
-    case "parked":
-      return "Move sent for your approval.";
-    case "responded":
-      if (result.response_outcome === "rejected") {
-        return result.response_reason === "response_approval_expired"
-          ? "That response card expired. Nothing was sent."
-          : "You already rejected this response. Nothing was sent.";
-      }
-      return result.response_outcome === "pending_approval"
-        ? "Response sent for your approval."
-        : "Response recorded on your calendar.";
-  }
 }
 
 export interface ConflictResolution {

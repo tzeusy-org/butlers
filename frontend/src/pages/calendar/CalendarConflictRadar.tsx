@@ -6,11 +6,11 @@
 import { toast } from "sonner";
 
 import { ConflictRadarBanner } from "@/components/calendar/ConflictRadarBanner";
-import { optionLabel } from "@/components/calendar/conflict-option-label.ts";
+import { conflictReceiptText, optionLabel } from "@/components/calendar/conflict-option-label.ts";
 import { ApiError } from "@/api/client.ts";
 import { useResolveCalendarConflict } from "@/hooks/use-calendar-workspace";
 import type { useCalendarConflicts } from "@/hooks/use-calendar-workspace";
-import type { ConflictResolveResponse, ConflictScanResponse } from "@/api/types.ts";
+import type { ConflictScanResponse } from "@/api/types.ts";
 
 interface CalendarConflictRadarProps {
   issues: ConflictScanResponse["issues"];
@@ -18,25 +18,8 @@ interface CalendarConflictRadarProps {
   conflictsQuery: ReturnType<typeof useCalendarConflicts>;
   /** The scanned window: a resolve must name the one its digest was read under. */
   scanWindow: { start: string; end: string };
-}
-
-function outcomeMessage(result: ConflictResolveResponse): string {
-  switch (result.status) {
-    case "acknowledged":
-    case "already_acknowledged":
-      return "Kept both. The radar stays quiet until one of them changes.";
-    case "parked":
-      return "Move sent for your approval.";
-    case "responded":
-      if (result.response_outcome === "rejected") {
-        return result.response_reason === "response_approval_expired"
-          ? "That response card expired. Nothing was sent."
-          : "You already rejected this response. Nothing was sent.";
-      }
-      return result.response_outcome === "pending_approval"
-        ? "Response sent for your approval."
-        : "Response recorded on your calendar.";
-  }
+  /** A Needs-you overlap is selected: the banner gives up digits 1-9 to it. */
+  yieldDigits?: boolean;
 }
 
 export function CalendarConflictRadar({
@@ -44,6 +27,7 @@ export function CalendarConflictRadar({
   available,
   conflictsQuery,
   scanWindow,
+  yieldDigits = false,
 }: CalendarConflictRadarProps) {
   const resolve = useResolveCalendarConflict();
 
@@ -56,6 +40,7 @@ export function CalendarConflictRadar({
       error={conflictsQuery.error instanceof Error ? conflictsQuery.error : null}
       className="mb-2"
       isResolving={resolve.isPending}
+      yieldDigits={yieldDigits}
       onResolve={(issue, option) => {
         const digest = issue.issue_digest;
         const pairId = issue.pair_id;
@@ -71,8 +56,8 @@ export function CalendarConflictRadar({
           {
             onSuccess: (response) =>
               response.data.response_outcome === "rejected"
-                ? toast.info(outcomeMessage(response.data))
-                : toast.success(outcomeMessage(response.data)),
+                ? toast.info(conflictReceiptText(response.data))
+                : toast.success(conflictReceiptText(response.data)),
             onError: (error) =>
               toast.error(
                 error instanceof ApiError && error.status === 409
