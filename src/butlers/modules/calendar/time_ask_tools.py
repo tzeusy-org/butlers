@@ -14,7 +14,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from . import time_asks
+from . import time_ask_sweep, time_asks
 
 if TYPE_CHECKING:
     from . import CalendarModule
@@ -71,3 +71,13 @@ def register_time_ask_tools(
     async def calendar_time_ask_withdraw(ask_id: str, version: int) -> dict[str, Any]:
         """Withdraw an open ask and delete its placed holds (a failed delete stays pending)."""
         return await time_asks.withdraw(module, ask_id=uuid.UUID(ask_id), version=version)
+
+    @_tool("core")
+    async def calendar_time_ask_sweep() -> dict[str, Any]:
+        """Run one expiry, release and lost-detection pass over the time-ask ledger.
+
+        Deterministic: deletes holds of expired or closed asks, marks slots lost, closes an ask the
+        owner booked elsewhere. Reports ``complete=false`` when a read failed, so the caller never
+        treats a partial pass as clean. Sends nothing.
+        """
+        return await time_ask_sweep.sweep(module)

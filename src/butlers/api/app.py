@@ -98,6 +98,10 @@ from butlers.jobs.calendar_sync_deadman import (
     DEFAULT_CALENDAR_DEADMAN_CHECK_INTERVAL_S,
     run_calendar_sync_deadman_loop,
 )
+from butlers.jobs.calendar_time_asks import (
+    DEFAULT_CHECK_INTERVAL_S as DEFAULT_CALENDAR_TIME_ASKS_CHECK_INTERVAL_S,
+)
+from butlers.jobs.calendar_time_asks import run_calendar_time_asks_loop
 from butlers.jobs.capability_health import run_capability_health_loop, writer_dsn
 from butlers.jobs.day_sheet_push import (
     DEFAULT_CHECK_INTERVAL_S as DEFAULT_DAY_SHEET_PUSH_INTERVAL_S,
@@ -229,6 +233,7 @@ async def lifespan(app: FastAPI):
     calendar_overcommitment_task: asyncio.Task | None = None
     calendar_agreement_drift_task: asyncio.Task | None = None
     calendar_rsvp_docket_task: asyncio.Task | None = None
+    calendar_time_asks_task: asyncio.Task | None = None
     day_sheet_push_task: asyncio.Task | None = None
     backup_facts_task: asyncio.Task | None = None
     external_deadman_task: asyncio.Task | None = None
@@ -605,6 +610,32 @@ async def lifespan(app: FastAPI):
         except Exception:
             logger.warning("Failed to start calendar-agreement-drift loop", exc_info=True)
 
+        # Asked for your time (bu-5ii4gj.8 S2): expire and release holds, mark lost slots, and
+        # reconcile the stale-ask owner condition. See butlers.jobs.calendar_time_asks.
+        async def _call_time_ask_tool(butler: str, tool: str, arguments: dict) -> Any:
+            from butlers.api.routers.calendar_workspace import _call_mcp_tool
+
+            return await _call_mcp_tool(get_mcp_manager(), butler, tool, arguments)
+
+        try:
+            calendar_time_asks_task = _track_background_task(
+                supervise_lifespan_loop(
+                    "calendar_time_asks",
+                    lambda: run_calendar_time_asks_loop(
+                        get_db_manager(),
+                        _call_time_ask_tool,
+                        interval_s=DEFAULT_CALENDAR_TIME_ASKS_CHECK_INTERVAL_S,
+                    ),
+                    health=job_health.recorder(
+                        "calendar_time_asks",
+                        "periodic",
+                        DEFAULT_CALENDAR_TIME_ASKS_CHECK_INTERVAL_S,
+                    ),
+                )
+            )
+        except Exception:
+            logger.warning("Failed to start calendar-time-asks loop", exc_info=True)
+
         # Day sheet push (bu-5ii4gj.2 S3): tomorrow's day sheet to the owner, from the same
         # projection the dashboard serves. Dark: each tick is a no-op unless
         # DAY_SHEET_PUSH_ENABLED is set. See butlers.jobs.day_sheet_push.
@@ -743,6 +774,10 @@ async def lifespan(app: FastAPI):
         calendar_rsvp_docket_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await calendar_rsvp_docket_task
+    if calendar_time_asks_task is not None:
+        calendar_time_asks_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await calendar_time_asks_task
     if calendar_agreement_drift_task is not None:
         calendar_agreement_drift_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

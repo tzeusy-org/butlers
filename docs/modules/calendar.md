@@ -912,3 +912,24 @@ butler finds three spread slots, holds them privately and renders the reply from
   `available=false`, shown as "Asks unavailable", never as "nothing waiting".
 - **Page.** A strip beside the day verdict lists open asks (held count, expiry countdown), and the
   week/day grid draws held slots hatched as "Held for <name> n/3". `o` opens the composer.
+
+### The time-ask sweep
+
+`butlers.jobs.calendar_time_asks` (bu-5ii4gj.8 S2) runs in the dashboard API every 10 minutes and
+calls the owner-authority tool `calendar_time_ask_sweep` on the butler that owns the ledger,
+because deleting a hold needs that butler's provider. No model, no message.
+
+- **Expiry and release.** An ask past `hold_expires_at` becomes `expired`. Every placed hold of an
+  ask that is `declined`, `withdrawn`, `booked`, `booked_elsewhere` or `expired` is deleted. A delete
+  the provider refuses leaves the slot `placed` ("release pending") and is retried next pass; a
+  404/410 counts as gone.
+- **Lost slots.** A slot is `lost(now_busy)` when another owner event now overlaps it; its hold is
+  deleted first, and a hold that cannot be deleted is not marked lost, so none is left behind.
+  `owner_deleted` and `owner_moved` are concluded only when the hold's calendar synced after the hold
+  was placed and within the staleness grace; a stale or partial sync concludes nothing.
+- **Booked elsewhere.** A projected event in the ask's window that lists the counterparty's email
+  (`public.entity_info`, type `email`) closes the ask as `booked_elsewhere`.
+- **Owner condition.** When every slot of an offered ask is lost the job raises one
+  `calendar:time_ask_stale` condition for it (ids only) and resolves it on the next complete tick
+  that finds the ask changed. A pass that did not complete (`complete=false`), an unreachable butler
+  or a failed reconcile reconciles nothing and marks the tick incomplete.

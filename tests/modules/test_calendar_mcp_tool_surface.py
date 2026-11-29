@@ -43,6 +43,7 @@ EXPECTED_CALENDAR_TOOLS = frozenset(
         "calendar_sync_status",
         "calendar_time_ask_offer",
         "calendar_time_ask_preview",
+        "calendar_time_ask_sweep",
         "calendar_time_ask_withdraw",
         "calendar_toggle_butler_event",
         "calendar_update_butler_event",
