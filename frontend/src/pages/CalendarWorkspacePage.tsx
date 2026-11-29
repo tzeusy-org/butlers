@@ -133,7 +133,7 @@ export default function CalendarWorkspacePage() {
       .filter((slot) => slot.hold_state === "placed")
       .map((slot) => ({
         key: `${ask.id}-${slot.slot_no}`,
-        label: `Held for ${ask.counterparty_name.split(" ")[0]} ${slot.slot_no}/3`,
+        label: `Held for ${ask.counterparty_name.split(" ")[0]} ${slot.slot_no}/${ask.slots.length}`,
         start_at: slot.start_at,
         end_at: slot.end_at,
       })),

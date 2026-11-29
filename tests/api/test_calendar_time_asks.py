@@ -164,7 +164,12 @@ def test_open_previews_through_the_preview_tool(monkeypatch) -> None:
 
 @pytest.mark.parametrize(
     ("reason", "code"),
-    [("no_contact", 422), ("unresolved_counterparty", 422), ("open_cap", 409)],
+    [
+        ("no_contact", 422),
+        ("unresolved_counterparty", 422),
+        ("open_cap", 409),
+        ("no_slots", 409),
+    ],
 )
 def test_a_refused_ask_answers_with_its_typed_reason(monkeypatch, reason, code) -> None:
     _tool(monkeypatch, {"status": "refused", "reason": reason, "oldest_open": [str(ASK)]})

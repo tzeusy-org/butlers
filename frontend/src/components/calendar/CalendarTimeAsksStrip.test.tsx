@@ -120,11 +120,14 @@ describe("CalendarTimeAsksStrip", () => {
   it("lists each open ask with its held count and the countdown to expiry", () => {
     renderStrip({
       composerOpen: false,
-      page: page([ask(), ask({ id: "ask-9", counterparty_name: "Sam Example", held: 2 })]),
+      page: page([
+        ask(),
+        ask({ id: "ask-9", counterparty_name: "Sam Example", held: 2, slots: [slot(9, 1), slot(11, 2)] }),
+      ]),
     });
     const rows = screen.getAllByTestId("time-ask");
     expect(within(rows[0]).getByTestId("time-ask-held").textContent).toBe("3/3 held");
-    expect(within(rows[1]).getByTestId("time-ask-held").textContent).toBe("2/3 held");
+    expect(within(rows[1]).getByTestId("time-ask-held").textContent).toBe("2/2 held");
     expect(rows[0].textContent).toContain("expires in 2d 3h");
   });
 

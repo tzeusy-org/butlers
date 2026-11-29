@@ -28,7 +28,7 @@ WINDOW = (NOW + timedelta(days=1), NOW + timedelta(days=8))
 
 
 class _Provider(CalendarProvider):
-    """Free/busy that counts the holds it holds, and creates that refuse a duplicate id."""
+    """Free/busy that counts the holds it holds; the provider assigns each event id."""
 
     def __init__(self, busy: list[BusyWindow] | None = None) -> None:
         self.busy = list(busy or [])
@@ -46,10 +46,10 @@ class _Provider(CalendarProvider):
         self.create_attempts += 1
         if self.create_attempts in self.fail_attempts:
             raise CalendarRequestError(status_code=500, message="boom")
-        if payload.event_id in self.events:
-            raise CalendarRequestError(status_code=409, message="duplicate")
-        self.events[payload.event_id] = (calendar_id, payload)
-        return SimpleNamespace(event_id=payload.event_id)
+        assert payload.event_id is None  # nothing is passed to the provider as an event id
+        event_id = f"evt-{len(self.events) + self.create_attempts}"
+        self.events[event_id] = (calendar_id, payload)
+        return SimpleNamespace(event_id=event_id)
 
     async def delete_event(self, *, calendar_id, event_id, send_updates=None, etag=None):
         if self.delete_fails:
@@ -103,6 +103,9 @@ async def _world(db, provider: _Provider | None = None, **config):
     module._config = CalendarConfig(provider="google", timezone="UTC", **config)
     module._provider = provider or _Provider()
     module._resolved_calendar_id = BUTLERS
+    # The test schema lacks later projection columns the availability probe wants; the action log
+    # table the hold idempotency key uses is present.
+    module._projection_tables_available_cache = True
     return pool, module
 
 
@@ -342,3 +345,106 @@ async def test_the_offer_text_names_only_typed_slots() -> None:
         "Hi Priya, I could do 1 hour on Tue 8 Dec, 14:30 UTC or Thu 10 Dec, 09:00 UTC. "
         "Let me know which suits you."
     )
+
+
+async def test_the_offer_text_has_a_one_slot_form() -> None:
+    slots = [{"start_at": "2026-12-08T14:30:00+00:00", "end_at": "x", "timezone": "UTC"}]
+    assert time_asks.render_offer_text("Priya", slots, 30) == (
+        "Hi Priya, I could do 30 minutes on Tue 8 Dec, 14:30 UTC. Does that work for you?"
+    )
+    assert time_asks.hold_title("Priya Example", 1, 2) == "Held · Priya Example (1/2)"
+
+
+async def test_a_hold_is_created_once_per_idempotency_key(db) -> None:
+    provider = _Provider()
+    pool, module = await _world(db, provider)
+    preview = await _preview(module, await _person(pool))
+    await time_asks.offer(
+        module,
+        ask_id=uuid.UUID(preview["ask_id"]),
+        slot_set_digest=preview["slot_set_digest"],
+        version=preview["version"],
+        now=NOW,
+    )
+    ask = await pool.fetchrow("SELECT * FROM calendar_time_asks")
+    slot = await pool.fetchrow("SELECT * FROM calendar_time_ask_slots WHERE slot_no = 1")
+
+    again = await time_asks._place_hold(module, ask, slot, "Priya Example", BUTLERS, 3)
+
+    assert again == ("placed", slot["hold_provider_event_id"])
+    assert provider.create_attempts == 3
+    assert await pool.fetchval("SELECT count(*) FROM calendar_action_log") == 3
+
+
+async def test_an_offer_with_no_slot_is_refused_and_places_nothing(db) -> None:
+    provider = _Provider(busy=[BusyWindow(WINDOW[0] - timedelta(days=1), WINDOW[1])])
+    pool, module = await _world(db, provider)
+    preview = await _preview(module, await _person(pool))
+    assert preview["slots"] == []
+
+    refused = await time_asks.offer(
+        module,
+        ask_id=uuid.UUID(preview["ask_id"]),
+        slot_set_digest="f" * 64,
+        version=preview["version"],
+        now=NOW,
+    )
+
+    assert refused == {"status": "refused", "reason": "no_slots"}
+    assert provider.create_attempts == 0
+
+
+async def test_the_hold_cap_allows_exactly_the_cap_and_refuses_one_more(db) -> None:
+    provider = _Provider()
+    pool, module = await _world(db, provider)
+    module._config = module._config.model_copy(
+        update={"time_asks": module._config.time_asks.model_copy(update={"hold_cap": 3})}
+    )
+    first = await _preview(module, await _person(pool))
+    placed = await time_asks.offer(
+        module,
+        ask_id=uuid.UUID(first["ask_id"]),
+        slot_set_digest=first["slot_set_digest"],
+        version=first["version"],
+        now=NOW,
+    )
+    assert placed["state"] == "offered"  # three placed against a cap of three
+
+    second = await _preview(module, await _person(pool, "Sam Example"))
+    refused = await time_asks.offer(
+        module,
+        ask_id=uuid.UUID(second["ask_id"]),
+        slot_set_digest=second["slot_set_digest"],
+        version=second["version"],
+        now=NOW,
+    )
+
+    assert refused == {"status": "refused", "reason": "hold_cap"}
+    assert len(provider.events) == 3
+
+
+async def test_a_retry_after_the_calendar_changed_is_stale_and_places_nothing(db) -> None:
+    provider = _Provider()
+    pool, module = await _world(db, provider)
+    preview = await _preview(module, await _person(pool))
+    provider.fail_attempts = {2}
+    call = {
+        "ask_id": uuid.UUID(preview["ask_id"]),
+        "slot_set_digest": preview["slot_set_digest"],
+        "version": preview["version"],
+        "now": NOW,
+    }
+    first = await time_asks.offer(module, **call)
+    failed = next(s for s in first["slots"] if s["hold_state"] == "failed")
+    provider.busy.append(
+        BusyWindow(
+            datetime.fromisoformat(failed["start_at"]), datetime.fromisoformat(failed["end_at"])
+        )
+    )
+    attempts = provider.create_attempts
+
+    retry = await time_asks.offer(module, **{**call, "slot_set_digest": first["slot_set_digest"]})
+
+    assert retry["status"] == "stale" and retry["slots"]
+    assert provider.create_attempts == attempts
+    assert await pool.fetchval("SELECT state FROM calendar_time_asks") == "draft"

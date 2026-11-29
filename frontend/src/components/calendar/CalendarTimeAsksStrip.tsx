@@ -30,6 +30,7 @@ const REASON_WORDS: Record<string, string> = {
   open_cap: "Too many asks are open. Withdraw one first.",
   hold_cap: "Too many slots are held. Withdraw an ask first.",
   bad_window: "Pick a window of at most 30 days.",
+  no_slots: "No free time to hold in that window.",
   version_conflict: "This ask changed. Refresh and try again.",
   not_a_draft: "This ask is already offered.",
 };
@@ -148,7 +149,7 @@ function AskRow({
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="font-medium">{item.counterparty_name}</span>
         <span data-testid="time-ask-held" className="font-mono text-[11px] text-[var(--mfg)]">
-          {item.held}/3 held
+          {item.held}/{item.slots.length} held
         </span>
         {item.hold_expires_at ? (
           <span className="font-mono text-[11px] text-[var(--mfg)]">

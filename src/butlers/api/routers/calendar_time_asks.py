@@ -37,7 +37,14 @@ router = APIRouter(
 )
 
 _CURSOR_SCOPE = "calendar-time-asks"
-_CONFLICT_REASONS = {"version_conflict", "not_a_draft", "not_open", "hold_cap", "open_cap"}
+_CONFLICT_REASONS = {
+    "version_conflict",
+    "not_a_draft",
+    "not_open",
+    "hold_cap",
+    "open_cap",
+    "no_slots",
+}
 
 
 class TimeAskSlot(BaseModel):

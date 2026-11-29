@@ -44,20 +44,13 @@ MAX_WINDOW = timedelta(days=30)
 CANDIDATE_LIMIT = 600
 HOLD_PRIVATE_ASK = "butlers_time_ask"
 HOLD_PRIVATE_SLOT = "butlers_time_ask_slot"
+HOLD_ACTION = "time_ask_hold"
 
+ONE_SLOT_TEMPLATE = "Hi {first_name}, I could do {duration} on {slot_1}. Does that work for you?"
 DEFAULT_TEMPLATE = "Hi {first_name}, I could do {duration} on {slots}. Let me know which suits you."
 
 
-def hold_event_id(ask_id: uuid.UUID | str, revision: int, slot_no: int) -> str:
-    """A provider event id that is the same for the same hold: a retried create cannot duplicate.
-
-    Google accepts 5 to 1024 characters of ``a-v`` and ``0-9``; hex digits qualify.
-    """
-    digest = hashlib.sha256(f"timeask:{ask_id}:{revision}:{slot_no}".encode()).hexdigest()
-    return "ta" + digest[:40]
-
-
-def hold_title(display_name: str, slot_no: int, total: int = 3) -> str:
+def hold_title(display_name: str, slot_no: int, total: int) -> str:
     return f"Held · {display_name} ({slot_no}/{total})"
 
 
@@ -76,6 +69,10 @@ def _slot_words(slot: dict[str, str]) -> str:
 def render_offer_text(first_name: str, slots: list[dict[str, str]], duration_minutes: int) -> str:
     """The copy text, rendered from typed slots only: no model text, no counterparty text."""
     words = [_slot_words(slot) for slot in slots]
+    if len(words) == 1:
+        return ONE_SLOT_TEMPLATE.format(
+            first_name=first_name, duration=_duration_words(duration_minutes), slot_1=words[0]
+        )
     joined = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " or " + words[-1]
     return DEFAULT_TEMPLATE.format(
         first_name=first_name, duration=_duration_words(duration_minutes), slots=joined
@@ -141,7 +138,12 @@ async def _compute_offer(
         display_timezone=config.timezone,
         bucket=_bucket(candidates),
     )
-    return {"available": True, "slots": offer.slots, "slot_set_digest": offer.slot_set_digest}
+    return {
+        "available": True,
+        "slots": offer.slots,
+        "slot_set_digest": offer.slot_set_digest,
+        "candidates": found["slots"],
+    }
 
 
 async def _receipt(
@@ -323,14 +325,24 @@ async def preview(
 
 
 async def _place_hold(
-    module: CalendarModule, ask: Any, slot: Any, display_name: str, calendar_id: str
+    module: CalendarModule, ask: Any, slot: Any, display_name: str, calendar_id: str, total: int
 ) -> tuple[str, str | None]:
-    """Create one hold. Returns ``(hold_state, provider_event_id)``; a duplicate id is a success."""
+    """Create one hold. Returns ``(hold_state, provider_event_id)``.
+
+    Idempotent through the module's mutation idempotency key over ask, revision and slot: an
+    applied record is reused and sends no second create. Nothing is passed to the provider as an
+    event id or request id.
+    """
+    request_id = f"{ask['id']}:{slot['offer_revision']}:{slot['slot_no']}"
+    key = module._mutation_idempotency_key(HOLD_ACTION, request_id)
+    recorded = await module._load_projection_action(key)
+    if recorded is not None and recorded[0] == "applied" and recorded[1]:
+        recorded_id = recorded[1].get("provider_event_id")
+        if recorded_id:
+            return "placed", str(recorded_id)
     provider = module._require_provider()
-    event_id = hold_event_id(ask["id"], slot["offer_revision"], slot["slot_no"])
     payload = CalendarEventCreate(
-        event_id=event_id,
-        title=hold_title(display_name, slot["slot_no"]),
+        title=hold_title(display_name, slot["slot_no"], total),
         start_at=slot["start_at"],
         end_at=slot["end_at"],
         timezone=slot["timezone"],
@@ -342,16 +354,56 @@ async def _place_hold(
         },
     )
     try:
-        await provider.create_event(calendar_id=calendar_id, payload=payload)
-    except CalendarRequestError as exc:
-        if exc.status_code != 409:
-            logger.warning("time-ask hold create failed (%s)", exc.status_code)
-            return "failed", None
-        # The same hold already exists: a retried offer, not a second event.
-    except CalendarAuthError:
-        logger.warning("time-ask hold create refused by the provider", exc_info=True)
+        created = await provider.create_event(calendar_id=calendar_id, payload=payload)
+    except (CalendarRequestError, CalendarAuthError) as exc:
+        logger.warning("time-ask hold create failed (%s)", type(exc).__name__)
         return "failed", None
-    return "placed", event_id
+    await module._finalize_workspace_mutation(
+        idempotency_key=key,
+        action_type=HOLD_ACTION,
+        request_id=request_id,
+        action_status="applied",
+        action_payload={"ask_id": str(ask["id"]), "slot_no": slot["slot_no"]},
+        action_result={"provider_event_id": created.event_id, "calendar_id": calendar_id},
+    )
+    return "placed", created.event_id
+
+
+async def _recheck_unplaced(
+    module: CalendarModule, ask: Any, existing: Any, now: datetime
+) -> dict[str, Any] | None:
+    """On a retry, confirm every unplaced slot is still free; never place recorded slots blindly.
+
+    Returns ``None`` when the retry may go on, else the answer to give: ``available=False`` when
+    free/busy cannot be read, or ``stale`` with the new slots when an unplaced slot is taken. The
+    ask's own placed holds are not compared, because they make their own slots busy.
+    """
+    unplaced = [r for r in existing if r["hold_state"] != "placed"]
+    if not unplaced:
+        return None
+    computed = await _compute_offer(
+        module,
+        duration_minutes=ask["duration_minutes"],
+        window_start=ask["window_start"],
+        window_end=ask["window_end"],
+        constraints=_as_dict(ask["constraints"]),
+        now=now,
+    )
+    if not computed["available"]:
+        return {"status": "ok", "available": False, "slots": []}
+    free = {
+        (datetime.fromisoformat(c["start_at"]), datetime.fromisoformat(c["end_at"]))
+        for c in computed["candidates"]
+    }
+    if all((r["start_at"], r["end_at"]) in free for r in unplaced):
+        return None
+    return {
+        "status": "stale",
+        "available": True,
+        "slots": computed["slots"],
+        "slot_set_digest": computed["slot_set_digest"],
+        "version": ask["version"],
+    }
 
 
 async def offer(
@@ -390,6 +442,9 @@ async def offer(
         return _refused("version_conflict")
 
     if resuming and ask["slot_set_digest"] == slot_set_digest:
+        recheck = await _recheck_unplaced(module, ask, existing, now)
+        if recheck is not None:
+            return recheck
         slots = existing
         revision = ask["offer_revision"]
     else:
@@ -403,7 +458,9 @@ async def offer(
         )
         if not computed["available"]:
             return {"status": "ok", "available": False, "slots": []}
-        if computed["slot_set_digest"] != slot_set_digest or not computed["slots"]:
+        if not computed["slots"]:
+            return _refused("no_slots")
+        if computed["slot_set_digest"] != slot_set_digest:
             return {
                 "status": "stale",
                 "available": True,
@@ -457,7 +514,7 @@ async def offer(
     for slot in slots:
         if slot["hold_state"] == "placed":
             continue
-        state, event_id = await _place_hold(module, ask, slot, entity[0], calendar_id)
+        state, event_id = await _place_hold(module, ask, slot, entity[0], calendar_id, len(slots))
         await pool.execute(
             "UPDATE calendar_time_ask_slots SET hold_state = $4, hold_calendar_id = $5,"
             " hold_provider_event_id = $6, updated_at = now()"
