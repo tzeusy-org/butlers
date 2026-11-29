@@ -48,11 +48,13 @@ async def _source(pool, key: str, *, lane: str, role: str) -> str:
     return source_id
 
 
-async def _event(pool, source_id, ref: str, hour: int, metadata: dict) -> None:
+async def _event(
+    pool, source_id, ref: str, hour: int, metadata: dict, status: str = "confirmed"
+) -> None:
     start = NINE + timedelta(hours=hour - 9)
     event_id = await pool.fetchval(
         "INSERT INTO calendar_events (source_id, origin_ref, title, timezone, starts_at, ends_at,"
-        " status, metadata, source_butler) VALUES ($1, $2, $3, 'UTC', $4, $5, 'confirmed',"
+        " status, metadata, source_butler) VALUES ($1, $2, $3, 'UTC', $4, $5, $7,"
         " $6::text::jsonb, 'general') RETURNING id",
         source_id,
         ref,
@@ -60,15 +62,17 @@ async def _event(pool, source_id, ref: str, hour: int, metadata: dict) -> None:
         start,
         start + timedelta(hours=1),
         json.dumps(metadata),
+        status,
     )
     await pool.execute(
         "INSERT INTO calendar_event_instances (event_id, source_id, origin_instance_ref,"
-        " timezone, starts_at, ends_at) VALUES ($1, $2, $3, 'UTC', $4, $5)",
+        " timezone, starts_at, ends_at, status) VALUES ($1, $2, $3, 'UTC', $4, $5, $6)",
         event_id,
         source_id,
         f"{ref}:0",
         start,
         start + timedelta(hours=1),
+        status,
     )
 
 
@@ -101,6 +105,7 @@ async def test_placing_holds_changes_neither_the_conflict_scan_nor_the_day_load(
             f"hold-{slot}",
             hour,
             {"butler_generated": True, "time_ask_id": "00000000-0000-0000-0000-000000000001"},
+            status="tentative",
         )
     after = await _read(manager)
 
@@ -113,6 +118,23 @@ async def test_placing_holds_changes_neither_the_conflict_scan_nor_the_day_load(
     # The hold is drawn by the strip and the hatched block, not listed a second time.
     assert not [r for r in after[2] if (r.origin_ref or "").startswith("hold-")]
     assert len(after[2]) == len(before[2])
+
+
+async def test_a_hold_the_owner_touched_still_shows_in_the_workspace(db) -> None:
+    general = await db("core")
+    owner = await _source(general, "owner", lane="user", role="owner")
+    butlers = await _source(general, "butlers", lane="user", role="butler")
+    ask = {"butler_generated": True, "time_ask_id": "00000000-0000-0000-0000-000000000001"}
+    # Moved to the owner's own calendar, still carrying the id; and turned into a meeting.
+    await _event(general, owner, "moved", 10, ask, status="tentative")
+    await _event(general, butlers, "meeting", 13, {**ask, "attendees": [SELF]}, status="tentative")
+    await _event(general, butlers, "confirmed", 15, ask)
+    await _event(general, butlers, "untouched", 17, ask, status="tentative")
+    manager = db_manager({"general": general}, modules={"general": {"calendar"}})
+    rows = (await _read(manager))[2]
+    shown = {r.origin_ref for r in rows}
+    assert {"moved", "meeting", "confirmed"} <= shown
+    assert "untouched" not in shown
 
 
 async def test_a_missing_ledger_table_reads_as_unavailable_not_a_server_error(db) -> None:

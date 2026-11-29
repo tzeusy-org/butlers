@@ -1158,9 +1158,14 @@ async def query_calendar_workspace(
         "i.starts_at < $2",
         "i.ends_at > $3",
         "COALESCE(i.status, e.status) != 'cancelled'",
-        # A time-ask hold is drawn by the "Asked for your time" strip and the hatched grid block
-        # (bu-5ii4gj.8), so its projected event is not also listed as an ordinary entry.
-        "NOT (e.metadata ? 'time_ask_id')",
+        # An untouched time-ask hold is drawn by the "Asked for your time" strip and the hatched
+        # grid block (bu-5ii4gj.8), so it is not also listed as an ordinary entry. Only a
+        # tentative, attendee-free event on a Butlers-role calendar is hidden: a hold the owner
+        # moved to another calendar, or turned into a meeting, is the owner's event and shows.
+        "NOT (e.metadata ? 'time_ask_id' AND s.time_role = 'butler'"
+        " AND COALESCE(i.status, e.status) = 'tentative'"
+        " AND COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(e.metadata->'attendees') = 'array'"
+        " THEN e.metadata->'attendees' END), 0) = 0)",
     ]
     args: list[Any] = [view, end, start]
     idx = 4

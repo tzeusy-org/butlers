@@ -37,6 +37,17 @@ _SLOTS = "calendar_time_ask_slots"
 _EVENTS = "calendar_time_ask_events"
 _GUARD_FN = "calendar_time_ask_events_append_only"
 
+_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('butlers:core_391:time_asks', 0))"
+# Per-schema tables are owned by the database owner; a bootstrap role that is a member of it
+# must create and drop them as that owner (same block as core_390).
+_ASSUME_OWNER = """DO $$ DECLARE db_owner name; BEGIN
+    SELECT pg_get_userbyid(datdba) INTO STRICT db_owner FROM pg_database
+        WHERE datname = current_database();
+    IF db_owner <> current_user AND pg_has_role(current_user, db_owner, 'MEMBER') THEN
+        EXECUTE format('SET LOCAL ROLE %I', db_owner);
+    END IF;
+END $$"""
+
 _STATES = (
     "draft",
     "offered",
@@ -56,6 +67,8 @@ def _quoted(values: tuple[str, ...]) -> str:
 
 
 def upgrade() -> None:
+    op.execute(_LOCK)
+    op.execute(_ASSUME_OWNER)
     op.execute(
         f"""
         CREATE TABLE IF NOT EXISTS {_ASKS} (
@@ -196,11 +209,15 @@ def upgrade() -> None:
         FOR EACH ROW EXECUTE FUNCTION {_GUARD_FN}()
         """
     )
+    op.execute("RESET ROLE")
 
 
 def downgrade() -> None:
+    op.execute(_LOCK)
+    op.execute(_ASSUME_OWNER)
     op.execute(f"DROP TRIGGER IF EXISTS trg_{_EVENTS}_append_only ON {_EVENTS}")
     op.execute(f"DROP FUNCTION IF EXISTS {_GUARD_FN}()")
     op.execute(f"DROP TABLE IF EXISTS {_EVENTS}")
     op.execute(f"DROP TABLE IF EXISTS {_SLOTS}")
     op.execute(f"DROP TABLE IF EXISTS {_ASKS}")
+    op.execute("RESET ROLE")
