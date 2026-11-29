@@ -94,6 +94,9 @@ _EXCUSED: set[tuple[str, str]] = {
     # themselves excused, and a merge repoints it, so a placeholder is never pinned by it.
     ("encounters", "entity_id"),
     ("cost_claims", "counterparty_entity_id"),
+    # The time-ask ledger is history; the writer resolves the entity (an owner-known, contactable
+    # one) before any row, and the reap's soft-delete keeps the id. No FK by design.
+    ("calendar_time_asks", "counterparty_entity_id"),
     ("google_accounts", "entity_id"),
     ("steam_accounts", "entity_id"),
     ("credentials", "entity_id"),
