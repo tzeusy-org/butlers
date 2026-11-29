@@ -6,26 +6,40 @@ ID: REQ-calendar-invite-await-001
 Source: bu-5ii4gj.8.1 (Invite-and-await)
 Scope: v1-mandatory
 
-A committed calendar create or update effect of a goal SHALL record, beside the effect row, the
-attendees the call named after recipient resolution and the provider event it produced. A record row
-SHALL carry the effect id, the `attendee_ref` (the resolved entity id, never an address), a
-`resource` flag for a room or equipment calendar, and the provider event reference from the effect's
-receipt. An attendee that resolves to no entity SHALL NOT be recorded and SHALL NOT be waitable. The
-event reference is an internal column: no tool result, label, prompt or owner card SHALL expose it. A row SHALL be written once, in the
-transaction that commits the effect, and SHALL never change. No column SHALL hold an address, a
-display name, an attendee comment or any other third-party text. An effect that is not a calendar
-create or update, or that named no attendee, SHALL record nothing.
+A committed calendar create or update effect of a goal SHALL record, beside the effect row, one row
+per attendee the call named, and the provider event it produced. A row SHALL carry the effect id, the
+`attendee_index` (the zero-based position in the attendee list the lead itself passed), an
+`attendee_digest`, and the provider event reference from the effect's receipt. The digest SHALL be a
+keyed HMAC-SHA256 over `invite-attendee:` + effect id + `:` + the lower-cased address, under a key
+resolved from the shared credential store as `connectors/owner_outbound_events.py` resolves its dedup
+key (bu-szrvwu): `env_fallback=False`, never printed, fail closed. With no key nothing SHALL be
+recorded, so no attendee is waitable. No row SHALL hold an address, a display name, a comment or an
+entity id; the broker SHALL NOT resolve a third party to an entity. A room or equipment address (a
+`resource.calendar.google.com` address) SHALL NOT be recorded. The event reference is an internal
+column that no tool result, label, prompt or owner card exposes. A row SHALL be written once, in the
+transaction that commits the effect, and never change. An effect that is not a calendar create or
+update, or that named no attendee, SHALL record nothing.
 
 #### Scenario: A committed invite records its attendee
 
 - **WHEN** a goal's calendar create with one attendee commits
-- **THEN** one record row names the effect, that attendee's opaque ref and the created event
-- **AND** it holds no address or name
+- **THEN** one row names the effect, index 0, a keyed digest and the created event
+- **AND** it holds no address, name or entity id
 
-#### Scenario: A resource attendee is flagged
+#### Scenario: A room is never recorded
 
-- **WHEN** the attendee is a room or equipment calendar
-- **THEN** its row carries the `resource` flag
+- **WHEN** an attendee is a room or equipment calendar
+- **THEN** no row exists for it and a wait naming its index is refused `resource`
+
+#### Scenario: No key records nothing
+
+- **WHEN** the digest key is not provisioned
+- **THEN** the effect commits and records no attendee
+
+#### Scenario: The digest is not reversible from a known address list
+
+- **WHEN** an attacker holds the stored digest and a list of candidate addresses but not the key
+- **THEN** no candidate can be confirmed
 
 ### Requirement: Effect Echo From Explicit Responses
 
@@ -33,33 +47,45 @@ ID: REQ-calendar-invite-await-002
 Source: bu-5ii4gj.8.1 (Invite-and-await)
 Scope: v1-mandatory
 
-The calendar domain SHALL report a typed `effect_echo` for each recorded attendee of a goal's
-effect, derived from the projection's attendee `response_status` only when that status is
-**explicit**: the provider sent it as a response, as the existing explicit-versus-default flag
-distinguishes. A default `needsAction` SHALL never produce an echo. An echo SHALL carry the
-`effect_id`, the `attendee_ref`, a `revision`, and one value of the closed set `accepted`,
-`declined`, `tentative` or `cancelled` (the event was deleted or the attendee removed). The
-`revision` SHALL increase by one each time the explicit value for that `(effect_id, attendee_ref)`
-changes, and an echo SHALL be keyed by `(effect_id, attendee_ref, revision)`, so a redelivery is the
-same echo. An echo SHALL carry no comment, no address and no other text. A `resource` attendee
-SHALL never produce an echo. The goal ledger SHALL keep the current echo per
-`(effect_id, attendee_ref)`, not a log.
+The calendar domain SHALL answer, read-only and ids-and-enums-only, the current state of each
+recorded attendee of a goal's effect, matched by recomputing the same keyed digest over the projected
+event's attendees. The answer for an attendee SHALL be one of `accepted`, `declined`, `tentative`
+(only when the provider sent it as an explicit response, as the explicit-versus-default flag
+distinguishes), `cancelled` (the event was deleted), `needs_action` (present, default), or nothing
+(the event is not projected yet). The goal ledger SHALL keep, per `(effect_id, attendee_index)`, the
+current echo `(value, revision)` in `switchboard.effect_echoes`, which is where the producer persists,
+so the revision stays monotonic across restarts and resyncs. The ledger SHALL advance the revision by
+one when the answer changes between explicit values, and SHALL set the closed value `reset`, also one
+revision up, when an explicit value is followed by `needs_action` (a move or re-invite reset the
+answer). `reset` SHALL never be true for any leaf. A `needs_action` with no prior explicit value
+SHALL produce no echo. An echo SHALL carry no comment, address or other text. The domain reader
+SHALL read ids and enum values only.
 
 #### Scenario: An explicit accept is echoed once
 
 - **WHEN** the projection shows the attendee's explicit `accepted`
-- **THEN** one echo `accepted` at revision 1 exists for the effect and attendee
-- **AND** projecting the same value again changes nothing
+- **THEN** one echo `accepted` at revision 1 exists and re-reading it changes nothing
 
 #### Scenario: A default needs-action is never echoed
 
-- **WHEN** the attendee's status is the provider's default `needsAction`
+- **WHEN** the status is the provider's default `needsAction` and no explicit value preceded it
 - **THEN** no echo exists
 
 #### Scenario: A flipped response is a new revision
 
-- **WHEN** an explicit `accepted` later becomes an explicit `declined`
-- **THEN** the echo for that attendee is `declined` at revision 2
+- **WHEN** an explicit `accepted` becomes an explicit `declined`
+- **THEN** the echo is `declined` at revision 2
+
+#### Scenario: E1, a stale accept after a move does not count
+
+- **WHEN** an explicit `accepted` at revision 1 is followed by `needs_action` after the event moved
+- **THEN** the echo is `reset` at revision 2 and an accepted leaf is false
+- **AND** a later explicit `accepted` is revision 3 and fires
+
+#### Scenario: E2, the revision survives a restart
+
+- **WHEN** the feed restarts and re-reads the same explicit value
+- **THEN** the stored revision is unchanged and no new event is produced
 
 #### Scenario: A deleted event is cancelled
 
@@ -72,24 +98,27 @@ ID: REQ-calendar-invite-await-003
 Source: bu-5ii4gj.8.1 (Invite-and-await)
 Scope: v1-mandatory
 
-The closed predicate language SHALL gain the leaf `attendee_response {effect_id, attendee_ref,
-response_in}`, where `effect_id` is a canonical UUID, `attendee_ref` is an opaque ref as recorded,
-and `response_in` is a non-empty subset of `accepted`, `declined`, `tentative` and `cancelled` without
-repeats. The leaf SHALL count toward the existing depth, leaf and size bounds. It SHALL be a
-goal-own leaf, needing no approval, and its source SHALL be a new goal source for effect echoes. The
-three validators of the language (`conditions/predicate.py`, `perception_private.valid_predicate` in
-`scripts/init-db.sql`, and the core migration that replaces the `core_322` function) SHALL accept and
-refuse the same predicates, proven by a contract test over one shared case table that runs each
-case through the Python and the SQL validator in both directions.
+The closed predicate language SHALL gain the leaf `attendee_response {effect_id, attendee_index,
+response_in}`, where `effect_id` is a canonical UUID, `attendee_index` is an integer from 0 to 49,
+and `response_in` is a non-empty subset of `accepted`, `declined`, `tentative` and `cancelled`
+without repeats. The leaf carries no revision: the revision it is armed against lives in the
+generation's registration cursor and instance, so the leaf stays immutable across generations (S2.2).
+The leaf SHALL count toward the existing depth, leaf and size bounds, SHALL be a goal-own leaf needing
+no approval, and its source SHALL be a new goal source for effect echoes. The three validators of the
+language (`conditions/predicate.py`, `perception_private.valid_predicate` in `scripts/init-db.sql`,
+and a new core migration that replaces the `core_322` function) SHALL accept and refuse the same
+predicates, proven by a contract test over one shared case table run through the Python and the SQL
+validator in both directions. The label of an echo SHALL name "attendee #n of effect X", never a
+person.
 
 #### Scenario: A well-formed leaf is accepted
 
 - **WHEN** a predicate holds one `attendee_response` leaf with `response_in = [accepted]`
 - **THEN** all three validators accept it
 
-#### Scenario: An unknown value is refused
+#### Scenario: An unknown value or a revision field is refused
 
-- **WHEN** `response_in` holds a value outside the four
+- **WHEN** `response_in` holds a value outside the four, or the leaf carries a `revision`
 - **THEN** all three validators refuse it
 
 ### Requirement: Registration Checks Name Only The Goal's Own Invite
@@ -100,27 +129,27 @@ Scope: v1-mandatory
 
 `goal__wait_until` SHALL refuse with reason `resource`, recording nothing, a predicate with an
 `attendee_response` leaf whose `effect_id` is not a committed calendar create or update effect of
-this goal, whose `attendee_ref` is not one of that effect's recorded attendees, or whose attendee is a
-`resource` attendee. A child SHALL be refused `capability`, as for every wait. The grant and the
-registration snapshot SHALL be derived from the goal's ledger rows, never from the model: the leaves
-a wait may name are the goal's own recorded invites and attendees. A response already echoed when the
-wait is registered SHALL count in the registration snapshot, so an accept that arrived first fires at
-registration.
+this goal, or whose `attendee_index` is not one of that effect's recorded attendees (which excludes a
+room). A child SHALL be refused `capability`, as for every wait. Registration SHALL add `cancelled`
+to the fire set of every such leaf, whatever the model named. The grant and the registration
+snapshot SHALL be derived from the goal's ledger rows, never from the model. A response already
+echoed when the wait is registered SHALL count in the registration snapshot, and the revision it was
+armed against SHALL be stored in the instance cursor.
 
 #### Scenario: A foreign effect is refused
 
 - **WHEN** a leaf names another goal's invite effect
 - **THEN** the call is refused `resource` and nothing is recorded
 
-#### Scenario: A foreign attendee is refused
+#### Scenario: An unrecorded attendee or a room is refused
 
-- **WHEN** a leaf names an attendee the effect did not invite
+- **WHEN** a leaf names an index the effect did not record
 - **THEN** the call is refused `resource`
 
-#### Scenario: A resource attendee is refused
+#### Scenario: Cancelled is always in the fire set
 
-- **WHEN** a leaf names a room attendee
-- **THEN** the call is refused `resource`
+- **WHEN** a wait names only `accepted`
+- **THEN** the stored leaf's fire set also holds `cancelled`
 
 ### Requirement: Echo Feed And Wake Label
 
@@ -161,24 +190,43 @@ ID: REQ-calendar-invite-await-006
 Source: bu-5ii4gj.8.1 (Invite-and-await)
 Scope: v1-mandatory
 
-A wait whose predicate names an accept-only `attendee_response` leaf as its settle leaf SHALL, when
-that leaf is the only true leaf of the fire, complete the goal deterministically through the settle
-resolve and SHALL launch no model session. The recorded outcome SHALL be `completed` from a fixed
-template carrying identifiers only, and its evidence SHALL cite the create effect and the echo
-revision. A fire in which any other leaf is true SHALL wake a lead as an ordinary conditions wait
-does. The settle path SHALL record the echo it relied on, so a later reader can tell which revision
-closed the goal.
+`goal__wait_until` MAY be registered with a settle marker `settle_reply_effect_id`, stored as an
+envelope flag that is immutable across generations and is not part of the AST. Registration SHALL
+accept the marker only when the goal already has a committed owner-delivered reply effect with that
+id, and only for a predicate that holds an accept-only `attendee_response` leaf; otherwise the call
+is refused `resource`, and the lead is woken by an accept as for any wait. When the accept leaf is the
+only true leaf of the fire AND the goal has no unsettled effect and no open decision (D11
+`_UNSETTLED`), the fire SHALL resolve through the settle path, completing the goal deterministically
+with no model launch; the outcome SHALL be the fixed `completed` template carrying ids only, bound to
+the registering lead's invocation, citing the reply effect, the create effect and the echo revision.
+When another leaf is true, or the precondition fails, the fire SHALL wake a lead. The wake label SHALL
+join the label of every true echo leaf, including when another source (such as the `at` deadline)
+triggered the fire. The settle path SHALL record the echo revision it relied on.
 
 #### Scenario: Accept settles the goal
 
-- **WHEN** a goal waits on its invite's `accepted` and the attendee explicitly accepts
-- **THEN** the goal completes with no lead launched
-- **AND** its outcome cites the effect and the echo revision
+- **WHEN** a goal with a committed reply effect waits with the marker and the attendee accepts
+- **THEN** the goal completes with no lead launched and its outcome cites the effects and revision
+
+#### Scenario: No committed reply effect, no settle
+
+- **WHEN** the marker names an effect that is not a committed owner-delivered reply of this goal
+- **THEN** registration is refused `resource`
+
+#### Scenario: An unsettled effect wakes instead
+
+- **WHEN** the accept is the only true leaf but an effect is still dispatched or a decision is open
+- **THEN** a lead is woken, not settled
 
 #### Scenario: Another true leaf wakes a lead
 
 - **WHEN** the accept and a deadline leaf are both true in one fire
-- **THEN** a lead is woken rather than the goal being settled silently
+- **THEN** a lead is woken with a label joining the accept leaf's label
+
+#### Scenario: The marker survives the next generation
+
+- **WHEN** `goal__wait_again` arms the next generation
+- **THEN** the same marker applies and the predicate carries no marker field
 
 ### Requirement: Decline, Tentative, Deadline And Cancellation
 
@@ -189,9 +237,9 @@ Scope: v1-mandatory
 A `declined` echo SHALL wake one exposed lead when the wait names it; that lead may read free time,
 and any move that names an attendee parks for the owner. A `tentative` echo SHALL fire only a wait
 that names it, and by default a wait keeps waiting through it. A wait with no response by its
-deadline SHALL expire and wake the lead once, as every wait does. A `cancelled` echo (the owner
-deleted the event) SHALL be reported to the goal as a fire when the wait names it and otherwise
-SHALL end the goal honestly rather than leave it waiting on an event that no longer exists.
+deadline SHALL expire and wake the lead once, as every wait does. A `cancelled` echo SHALL be in the
+fire set of every attendee leaf (REQ-004), so a deletion is an ordinary fire that wakes one lead;
+there is no implicit "goal ends" rule.
 
 #### Scenario: Tentative keeps waiting by default
 
@@ -203,10 +251,10 @@ SHALL end the goal honestly rather than leave it waiting on an event that no lon
 - **WHEN** the deadline passes with no explicit response
 - **THEN** the envelope expires and the lead wakes once
 
-#### Scenario: A deleted event ends the goal honestly
+#### Scenario: A deleted event wakes one lead
 
-- **WHEN** the owner deletes the invited event while the goal waits and no leaf names `cancelled`
-- **THEN** the goal ends with a recorded reason and does not wait forever
+- **WHEN** the owner deletes the invited event while the goal waits and the wait named only `accepted`
+- **THEN** exactly one lead wakes on the `cancelled` fire
 
 ### Requirement: A Response Can Flip
 
@@ -214,11 +262,14 @@ ID: REQ-calendar-invite-await-008
 Source: bu-5ii4gj.8.1 (Invite-and-await)
 Scope: v1-mandatory
 
-Unlike a decision or a settled effect, an RSVP can change. The leaf SHALL bind the echo **revision**
-it was registered against, and `goal__wait_again` SHALL arm the next generation against the next
-revision, so an old value fed again never fires a new wake. When an `accepted` response flips to
-`declined` after the goal settled on it, the system SHALL raise a new owner-visible condition
-naming the goal and the effect (ids only) and SHALL NOT reopen the goal or send anything.
+Unlike a decision or a settled effect, an RSVP can change. The revision a wait is armed against SHALL
+live in the generation's registration cursor and instance, not in the leaf, and `goal__wait_again`
+SHALL arm the next generation against the next revision, so an old value fed again never fires a new
+wake. The producer SHALL keep reading the recorded attendees of goals that already settled, until the
+event's end. When an `accepted` response then flips to `declined`, `tentative` or `reset`, the system
+SHALL raise one owner condition `calendar:invite_answer_changed`, carrying ids only (goal, effect,
+attendee index, closed value), resolved at the event's end or on owner acknowledgement, and SHALL NOT
+reopen the goal or send anything.
 
 #### Scenario: An old revision cannot wake the next generation
 
@@ -228,7 +279,12 @@ naming the goal and the effect (ids only) and SHALL NOT reopen the goal or send 
 #### Scenario: A flip after settle is shown, not acted on
 
 - **WHEN** an accepted response becomes declined after the goal completed
-- **THEN** the owner sees one new condition and the goal stays completed
+- **THEN** the owner sees one `calendar:invite_answer_changed` condition and the goal stays completed
+
+#### Scenario: The condition resolves
+
+- **WHEN** the event ends or the owner acknowledges
+- **THEN** the condition is resolved
 
 ### Requirement: Stop And Content Boundary
 

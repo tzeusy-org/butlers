@@ -1735,6 +1735,8 @@ hard-cutover gates or alter the private-custody boundary.
 | 2026-10-24T14:30Z, `bu-u5euwb.22` = A | A goal invocation's environment may also hold adapter-owned, non-secret pointers to files staged inside its own sandbox; secrets stay limited to the staged model credential (beside the MCP config D3 already admits). | D3 admits adapter-owned file pointers and `REQ-core-spawner-010` follows. Text only: each adapter still proves D3 eligibility per runtime and model tuple, and runtime activation stays a separate authorization. |
 | 2026-11-04, owner (RFC 0039 OD2 to OD4, OD8) | Accepts the doctrine change for a public read surface: one deterministic MCP server for the owner's outside AI clients over a replicated projection, with `propose_fact` applied only after the owner's approval and no LLM on the request path. | D5 states the surface admits no goal; D6 stamps applied proposals `third_party` with `external_mcp` fact provenance; D7 places the surface outside the broker and lets non-goal domain jobs park; D13 keeps standing rules off the importer's actions. No new decision number and no new goal origin. Adds `REQ-capability-authorization-022` and `-023`, adopted through the same conformance review. |
 | 2026-11-22T13:17Z, `bu-6qaju2.6` (`d20-live-link-sanitising` = C, `d20-live-search-trigger` = A, `d20-exact-text-read` = B) | Every citation link keeps its full recorded address, cached or live, with its destination host shown beside each live link. An exposed goal may mark a search "ask the owner for live"; the owner approves each one, single-use and pinned to the exact question, and a declined, expired or Stopped request runs nothing with no cached fallback. The owner waived the exact-text read and the separate queue approval for this amendment only. | D20 Amendment 1 is adopted through independent conformance review. Adds `REQ-capability-authorization-025`; probes share the D20 caps with no new spend; approval expiry is the existing 48-hour goal-approval lifetime; citation handles go inert after Stop. |
+| 2026-11-29, owner in the live coordinator session (`bu-5ii4gj.8.1`) | Asked "can an RSVP to the goal's own invite wake or settle the goal?" and answered yes (wake+settle): a closed-enum RSVP on the goal's own invite may wake the goal (exposed) and settle it deterministically on accept. | S4 gains the `attendee_response` leaf and the settle marker; the echo is a trusted third-party-valued source, closed-enum only, exposed on wake. Conforming text under the recorded decision (owner rule, 2026-10-21); nothing is live before `bu-dhloi1.305` PR5. |
+
 
 ## Proposed shared switch and M7 interfaces (2026-10-24)
 
@@ -2202,6 +2204,17 @@ arbitrary SQL, implicit subscribers or model evaluation. Unknown tags, fields,
 state values, undeclared sources, excessive depth/size (8KiB canonical JSON)
 or a grant/source mismatch refuse before registration. Referenced decision,
 inbox and effect identities must belong to the bound goal/subject.
+
+Amendment (2026-11-29 owner decision, `bu-5ii4gj.8.1`): the language gains the
+leaf `attendee_response(effect_id,attendee_index,response_in)`. Its source is
+the trusted echo of the explicit RSVP of an attendee of the goal's own calendar
+invite, a third-party-valued source admitted only as a closed enum
+(`accepted`, `declined`, `tentative`, `cancelled`); `cancelled` is always in its
+fire set. A wait may carry an envelope-level settle marker naming a committed
+owner-delivered reply effect of the goal; when the accept leaf alone is true and
+no effect or decision is unsettled the fire resolves through the settle path
+with no model launch, otherwise it wakes a lead whose label joins every true
+echo leaf's label. See `calendar-invite-await`.
 
 An instance stores id, canonical predicate/digest, goal/envelope ref, immutable
 source set and grant digest, finite expiry, cursor, generation, current result

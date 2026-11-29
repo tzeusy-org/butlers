@@ -37,11 +37,11 @@ calling `feed_conditions` directly. Nothing here depends on the RFC 0038 switch 
   *explicit* response to the invite a goal sent: an enum value, never an attendee comment or any
   text, keyed by `(effect_id, attendee_ref, revision)`.
 - **An effect-attendee record**, `switchboard.effect_attendees`, in the switchboard migration
-  chain. A committed calendar create or update effect records the attendees it resolved, as
-  entity ids only, and the provider event reference from the receipt. Today `switchboard.effects`
-  keeps only an argument digest, a receipt reference and one recipient, so an effect cannot be tied
-  to an attendee or an event. An attendee that resolves to no entity is not recorded and cannot be
-  waited on.
+  chain. A committed calendar create or update effect records its attendees by position
+  (`attendee_index`) and a keyed HMAC digest (the `owner_outbound_events` precedent, bu-szrvwu), and
+  the provider event reference from the receipt. No address, name or entity id is stored, the broker
+  resolves no third party, and a room is never recorded. Today `switchboard.effects` keeps only an
+  argument digest, a receipt reference and one recipient.
 - **An `attendee_response` leaf** in the closed predicate language, with registration checks (this
   goal's own effect, one of that effect's own attendees, no resource attendee) and a matching
   change to the two other validators that mirror the language.
