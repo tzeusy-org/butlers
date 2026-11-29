@@ -129,7 +129,8 @@ export default function CalendarWorkspacePage() {
   const withdrawTimeAsk = useWithdrawTimeAsk();
   const [timeAskComposerOpen, setTimeAskComposerOpen] = useState(false);
   // No data (loading or failed) means no hold overlays; the strip shows the degraded note.
-  const timeAskItems = timeAsksQuery.isError || !timeAsksQuery.data ? [] : timeAsksQuery.data.items;
+  const timeAskPage = timeAsksQuery.isError ? undefined : timeAsksQuery.data;
+  const timeAskItems = Array.isArray(timeAskPage?.items) ? timeAskPage.items : [];
   const timeAskHolds = timeAskItems.flatMap((ask) =>
     ask.slots
       .filter((slot) => slot.hold_state === "placed")

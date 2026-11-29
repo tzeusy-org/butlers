@@ -17,7 +17,13 @@ from butlers.core.temporal.calendar_provenance import is_explicit_butler_generat
 from butlers.modules.calendar import CalendarModule, time_asks
 from butlers.modules.calendar.errors import CalendarAuthError, CalendarRequestError
 from butlers.modules.calendar.google_mapping import _build_google_event_body
-from butlers.modules.calendar.models import BusyWindow, CalendarConfig, CalendarEvent
+from butlers.modules.calendar.models import (
+    AttendeeInfo,
+    BusyWindow,
+    CalendarConfig,
+    CalendarEvent,
+    EventStatus,
+)
 from butlers.modules.calendar.provider import CalendarProvider
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
@@ -42,6 +48,7 @@ class _Provider(CalendarProvider):
         self.list_error: Exception | None = None
         self.list_cap: int | None = None
         self.fail_after_create: set[int] = set()
+        self.touched: dict[str, dict[str, Any]] = {}
 
     @property
     def name(self) -> str:
@@ -76,24 +83,35 @@ class _Provider(CalendarProvider):
         if self.list_error is not None:
             raise self.list_error
         events = [
-            CalendarEvent(
-                event_id=event_id,
-                title=payload.title,
-                start_at=payload.start_at,
-                end_at=payload.end_at,
-                timezone="UTC",
-                created_at=self.created.get(event_id, self.default_created),
-                time_ask_id=payload.private_metadata.get("butlers_time_ask"),
-                time_ask_slot=payload.private_metadata.get("butlers_time_ask_slot"),
-            )
+            self._event(event_id, payload)
             for event_id, (cal, payload) in self.events.items()
             if cal == calendar_id and payload.start_at < end_at and payload.end_at > start_at
         ]
         # A provider that fills its page may have more: model it by padding to the cap.
         return events + [events[0]] * max(0, (self.list_cap or 0) - len(events)) if events else []
 
-    async def get_event(self, **kw):
-        raise NotImplementedError
+    def _event(self, event_id, payload):
+        edits = self.touched.get(event_id, {})
+        return CalendarEvent(
+            event_id=event_id,
+            title=edits.get("title", payload.title),
+            start_at=payload.start_at,
+            end_at=payload.end_at,
+            timezone="UTC",
+            status=edits.get("status", EventStatus.tentative),
+            attendees=edits.get("attendees", []),
+            created_at=self.created.get(event_id, self.default_created),
+            time_ask_id=payload.private_metadata.get("butlers_time_ask"),
+            time_ask_slot=payload.private_metadata.get("butlers_time_ask_slot"),
+        )
+
+    def touch(self, event_id, **edits):
+        """The owner edits a hold on the provider side (adds an attendee, retitles, confirms)."""
+        self.touched[event_id] = edits
+
+    async def get_event(self, *, calendar_id, event_id):
+        found = self.events.get(event_id)
+        return self._event(event_id, found[1]) if found and found[0] == calendar_id else None
 
     async def update_event(self, **kw):
         raise NotImplementedError
@@ -336,12 +354,41 @@ async def test_withdraw_deletes_the_holds_and_a_failed_delete_stays_pending(db) 
 
     provider.delete_fails = False
     done = await time_asks.release_holds(module, ask_id)
-    assert done == {"released": 3, "pending": 0}
+    assert done == {"released": 3, "converted": 0, "pending": 0}
     assert provider.events == {}
     states = {
         r["hold_state"] for r in await pool.fetch("SELECT hold_state FROM calendar_time_ask_slots")
     }
     assert states == {"released"}
+
+
+async def test_withdraw_never_deletes_a_hold_the_owner_touched(db) -> None:
+    provider = _Provider()
+    pool, module = await _world(db, provider)
+    entity = await _person(pool)
+    preview = await _preview(module, entity)
+    ask_id = uuid.UUID(preview["ask_id"])
+    offered = await time_asks.offer(
+        module,
+        ask_id=ask_id,
+        slot_set_digest=preview["slot_set_digest"],
+        version=preview["version"],
+        now=NOW,
+    )
+    mine = await pool.fetchval(
+        "SELECT hold_provider_event_id FROM calendar_time_ask_slots WHERE slot_no = 1"
+    )
+    provider.touch(mine, attendees=[AttendeeInfo(email="guest@example.test")])
+
+    out = await time_asks.withdraw(module, ask_id=ask_id, version=offered["version"])
+
+    assert (out["released"], out["converted"], out["pending"]) == (2, 1, 0)
+    assert list(provider.events) == [mine]
+    states = {
+        r["slot_no"]: r["hold_state"]
+        for r in await pool.fetch("SELECT slot_no, hold_state FROM calendar_time_ask_slots")
+    }
+    assert states == {1: "converted", 2: "released", 3: "released"}
 
 
 async def test_a_counterparty_who_must_not_be_contacted_is_refused_with_a_reason(db) -> None:

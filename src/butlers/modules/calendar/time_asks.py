@@ -675,44 +675,92 @@ async def _offer_result(ask: Any, slots: Any, first_name: str) -> dict[str, Any]
     }
 
 
+def _is_untouched_hold(event: Any, slot: Any, total: int) -> bool:
+    """True while the provider event is still exactly the hold we placed: tentative, nobody
+    invited, the slot's own start and end, and the server-composed title for this slot."""
+    return (
+        event.status == EventStatus.tentative
+        and not event.attendees
+        and event.start_at == slot["start_at"]
+        and event.end_at == slot["end_at"]
+        and event.title.startswith("Held \u00b7 ")
+        and event.title.endswith(f"({slot['slot_no']}/{total})")
+    )
+
+
+async def delete_hold_if_untouched(
+    module: CalendarModule, pool: Any, slot: Any, *, final_state: str = "released"
+) -> str:
+    """Delete a placed hold only when the owner has not touched it.
+
+    Reads the event first. Gone counts as ``released``; a touched event (an attendee added,
+    moved, retitled or confirmed) is the owner's now, is left alone and the slot becomes
+    ``converted``. Returns ``released``, ``converted`` or ``pending`` (a read or delete failed;
+    the slot stays ``placed`` for the next try). The caller records the new slot state.
+    """
+    provider = module._require_provider()
+    try:
+        event = await provider.get_event(
+            calendar_id=slot["hold_calendar_id"], event_id=slot["hold_provider_event_id"]
+        )
+        if event is None:
+            return final_state
+        total = await pool.fetchval(
+            "SELECT count(*) FROM calendar_time_ask_slots WHERE ask_id = $1"
+            " AND offer_revision = $2",
+            slot["ask_id"],
+            slot["offer_revision"],
+        )
+        if not _is_untouched_hold(event, slot, total):
+            return "converted"
+        await provider.delete_event(
+            calendar_id=slot["hold_calendar_id"],
+            event_id=slot["hold_provider_event_id"],
+            send_updates="none",
+        )
+    except CalendarRequestError as exc:
+        if exc.status_code in (404, 410):
+            return final_state
+        logger.warning("time-ask hold release failed (%s)", exc.status_code)
+        return "pending"
+    except CalendarAuthError:
+        logger.warning("time-ask hold release refused by the provider", exc_info=True)
+        return "pending"
+    return final_state
+
+
 async def release_holds(
     module: CalendarModule, ask_id: uuid.UUID, *, lost_reason: str | None = None
 ) -> dict[str, int]:
-    """Delete every placed hold of an ask. A hold the provider no longer has counts as released;
-    a delete that fails leaves the slot ``placed`` (shown as release pending) for the next try."""
+    """Release every placed hold of an ask: delete the untouched ones, leave the owner's own
+    (``converted``). A hold the provider no longer has counts as released; a failure leaves the
+    slot ``placed`` (shown as release pending) for the next try."""
     pool = pool_of(module)
-    provider = module._require_provider()
     rows = await pool.fetch(
-        "SELECT offer_revision, slot_no, hold_calendar_id, hold_provider_event_id"
-        " FROM calendar_time_ask_slots WHERE ask_id = $1 AND hold_state = 'placed'",
+        "SELECT ask_id, offer_revision, slot_no, start_at, end_at, hold_calendar_id,"
+        " hold_provider_event_id FROM calendar_time_ask_slots"
+        " WHERE ask_id = $1 AND hold_state = 'placed'",
         ask_id,
     )
-    released = pending = 0
+    released = converted = pending = 0
     for row in rows:
-        try:
-            await provider.delete_event(
-                calendar_id=row["hold_calendar_id"],
-                event_id=row["hold_provider_event_id"],
-                send_updates="none",
-            )
-        except CalendarRequestError as exc:
-            if exc.status_code not in (404, 410):
-                pending += 1
-                logger.warning("time-ask hold delete failed (%s)", exc.status_code)
-                continue
-        except CalendarAuthError:
+        outcome = await delete_hold_if_untouched(module, pool, row)
+        if outcome == "pending":
             pending += 1
-            logger.warning("time-ask hold delete refused by the provider", exc_info=True)
             continue
         await pool.execute(
-            "UPDATE calendar_time_ask_slots SET hold_state = 'released', updated_at = now()"
+            "UPDATE calendar_time_ask_slots SET hold_state = $4, updated_at = now()"
             " WHERE ask_id = $1 AND offer_revision = $2 AND slot_no = $3",
             ask_id,
             row["offer_revision"],
             row["slot_no"],
+            outcome,
         )
-        released += 1
-    return {"released": released, "pending": pending}
+        if outcome == "converted":
+            converted += 1
+        else:
+            released += 1
+    return {"released": released, "converted": converted, "pending": pending}
 
 
 async def withdraw(module: CalendarModule, *, ask_id: uuid.UUID, version: int) -> dict[str, Any]:
