@@ -19,7 +19,7 @@ The module SHALL register an MCP tool `calendar_find_free_slots` that turns free
 
 #### Scenario: Slots respect the minimum notice preference
 
-- **WHEN** the owner's scheduling preferences carry `min_notice_hours` (default 18)
+- **WHEN** the calendar module config carries `time_asks.min_notice_hours` (default 18)
 - **THEN** `offer_slots` returns no slot that starts sooner than that many hours after the call
 - **AND** `calendar_find_free_slots` is unaffected by `min_notice_hours`
 
@@ -52,12 +52,12 @@ The module SHALL register an MCP tool `calendar_find_free_slots` that turns free
 
 ### Requirement: Time-Ask Hold Writer
 
-The module SHALL provide a deterministic hold writer, used by the time-ask ledger and exposed to no MCP tool in this change, that creates one private hold per offered slot on the Butlers subcalendar only. A hold SHALL be created with status `tentative`, opaque transparency and no attendees; its title SHALL be composed by the server from the owner-verified entity name; and it SHALL carry the private properties `butler_generated`, `butlers_time_ask` and `butlers_time_ask_slot`. The provider request id SHALL be derived from the ask, the offer revision and the slot number, so a retry does not create a second event. The writer SHALL delete a hold by the provider event id it recorded and SHALL treat a hold already absent as released.
+The module SHALL provide a deterministic hold writer, used by the time-ask ledger and reached only through the owner-authority time-ask tools in this change, that creates one private hold per offered slot on the Butlers subcalendar only. A hold SHALL be created with status `tentative`, opaque transparency and no attendees; its title SHALL be composed by the server from the owner-verified entity name and the offered slot count (`n/<m>`); and it SHALL carry the private properties `butler_generated`, `butlers_time_ask` and `butlers_time_ask_slot`. Creation SHALL be idempotent through the module's mutation idempotency key over the ask, revision and slot number: an applied record is reused and a retry sends no second create. Nothing SHALL be passed to the provider as a caller-chosen event id or request id. A hold SHALL keep the provider's default opaque transparency. The writer SHALL delete a hold by the provider event id it recorded and SHALL treat a hold already absent as released.
 
 #### Scenario: A hold lands on the Butlers subcalendar
 
 - **WHEN** the writer creates a hold for slot 2 of revision 1 of an ask
-- **THEN** the provider receives one tentative, opaque, attendee-less event on the Butlers subcalendar carrying the three private properties and the request id `timeask:<ask>:1:2`
+- **THEN** the provider receives one tentative, opaque, attendee-less event on the Butlers subcalendar carrying the three private properties, created once under the idempotency key for ask, revision 1, slot 2
 - **AND** no event is written to the primary calendar
 
 #### Scenario: A retried create returns the same event

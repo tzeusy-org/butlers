@@ -24,7 +24,9 @@ keyed by `(ask_id, offer_revision, slot_no)` with `slot_no` in 1 to 3 and carry 
 `timezone`, `hold_calendar_id`, `hold_provider_event_id`, `hold_state` (`pending`, `placed`,
 `released`, `converted`, `lost` or `failed`) and a nullable `lost_reason` (`owner_deleted`,
 `owner_moved`, `now_busy` or `expired`). No column SHALL hold third-party free text. The open-ask cap
-(default 6) and the placed-hold cap (default 18) SHALL be `runtime_config` values of that butler.
+(default 6) and the placed-hold cap (default 18) SHALL be values of the calendar module configuration
+(`time_asks.open_cap`, `time_asks.hold_cap`), beside `time_asks.hold_hours` (default 72) and
+`time_asks.min_notice_hours` (default 18); they are not `runtime_config` values.
 Every state change SHALL be a compare-and-set on `version` and SHALL append a receipt.
 
 The migration SHALL follow the per-schema core-migration rules: it replays once per butler schema, so
@@ -55,12 +57,12 @@ ID: REQ-calendar-time-asks-002
 Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
-The system SHALL pick the offered slots with a pure function `offer_slots(free, k=3, min_notice,
-spread)` beside the free-slot tiling in the calendar module, with no model and no provider call. It
+The system SHALL pick the offered slots with a pure function `offer_slots(free, *, now, k=3,
+min_notice, display_timezone, bucket)` beside the free-slot tiling in the calendar module, with no model and no provider call. It
 SHALL return at most `k` slots, at most one per local day, preferring different parts of the day
 (morning, afternoon, evening) over the same part twice, and SHALL honor the owner's scheduling
-preferences and a `min_notice_hours` preference (default 18) so that no slot starts sooner than that
-after the call. Ties SHALL break deterministically (earlier day first, then the part-of-day order,
+preferences (applied by the free-slot tiling it reads from) and the module's `time_asks.min_notice_hours`
+(default 18) so that no slot starts sooner than that after the call. Ties SHALL break deterministically (earlier day first, then the part-of-day order,
 then earlier start). The result SHALL carry a `slot_set_digest`, the SHA-256 of the slots and the
 free/busy fetch bucket they were computed from. When the window holds fewer than `k` usable days, the
 function SHALL return as many slots as it found, including none.
@@ -88,12 +90,18 @@ Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
 The system SHALL place one hold per offered slot as a calendar event on the Butlers subcalendar only,
-never on the owner's primary calendar. A hold SHALL be tentative and opaque, SHALL have no attendees,
-and SHALL carry a server-composed title `Held · <entity display name> (n/3)` where the name is the
-owner-verified entity name and nothing else comes from the counterparty. A hold SHALL carry the private
+never on the owner's primary calendar. A hold SHALL be tentative, SHALL keep the provider's default opaque transparency (so free/busy reports
+it busy), SHALL have no attendees,
+and SHALL carry a server-composed title `Held · <entity display name> (n/<m>)` where the name is the
+owner-verified entity name, `m` is the number of slots offered (one to three) and nothing else comes
+from the counterparty. A hold SHALL carry the private
 properties `butler_generated=true`, `butlers_time_ask=<ask_id>` and
-`butlers_time_ask_slot=<revision>:<n>`, and its provider request id SHALL be
-`timeask:<ask>:<revision>:<n>`, so a retried offer never duplicates a provider event. A hold SHALL live
+`butlers_time_ask_slot=<revision>:<n>`. Hold creation SHALL be idempotent through the module's
+mutation idempotency key (`_mutation_idempotency_key` over the ask, revision and slot number, recorded
+in `calendar_action_log`): an applied record is reused and no second create is sent. Nothing SHALL be
+passed to the provider as a caller-chosen event id or request id. A crash between the provider create
+and the ledger write can leave one unrecorded hold, which expires with nothing referencing it; this is
+the accepted residual. A hold SHALL live
 for `time_asks.hold_hours` (default 72) from the offer and the ask's `hold_expires_at` SHALL record it.
 
 #### Scenario: Offering places three private holds
@@ -103,7 +111,7 @@ for `time_asks.hold_hours` (default 72) from the offer and the ask's `hold_expir
 
 #### Scenario: Repeating an offer creates no new event
 - **WHEN** the same offer revision is submitted twice
-- **THEN** the provider holds the same three events and the second call writes none
+- **THEN** the provider holds the same three events and the second call sends no create
 
 #### Scenario: The title carries only the verified name
 - **WHEN** the counterparty's message or display text differs from the owner-verified entity name
@@ -137,13 +145,19 @@ The dashboard SHALL expose time asks only through owner-authenticated routes bes
 routes in the calendar workspace: `GET /api/calendar/workspace/time-asks` (asks, holds, `available`
 and `sources_degraded`, with cursor pagination), `POST /api/calendar/workspace/time-asks` (an owner
 origin: entity, duration, window, mode; returns a preview and persists a `draft`),
-`POST .../time-asks/{id}/offer` (naming `offer_revision`, `slot_set_digest` and `delivery="copy"`),
-`POST .../time-asks/{id}/reoffer` and `POST .../time-asks/{id}/withdraw`. No MCP tool SHALL expose
-these writes in this change. An offer SHALL recompute the slots, and when the digest differs from the
-one shown SHALL answer 409, place nothing and return the new slots. `delivery="send"` SHALL be refused
-with a typed reason until a later slice enables it. An ask SHALL be refused, with a typed reason, when
-the counterparty is unresolved, when person posture is `no_contact` or `deceased`, or when a cap is
-exceeded (the refusal then lists the oldest open asks).
+`POST .../time-asks/{id}/offer` (naming `slot_set_digest`, the ask `version` and `delivery="copy"`) and
+`POST .../time-asks/{id}/withdraw`. Posting an `ask_id` to the open route refreshes that draft's
+preview; a re-offer of an offered ask is a later slice. The routes SHALL reach the ledger and the
+provider through three owner-authority butler tools (`calendar_time_ask_preview`,
+`calendar_time_ask_offer`, `calendar_time_ask_withdraw`), declared `administer` with owner authority so
+no model context holds them, as the accept-proposal route does. An offer SHALL recompute the slots, and when the digest differs from the
+one shown SHALL answer 409, place nothing and return the new slots. Any `delivery` other than `copy`
+(including `send`) SHALL be refused with 422 until a later slice enables it. An ask SHALL be refused, with a typed reason, when
+the counterparty is unresolved, when person posture is `no_contact` or `deceased`, or when a cap would be
+exceeded (the refusal then lists the oldest open asks). The open-ask cap is exceeded by an ask that
+would make the open count greater than the cap; the hold cap by an offer that would make the placed
+count greater than the cap. An offer with no slot to place SHALL be refused with `no_slots` and place
+nothing.
 
 #### Scenario: A non-owner caller is refused
 - **WHEN** a request without owner authority calls any time-ask route
@@ -154,8 +168,20 @@ exceeded (the refusal then lists the oldest open asks).
 - **THEN** the route answers 409, no provider write happens, and the response carries the new slots
 
 #### Scenario: Posture and caps refuse with a reason
-- **WHEN** the counterparty is marked `no_contact`, or seven asks are already open
+- **WHEN** the counterparty is marked `no_contact`, or six asks are already open and a seventh is opened
 - **THEN** the route refuses with a typed reason and holds nothing
+
+#### Scenario: The hold cap refuses the offer that would exceed it
+- **WHEN** eighteen holds are placed and an offer would place one more
+- **THEN** the offer is refused with `hold_cap` and nothing is placed
+
+#### Scenario: Nothing to offer
+- **WHEN** an offer finds no slot (the window is full)
+- **THEN** it is refused with `no_slots`, no hold is placed and no provider create is sent
+
+#### Scenario: A missing table reads as unavailable
+- **WHEN** the time-ask table does not exist
+- **THEN** `GET /api/calendar/workspace/time-asks` answers 200 with `available=false`, no items and `sources_degraded`, never a 500
 
 #### Scenario: Withdraw releases the holds
 - **WHEN** the owner withdraws an offered ask
@@ -168,22 +194,29 @@ Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
 The reply text the owner copies SHALL be rendered by the server from the `time_offer` template, with
-typed slots only: `first_name` from the verified entity, `slot_1` to `slot_3` as dates and times with
-a timezone label, and `duration`. No model text and no third-party text SHALL enter the body. The
+typed slots only: `first_name` from the verified entity, `slots` (the one to three offered slots as dates
+and times with a timezone label) and `duration`. `duration` renders whole hours as `1 hour` or
+`<n> hours` and anything else as `<n> minutes` (`30 minutes`, `90 minutes`). No model text and no third-party text SHALL enter the body. The
 default template SHALL read:
 
 ```
-Hi {first_name}, I could do {duration} on {slot_1}, {slot_2} or {slot_3}. Let me know which suits you.
+Hi {first_name}, I could do {duration} on {slots}. Let me know which suits you.
 ```
 
-with two slots, `{slot_3}` and the preceding "or" dropped. A slot SHALL render like `Tue 3 Feb, 14:30 CET`.
-An owner-authored `time_offer` template from the standing-reply template store SHALL replace the
-default when one is active.
+where `{slots}` joins the slots as `A, B or C` for three, `A or B` for two. With one slot the text
+SHALL read `Hi {first_name}, I could do {duration} on {slot_1}. Does that work for you?`. No slot is
+rendered for zero slots; that offer is refused (REQ-calendar-time-asks-005). A slot SHALL render like `Tue 3 Feb, 14:30 CET`.
+Replacing the default with an owner-authored `time_offer` template from the standing-reply template
+store is deferred to a later slice; this change renders the default only.
 
 #### Scenario: The body equals the template render
 - **WHEN** the preview renders the copy text for three slots
 - **THEN** the body equals the template render byte for byte, each slot carries a timezone label, and
   no text from any counterparty message appears
+
+#### Scenario: One slot uses the one-slot form
+- **WHEN** the offer holds a single 30-minute slot
+- **THEN** the body is `Hi Priya, I could do 30 minutes on Tue 8 Dec, 14:30 UTC. Does that work for you?`
 
 ### Requirement: A Failed Hold Leaves a Draft, Not a Half Offer
 
@@ -193,7 +226,10 @@ Scope: v1-mandatory
 
 When any hold create fails, the ask SHALL move to `draft` with the failed slots marked `failed`,
 nothing SHALL be copied or reported as offered, already placed holds SHALL stay with their expiry
-set, and a retry SHALL be idempotent per request id and complete the missing holds once. An ask SHALL
+set, and a retry SHALL be idempotent per mutation idempotency key and complete the missing holds once. A retry
+SHALL first re-read free/busy and confirm every unplaced slot is still free (the ask's own placed holds
+excluded); when one is not, it SHALL answer 409 with the new slots and place nothing, never placing
+recorded slots blindly. An ask SHALL
 NOT be marked `offered` before every hold is `placed`. When free/busy cannot be read, the preview SHALL
 return `available=false`, no slots and no claim that the owner is busy.
 
@@ -201,6 +237,10 @@ return `available=false`, no slots and no claim that the owner is busy.
 - **WHEN** the second of three hold creates fails
 - **THEN** the ask is `draft`, the first hold is placed, the second is `failed`, nothing is offered,
   and a retry places the second and third and marks the ask `offered`
+
+#### Scenario: A retry after the calendar changed
+- **WHEN** a retry follows a partial failure and an unplaced slot is no longer free
+- **THEN** the route answers 409 with the new slots and places no hold
 
 #### Scenario: Free/busy outage
 - **WHEN** the free/busy lookup raises an authentication or request error
@@ -213,14 +253,15 @@ Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
 A deterministic, zero-model job `calendar_time_asks` SHALL delete every placed hold whose ask has
-reached `hold_expires_at`, set the ask to `expired`, and record one quiet digest line. A hold that
+reached `hold_expires_at`, and set the ask to `expired`. The one quiet digest line for expiry is deferred to the slice that
+wires time asks to the delivery ledger; until then the job returns and logs the counts. A hold that
 fails to delete SHALL be retried on the next tick, SHALL stay visible as "release pending", and SHALL
 never be reported as released. The job SHALL release every hold of an ask that reaches `declined`,
 `withdrawn`, `booked` or `booked_elsewhere` without owner action.
 
 #### Scenario: Expiry deletes the holds
 - **WHEN** the tick runs after `hold_expires_at`
-- **THEN** the three holds are deleted, the ask is `expired` and one digest line is recorded
+- **THEN** the three holds are deleted and the ask is `expired`
 
 #### Scenario: A failed delete stays pending
 - **WHEN** the provider refuses a hold deletion at expiry
@@ -232,11 +273,13 @@ ID: REQ-calendar-time-asks-009
 Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
-The job SHALL mark a placed slot `lost` with reason `now_busy` when a busy window other than the
-hold's own event now overlaps it. It SHALL mark a slot `lost` with reason `owner_deleted` or
+The job SHALL mark a placed slot `lost` with reason `now_busy` when a busy window from another owner calendar's
+projection (never the hold's own event) now overlaps it, and SHALL delete its hold first, leaving the
+slot `placed` for a retry when the delete fails. It SHALL mark a slot `lost` with reason `owner_deleted` or
 `owner_moved` only when the calendar sync is fresh and complete under the calendar sync freshness
 gate; a stale or partial sync SHALL conclude nothing. It SHALL set the ask to `booked_elsewhere` and
-release its holds when a projected event in the window lists the counterparty's address.
+release its holds when a projected event in the window lists the counterparty's email (from `public.entity_info`,
+type `email`) and is not a quarantined invitation.
 
 #### Scenario: A new event over a held slot
 - **WHEN** the owner adds an event overlapping a held slot
@@ -261,14 +304,17 @@ Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
 When every offered slot of an ask is lost, the job SHALL raise exactly one `calendar:time_ask_stale`
-owner condition for that ask through the owner-conditions reconciler, and SHALL resolve it on the next
-tick that finds the ask changed. The job SHALL reconcile only after a complete scan, SHALL report each
+owner condition for that ask through the owner-conditions reconciler, and SHALL resolve it on the first complete tick
+where the ask is no longer all-lost (a re-offer placed holds, or the ask was withdrawn, expired, booked
+or closed). The pass runs in the butler that owns the ledger (the tool `calendar_time_ask_sweep`); the
+dashboard-api job calls it and owns the condition and the tick health. The job SHALL reconcile only after a complete scan, SHALL report each
 tick through `record_tick` and SHALL call `mark_tick_incomplete` when a scan did not finish, so health
 never reads a partial tick as clean.
 
 #### Scenario: All slots lost
 - **WHEN** every slot of an offered ask is lost
-- **THEN** one owner condition exists for it, and the next tick that finds it resolved clears it
+- **THEN** one owner condition exists for it, and the first complete tick that finds the ask not
+  all-lost resolves it
 
 #### Scenario: An incomplete scan reconciles nothing
 - **WHEN** a tick's scan does not complete
@@ -281,14 +327,18 @@ Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
 The calendar opener SHALL show an "Asked for your time" strip listing each open ask with the
-counterparty name, how many slots are held (n/3), the expiry countdown and the offer composer. The
-time grid SHALL draw each placed hold as a hatched tentative block labelled "Held for <name> n/3". When
+counterparty name, how many slots are held (n/<offered count>), the expiry countdown and the offer composer. The
+time grid SHALL draw each placed hold as a hatched tentative block labelled "Held for <first name> n/<offered count>". When
 the time-ask read reports `available=false`, the strip SHALL read "Asks unavailable" and SHALL NOT show
 the empty sentence. Every action on the strip SHALL be reachable from the keyboard.
 
 #### Scenario: The strip names the open asks
 - **WHEN** two asks are open with three and two placed holds
 - **THEN** the strip lists both with "3/3" and "2/3" and their countdowns
+
+#### Scenario: Fewer than three slots
+- **WHEN** an ask offered two slots and both are held
+- **THEN** the strip reads "2/2" and the grid blocks read "n/2", never "n/3"
 
 #### Scenario: A failed read is not an empty strip
 - **WHEN** the time-ask table is unavailable
@@ -302,8 +352,8 @@ Scope: v1-mandatory
 
 This capability SHALL NOT send any message, create a calendar event with an attendee, parse a
 counterparty's reply or bind an answer to an ask in this change. The owner copies the rendered text
-and sends it themselves. `delivery="send"`, `calendar_time_ask_open`, `calendar_time_ask_answer`,
-`calendar_time_ask_for_origin` and booking are later slices that wait on the goal-runtime switch.
+and sends it themselves. `delivery="send"`, `calendar_time_ask_answer`, `calendar_time_ask_for_origin`, invite-and-await
+(bu-5ii4gj.8.1) and booking are later slices that wait on the goal-runtime switch.
 
 #### Scenario: No attendee write exists
 - **WHEN** the ask flow runs end to end in tests
