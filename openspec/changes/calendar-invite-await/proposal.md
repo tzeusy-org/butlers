@@ -12,22 +12,36 @@ S0 to S3. The owner decision it needs is recorded below.
 
 ## Owner decision (2026-11-29)
 
-The owner, in the live coordinator session, asked "can an RSVP to the goal's own invite wake or
-settle the goal?" and answered yes. Recorded as option **wake plus settle**: a closed-enum RSVP on
-the goal's own invite may wake the goal, exposed, and may settle it deterministically on accept. A
-third-party value that can wake or settle a goal is therefore allowed only through the closed
+Recorded verbatim from the bead notes of bu-5ii4gj.8.1:
+
+> [owner-decision 2026-11-29] Owner, in the live coordinator session, asked 'can an RSVP to the
+> goal's own invite wake or settle the goal?', answered: yes. Recorded as option wake+settle: a
+> closed-enum RSVP on the goal's own invite may wake the goal (exposed) and settle it
+> deterministically on accept. S0 is resolved; S1-S4 are buildable.
+
+A third-party value that can wake or settle a goal is therefore allowed only through the closed
 enumeration, with the narrowings in the capability spec (one effect, one attendee, explicit
 responses only, no text).
+
+## Dependency: nothing is live before bu-dhloi1.305 PR5
+
+The producer, the record, the leaf and the feed mapping ship **dark**. `goal__wait_until` is not
+offered while `WAIT_UNTIL_LIVE` is off, and `supervise_once` does not call
+`GoalRunner.feed_conditions`. Both flip together after bu-dhloi1.305 PR5 (its live-flip gates:
+labels on wake leads, bu-jv1moa.27 and .9). Until then S1 to S3 are tested at the runner seam, by
+calling `feed_conditions` directly. Nothing here depends on the RFC 0038 switch (bu-enbrs2).
 
 ## What changes
 
 - **An effect echo.** The calendar domain reports a typed `effect_echo` for an attendee's
   *explicit* response to the invite a goal sent: an enum value, never an attendee comment or any
   text, keyed by `(effect_id, attendee_ref, revision)`.
-- **An effect-attendee record.** A committed calendar create or update effect records the
-  attendees it resolved and the provider event it produced. Today `switchboard.effects` keeps only
-  an argument digest, a receipt reference and one recipient, so an effect cannot be tied to an
-  attendee or an event.
+- **An effect-attendee record**, `switchboard.effect_attendees`, in the switchboard migration
+  chain. A committed calendar create or update effect records the attendees it resolved, as
+  entity ids only, and the provider event reference from the receipt. Today `switchboard.effects`
+  keeps only an argument digest, a receipt reference and one recipient, so an effect cannot be tied
+  to an attendee or an event. An attendee that resolves to no entity is not recorded and cannot be
+  waited on.
 - **An `attendee_response` leaf** in the closed predicate language, with registration checks (this
   goal's own effect, one of that effect's own attendees, no resource attendee) and a matching
   change to the two other validators that mirror the language.
@@ -42,10 +56,17 @@ responses only, no text).
 
 - `switchboard.effects` has no attendee list or event id: the effect-attendee record above.
 - The predicate language is mirrored in `scripts/init-db.sql` (`perception_private.valid_predicate`)
-  and `core_322`: all three change together, or a predicate accepted here is refused by the store.
+  and `core_322`: all three change together (a new core migration replaces the function as
+  `core_322` defined it), with a contract test that each accepts and refuses what the others do for
+  the new leaf.
 - The attendee response is projected in the calendar butler's schema and the goal ledger is in
-  `switchboard`: the feed pulls echoes by effect id (as it pulls parked decisions) and keeps the
-  current value, not a log, so a redelivered echo is the same event.
+  `switchboard`. The established cross-domain read for a waiting goal is the broker's `Domains`
+  protocol: `sync_parked` calls `Domains.action_states(domain, goal_id, refs)`, which
+  `ApprovalsParking` serves from a pool on the domain's schema (`capability_broker/domains.py`,
+  `service.py` `sync_parked`). The feed pulls echoes the same way, through a new
+  `Domains.effect_echoes(domain, goal_id, effect_ids)`, and keeps the current value, not a log, so a
+  redelivered echo is the same event. The calendar side is an owner-internal read that returns ids
+  and enum values only.
 
 ## Out of scope
 
