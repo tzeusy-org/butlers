@@ -49,6 +49,7 @@ from .contracts import (
     mint_token,
     token_hash,
 )
+from .invites import InviteRecord, insert_attendees
 from .recipients import live_owner
 
 if TYPE_CHECKING:
@@ -532,6 +533,7 @@ class BrokerLedger:
         delivery: Delivery | None = None,
         report: DeliveryReport | None = None,
         awaits_reply_seconds: object = None,
+        invite: InviteRecord | None = None,
     ) -> None:
         """Record a domain receipt (D11) and join the label its output carries (D6, S1).
 
@@ -576,6 +578,11 @@ class BrokerLedger:
         )
         if row is None:
             raise BrokerRefused(Reason.UNAVAILABLE)
+        if invite is not None and status == "committed":
+            # bu-5ii4gj.8.1: the invite's attendees, written once with the commit.
+            await insert_attendees(
+                self.connection, principal.goal_id, reservation.effect_id, invite
+            )
 
     async def _bind_report(
         self, reservation: Reservation, report: DeliveryReport, awaits_reply_seconds: object

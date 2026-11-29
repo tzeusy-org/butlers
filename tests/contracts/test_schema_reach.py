@@ -1095,6 +1095,15 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         )
         for table in ("budgets", "effects", "goals", "invocations")
     },
+    **{
+        ("src/butlers/capability_broker/invites.py", f"switchboard.{relation}"): (
+            "sanctioned:bu-5ii4gj.8.1 S1: the broker records a goal's calendar invite attendees "
+            "(keyed digests by position, no address) and their closed-enum echoes in the "
+            "Switchboard-owned goal ledger (sw_088); qualified SQL allocated to "
+            "capability_broker/invites.py"
+        )
+        for relation in ("effect_attendees", "effect_echoes", "effects")
+    },
     (
         "src/butlers/capability_broker/ledger.py",
         "switchboard.broker_refusals",
