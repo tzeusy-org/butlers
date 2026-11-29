@@ -59,6 +59,10 @@ class DeliveryReport:
     prompt_expires_at: datetime | None = None
 
 
+class EchoUnavailable(Exception):
+    """The domain cannot answer an echo read: no key, no pool or a failed read."""
+
+
 @dataclass(frozen=True, slots=True)
 class DomainReceipt:
     # ``not_received`` needs affirmative transport evidence; a timeout is unknown.
@@ -130,6 +134,14 @@ class Domains(Protocol):
         """The domain's current decision state for each named approval."""
         ...
 
+    async def effect_echoes(self, domain: str, goal_id: UUID, invites: list[Any]) -> list[Any]:
+        """The domain's current explicit answer of each recorded attendee of the named invites.
+
+        Read-only, ids and closed enum values only (bu-5ii4gj.8.1); ``invites`` are the
+        calendar domain's ``InviteRead`` and the answers its ``EchoRead``.
+        """
+        ...
+
     async def decide(
         self, domain: str, goal_id: UUID, approval_ref: str, *, approve: bool, decided_by: str
     ) -> DomainDecision | None:
@@ -157,9 +169,10 @@ class ApprovalsParking:
     is delegated to ``forwarder``; without one, dispatch refuses.
     """
 
-    def __init__(self, pools: Mapping[str, Any], forwarder: Any = None):
+    def __init__(self, pools: Mapping[str, Any], forwarder: Any = None, invite_key: Any = None):
         self._pools = dict(pools)
         self._forwarder = forwarder
+        self._invite_key = invite_key
 
     def _pool(self, domain: str):
         pool = self._pools.get(domain)
@@ -211,6 +224,16 @@ class ApprovalsParking:
     async def action_states(self, domain, goal_id, approval_refs) -> dict[str, str]:
         states = await goal_action_states(self._pool(domain), goal_id, _action_ids(approval_refs))
         return {str(action_id): status for action_id, status in states.items()}
+
+    async def effect_echoes(self, domain, goal_id, invites):
+        # Only the calendar domain has invites; the read is pool-side like action_states.
+        if domain != "calendar":
+            return []
+        if self._invite_key is None:
+            raise EchoUnavailable("no key")  # Unavailable, never "no echo".
+        from butlers.modules.calendar.effect_echoes import goal_effect_echoes
+
+        return await goal_effect_echoes(self._pool(domain), invites, self._invite_key)
 
     async def decide(self, domain, goal_id, approval_ref, *, approve, decided_by):
         for action_id in _action_ids([approval_ref]):
