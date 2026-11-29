@@ -76,33 +76,15 @@ async def _event(
     )
 
 
-async def _placed(pool, ask_id, revision: int, ref: str, hour: int) -> None:
-    """The ledger's placed slot for a hold event: its recorded id and original times."""
+def _hold(hour: int) -> dict:
+    """Projected metadata of a hold placed at ``hour``: the ask id and the stamped times."""
     start = NINE + timedelta(hours=hour - 9)
-    await pool.execute(
-        "INSERT INTO calendar_time_ask_slots (ask_id, offer_revision, slot_no, start_at, end_at,"
-        " timezone, hold_calendar_id, hold_provider_event_id, hold_state)"
-        " VALUES ($1, $2, 1, $3, $4, 'UTC', 'butlers-cal', $5, 'placed')",
-        ask_id,
-        revision,
-        start,
-        start + timedelta(hours=1),
-        ref,
-    )
-
-
-async def _ask(pool) -> str:
-    entity = await pool.fetchval(
-        "INSERT INTO public.entities (canonical_name) VALUES ('Priya Example') RETURNING id"
-    )
-    return await pool.fetchval(
-        "INSERT INTO calendar_time_asks (origin, channel, counterparty_entity_id,"
-        " duration_minutes, window_start, window_end, state, offer_revision)"
-        " VALUES ('owner_dashboard', 'email', $1, 60, $2, $3, 'offered', 1) RETURNING id",
-        entity,
-        NINE - timedelta(hours=9),
-        NINE + timedelta(days=1),
-    )
+    return {
+        "butler_generated": True,
+        "time_ask_id": "00000000-0000-0000-0000-000000000001",
+        "time_ask_start": start.isoformat(),
+        "time_ask_end": (start + timedelta(hours=1)).isoformat(),
+    }
 
 
 async def _read(manager):
@@ -127,15 +109,13 @@ async def test_placing_holds_changes_neither_the_conflict_scan_nor_the_day_load(
     manager = db_manager({"general": general}, modules={"general": {"calendar"}})
     before = await _read(manager)
 
-    ask_id = await _ask(general)
     for slot, hour in enumerate((10, 13, 15), start=1):
-        await _placed(general, ask_id, slot, f"hold-{slot}", hour)
         await _event(
             general,
             butlers,
             f"hold-{slot}",
             hour,
-            {"butler_generated": True, "time_ask_id": "00000000-0000-0000-0000-000000000001"},
+            _hold(hour),
             status="tentative",
         )
     after = await _read(manager)
@@ -155,26 +135,38 @@ async def test_a_hold_the_owner_touched_still_shows_in_the_workspace(db) -> None
     general = await db("core")
     owner = await _source(general, "owner", lane="user", role="owner")
     butlers = await _source(general, "butlers", lane="user", role="butler")
-    ask = {"butler_generated": True, "time_ask_id": "00000000-0000-0000-0000-000000000001"}
-    ask_id = await _ask(general)
-    for no, (ref, hour) in enumerate(
-        (("moved", 10), ("meeting", 13), ("confirmed", 15), ("untouched", 17), ("shifted", 19)),
-        start=1,
-    ):
-        await _placed(general, ask_id, no, ref, hour)
     # Moved to the owner's own calendar, still carrying the id; and turned into a meeting.
-    await _event(general, owner, "moved", 10, ask, status="tentative")
-    await _event(general, butlers, "meeting", 13, {**ask, "attendees": [SELF]}, status="tentative")
-    await _event(general, butlers, "confirmed", 15, ask)
-    await _event(general, butlers, "untouched", 17, ask, status="tentative")
-    # Dragged to another hour on the Butlers calendar, still tentative and attendee-free: the
-    # placed slot records the original times, so this is the owner's event now.
-    await _event(general, butlers, "shifted", 20, ask, status="tentative")
+    await _event(general, owner, "moved", 10, _hold(10), status="tentative")
+    await _event(general, butlers, "meeting", 13, {**_hold(13), "attendees": [SELF]}, "tentative")
+    await _event(general, butlers, "confirmed", 15, _hold(15))
+    await _event(general, butlers, "untouched", 17, _hold(17), status="tentative")
+    # Dragged to another hour on the Butlers calendar, still tentative and attendee-free: its
+    # stamped original times no longer match, so this is the owner's event now.
+    await _event(general, butlers, "shifted", 20, _hold(19), status="tentative")
     manager = db_manager({"general": general}, modules={"general": {"calendar"}})
     rows = (await _read(manager))[2]
     shown = {r.origin_ref for r in rows}
     assert {"moved", "meeting", "confirmed", "shifted"} <= shown
     assert "untouched" not in shown
+
+
+async def test_an_untouched_hold_is_hidden_in_every_schema_that_projects_it(db) -> None:
+    """The same Google event is projected into each butler schema; the ledger lives in one."""
+    general = await db("core")
+    relationship = await db("core", "relationship", schema="relationship")
+    for pool in (general, relationship):
+        butlers = await _source(pool, "butlers", lane="user", role="butler")
+        await _event(pool, butlers, "untouched", 11, _hold(11), status="tentative")
+        await _event(pool, butlers, "shifted", 14, _hold(13), status="tentative")
+    manager = db_manager(
+        {"general": general, "relationship": relationship},
+        modules={"general": {"calendar"}, "relationship": {"calendar"}},
+    )
+
+    shown = [r.origin_ref for r in (await _read(manager))[2]]
+
+    assert "untouched" not in shown
+    assert "shifted" in shown
 
 
 async def test_a_missing_ledger_table_reads_as_unavailable_not_a_server_error(db) -> None:

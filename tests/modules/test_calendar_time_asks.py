@@ -233,6 +233,13 @@ async def test_an_offer_places_three_private_tentative_holds_once(db) -> None:
         assert payload.status == "tentative" and payload.attendees == []
         assert payload.private_metadata["butler_generated"] == "true"
         assert payload.private_metadata["butlers_time_ask"] == preview["ask_id"]
+        # The original times are stamped on the event, so a moved hold is spotted from it alone.
+        assert datetime.fromisoformat(payload.private_metadata["butlers_time_ask_start"]) == (
+            payload.start_at
+        )
+        assert datetime.fromisoformat(payload.private_metadata["butlers_time_ask_end"]) == (
+            payload.end_at
+        )
     hold_expires = datetime.fromisoformat(offered["hold_expires_at"])
     assert hold_expires == NOW + timedelta(hours=72)
 

@@ -44,6 +44,10 @@ MAX_WINDOW = timedelta(days=30)
 CANDIDATE_LIMIT = 600
 HOLD_PRIVATE_ASK = "butlers_time_ask"
 HOLD_PRIVATE_SLOT = "butlers_time_ask_slot"
+#: The hold's original start and end, so a projected copy tells an untouched hold from a moved one
+#: without reading the ledger (ids and timestamps only).
+HOLD_PRIVATE_START = "butlers_time_ask_start"
+HOLD_PRIVATE_END = "butlers_time_ask_end"
 HOLD_ACTION = "time_ask_hold"
 
 ONE_SLOT_TEMPLATE = "Hi {first_name}, I could do {duration} on {slot_1}. Does that work for you?"
@@ -386,6 +390,8 @@ async def _place_hold(
                 BUTLER_GENERATED_PRIVATE_KEY: "true",
                 HOLD_PRIVATE_ASK: str(ask["id"]),
                 HOLD_PRIVATE_SLOT: slot_marker,
+                HOLD_PRIVATE_START: slot["start_at"].astimezone(UTC).isoformat(),
+                HOLD_PRIVATE_END: slot["end_at"].astimezone(UTC).isoformat(),
             },
         )
         try:

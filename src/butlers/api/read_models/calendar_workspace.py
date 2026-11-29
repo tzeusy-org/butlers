@@ -129,6 +129,17 @@ _DEDUP_OVERRIDES_TABLE = "public.calendar_dedup_overrides"
 # that could silently drift apart.
 
 
+_ISO_STAMP = r"'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$'"
+
+
+def _stamped_time(key: str) -> str:
+    """SQL for a hold's stamped original time; NULL (never a cast error) when it is not a stamp."""
+    return (
+        f"(CASE WHEN e.metadata->>'{key}' ~ {_ISO_STAMP}"
+        f" THEN (e.metadata->>'{key}')::timestamptz END)"
+    )
+
+
 def _coerce_datetime(value: object) -> datetime | None:
     if isinstance(value, datetime):
         return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
@@ -1160,16 +1171,16 @@ async def query_calendar_workspace(
         "COALESCE(i.status, e.status) != 'cancelled'",
         # An untouched time-ask hold is drawn by the "Asked for your time" strip and the hatched
         # grid block (bu-5ii4gj.8), so it is not also listed as an ordinary entry. Only a
-        # tentative, attendee-free event on a Butlers-role calendar that still matches a placed
-        # slot's recorded id and original times is hidden: a hold the owner moved, took to another
-        # calendar, confirmed or turned into a meeting is the owner's event and shows.
+        # tentative, attendee-free event on a Butlers-role calendar that still has the original
+        # times stamped on it is hidden: a hold the owner moved, took to another calendar,
+        # confirmed or turned into a meeting is the owner's event and shows. The test reads the
+        # event alone, so every butler schema's copy of the same event is judged alike.
         "NOT (e.metadata ? 'time_ask_id' AND s.time_role = 'butler'"
         " AND COALESCE(i.status, e.status) = 'tentative'"
         " AND COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(e.metadata->'attendees') = 'array'"
         " THEN e.metadata->'attendees' END), 0) = 0"
-        " AND EXISTS (SELECT 1 FROM calendar_time_ask_slots ts WHERE ts.hold_state = 'placed'"
-        " AND ts.hold_provider_event_id = e.origin_ref"
-        " AND ts.start_at = i.starts_at AND ts.end_at = i.ends_at))",
+        f" AND i.starts_at = {_stamped_time('time_ask_start')}"
+        f" AND i.ends_at = {_stamped_time('time_ask_end')})",
     ]
     args: list[Any] = [view, end, start]
     idx = 4

@@ -374,6 +374,9 @@ class CalendarEvent(BaseModel):
     #: id and ``<ask>:<revision>:<slot>``. ``None`` on every other event.
     time_ask_id: str | None = None
     time_ask_slot: str | None = None
+    #: Original start and end stamped on a hold (ISO strings), to spot a moved one.
+    time_ask_start: str | None = None
+    time_ask_end: str | None = None
 
 
 class CalendarEventCreate(BaseModel):
