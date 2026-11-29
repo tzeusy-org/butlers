@@ -36,6 +36,22 @@ class CalendarProvider(abc.ABC):
         """Return events in a time window."""
         ...
 
+    async def list_events_page(
+        self,
+        *,
+        calendar_id: str,
+        start_at: datetime | None = None,
+        end_at: datetime | None = None,
+        limit: int = 50,
+        page_token: str | None = None,
+    ) -> tuple[list[CalendarEvent], str | None]:
+        """One page of events and the token of the next page (``None`` on the last page).
+
+        A provider that cannot page does not implement this, so a caller that needs the complete
+        list (the time-ask orphan sweep) sees ``NotImplementedError`` rather than a silent cut.
+        """
+        raise NotImplementedError("this provider cannot page event listings")
+
     @abc.abstractmethod
     async def get_event(self, *, calendar_id: str, event_id: str) -> CalendarEvent | None:
         """Fetch a single event by id."""

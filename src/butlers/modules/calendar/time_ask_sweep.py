@@ -6,7 +6,14 @@ owner-authority tool ``calendar_time_ask_sweep`` and turns the answer into owner
 health. No model, no message, no write to the primary calendar.
 
 Each step is independent: a read that fails marks the pass ``complete=False`` and the other steps
-still run, so the job never reconciles from a partial scan.
+still run, so the job never reconciles from a partial scan. The orphan listing has its own
+``orphans_complete``: a listing that failed or may be truncated never stops the stale-ask condition
+from reconciling, because that condition does not read it.
+
+Nothing here deletes an event the owner touched. Before any delete the event is read back and goes
+only if it is still an untouched hold (tentative, nobody invited, the slot's own times and title);
+otherwise it is left alone and its slot becomes ``converted``. A hold the owner deleted or moved
+is never deleted for that reason.
 
 * Expiry: an ask past ``hold_expires_at`` becomes ``expired``, and so does a draft older than
   ``time_asks.hold_hours`` since it was created.
@@ -15,10 +22,12 @@ still run, so the job never reconciles from a partial scan.
 * Lost: a placed slot is ``lost(now_busy)`` when another owner event now overlaps it. It is
   ``lost(owner_deleted)`` or ``lost(owner_moved)`` only when the hold's calendar synced after the
   hold was placed and within the staleness grace; a stale or partial sync concludes nothing.
-* Orphans: a time-ask hold on the Butlers calendar that no placed slot records (a duplicate left by
-  a crash between the provider create and the ledger write) is deleted once it is older than
-  ``time_asks.orphan_grace_minutes``. A listing that failed or may be truncated deletes nothing and
-  marks the pass incomplete.
+* Orphans: an untouched time-ask hold on the Butlers calendar that nothing keeps (a duplicate left
+  by a crash between the provider create and the ledger write) is deleted once it is older than
+  ``time_asks.orphan_grace_minutes``. Kept: ids recorded on a placed, converted or
+  ``lost(owner_moved)`` slot or on any slot of an open ask, and the slot key of every slot of an
+  open ask, including unknown and failed ones. The listing is paged to the end; one that failed
+  or may be truncated deletes nothing and sets ``orphans_complete=False``.
 * Release: every placed hold of an ask in a closing state is deleted; a failed delete stays
   ``placed`` (release pending) and is retried on the next pass.
 """
@@ -26,6 +35,7 @@ still run, so the job never reconciles from a partial scan.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -36,7 +46,15 @@ from butlers.core.temporal.invitation_quarantine import quarantined_invitation_s
 from .constants import SYNC_CURSOR_PROVIDER, projection_staleness_threshold
 from .errors import CalendarAuthError, CalendarRequestError, ConflictCheckUnavailable
 from .invitation_guard import pool_of
-from .time_asks import OPEN_STATES, RELEASING_STATES, _cas_state, _receipt, release_holds
+from .models import EventStatus
+from .time_asks import (
+    OPEN_STATES,
+    RELEASING_STATES,
+    _cas_state,
+    _receipt,
+    delete_hold_if_untouched,
+    release_holds,
+)
 
 if TYPE_CHECKING:
     from . import CalendarModule
@@ -143,45 +161,41 @@ async def _booked_elsewhere(pool: Any) -> int:
 
 
 async def _mark_lost(module: CalendarModule, pool: Any, slot: Any, reason: str) -> bool:
-    """Record a lost slot, deleting a hold the owner did not already delete.
+    """Record a slot the hold no longer holds.
 
-    A hold that cannot be deleted now is not marked lost, so the next pass retries and no tentative
-    event is left behind on the Butlers calendar.
+    Only ``now_busy`` removes the hold, and only an untouched one: a hold the owner touched
+    becomes ``converted`` and stays. ``owner_deleted`` has nothing to delete and ``owner_moved``
+    is the owner's own placement, so neither deletes. A hold that cannot be settled now stays
+    ``placed`` and the next pass retries.
     """
-    if reason != "owner_deleted":
-        try:
-            await module._require_provider().delete_event(
-                calendar_id=slot["hold_calendar_id"],
-                event_id=slot["hold_provider_event_id"],
-                send_updates="none",
-            )
-        except CalendarRequestError as exc:
-            if exc.status_code not in (404, 410):
-                logger.warning("time-ask lost hold delete failed (%s)", exc.status_code)
-                return False
-        except CalendarAuthError:
-            logger.warning("time-ask lost hold delete refused", exc_info=True)
+    state, lost_reason = "lost", reason
+    if reason == "now_busy":
+        outcome = await delete_hold_if_untouched(module, pool, slot, final_state="lost")
+        if outcome == "pending":
             return False
+        if outcome == "converted":
+            state, lost_reason = "converted", None
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute(
-            "UPDATE calendar_time_ask_slots SET hold_state = 'lost', lost_reason = $4,"
+            "UPDATE calendar_time_ask_slots SET hold_state = $5, lost_reason = $4,"
             " updated_at = now() WHERE ask_id = $1 AND offer_revision = $2 AND slot_no = $3"
             " AND hold_state = 'placed'",
             slot["ask_id"],
             slot["offer_revision"],
             slot["slot_no"],
-            reason,
+            lost_reason,
+            state,
         )
         await _receipt(
             conn,
             slot["ask_id"],
-            "slot_lost",
+            "slot_converted" if state == "converted" else "slot_lost",
             from_state=None,
             to_state=None,
             actor="job",
             revision=slot["offer_revision"],
         )
-    return True
+    return state == "lost"
 
 
 async def _detect_lost(module: CalendarModule, pool: Any, now: datetime) -> int:
@@ -216,11 +230,12 @@ async def _detect_lost(module: CalendarModule, pool: Any, now: datetime) -> int:
     return lost
 
 
-#: The provider lists at most this many events per call; a full page may be truncated.
-_LIST_LIMIT = 250
+_PAGE_SIZE = 250
+_MAX_PAGES = 40  # a week of the Butlers calendar never runs to ten thousand events
 _ORPHAN_WINDOW_BACK = timedelta(days=1)
 _ORPHAN_WINDOW_AHEAD = timedelta(days=31)
 _ORPHAN_STEP = timedelta(days=7)
+_HOLD_TITLE = re.compile(r"^Held \u00b7 .+ \(\d+/\d+\)$")
 
 
 class _ListingIncomplete(Exception):
@@ -235,19 +250,65 @@ async def _list_holds(module: CalendarModule, calendar_id: str, now: datetime) -
     horizon = now + _ORPHAN_WINDOW_AHEAD
     while start < horizon:
         end = min(start + _ORPHAN_STEP, horizon)
-        try:
-            events = await provider.list_events(
-                calendar_id=calendar_id, start_at=start, end_at=end, limit=_LIST_LIMIT
-            )
-        except (CalendarAuthError, CalendarRequestError) as exc:
-            raise _ListingIncomplete from exc
-        if len(events) >= _LIST_LIMIT:
-            raise _ListingIncomplete
-        for event in events:
-            if event.time_ask_id:
-                found[event.event_id] = event
+        token: str | None = None
+        for _page in range(_MAX_PAGES):
+            try:
+                events, token = await provider.list_events_page(
+                    calendar_id=calendar_id,
+                    start_at=start,
+                    end_at=end,
+                    limit=_PAGE_SIZE,
+                    page_token=token,
+                )
+            except (CalendarAuthError, CalendarRequestError, NotImplementedError) as exc:
+                raise _ListingIncomplete from exc
+            for event in events:
+                if event.time_ask_id:
+                    found[event.event_id] = event
+            if token is None:
+                break
+        else:
+            raise _ListingIncomplete  # never reached the last page
         start = end
     return found
+
+
+def _looks_untouched(event: Any) -> bool:
+    """An orphan has no slot row to compare with: tentative, nobody invited, a server title."""
+    return (
+        event.status == EventStatus.tentative
+        and not event.attendees
+        and bool(_HOLD_TITLE.match(event.title or ""))
+    )
+
+
+async def _kept(pool: Any) -> tuple[set[str], set[str]]:
+    """Event ids and slot keys no orphan pass may delete.
+
+    Ids recorded on a placed, converted or ``lost(owner_moved)`` slot, or on any slot of an open
+    ask; and the slot key of every slot of an open ask that records no id (unknown, failed or
+    pending), so a hold whose create outcome is not yet known is never taken for an orphan. A slot
+    that records an id keeps only that id: a second event for its key is a duplicate.
+    """
+    rows = await pool.fetch(
+        "SELECT s.ask_id, s.offer_revision, s.slot_no, s.hold_state, s.lost_reason,"
+        " s.hold_provider_event_id, a.state FROM calendar_time_ask_slots s"
+        " JOIN calendar_time_asks a ON a.id = s.ask_id"
+    )
+    ids: set[str] = set()
+    keys: set[str] = set()
+    for row in rows:
+        is_open = row["state"] in OPEN_STATES
+        if is_open and not row["hold_provider_event_id"]:
+            keys.add(f"{row['ask_id']}:{row['offer_revision']}:{row['slot_no']}")
+        keeps = (
+            is_open
+            or row["hold_state"] in ("placed", "converted")
+            or (row["hold_state"] == "lost" and row["lost_reason"] == "owner_moved")
+        )
+        if keeps and row["hold_provider_event_id"]:
+            ids.add(row["hold_provider_event_id"])
+    return ids, keys
 
 
 async def _delete_orphans(module: CalendarModule, pool: Any, now: datetime) -> dict[str, int]:
@@ -255,25 +316,16 @@ async def _delete_orphans(module: CalendarModule, pool: Any, now: datetime) -> d
     if not calendar_id:
         return {"orphans_deleted": 0, "orphans_pending": 0}
     holds = await _list_holds(module, calendar_id, now)
-    recorded = {
-        row["hold_provider_event_id"]
-        for row in await pool.fetch(
-            "SELECT s.hold_provider_event_id FROM calendar_time_ask_slots s"
-            " JOIN calendar_time_asks a ON a.id = s.ask_id"
-            " WHERE s.hold_provider_event_id IS NOT NULL AND ("
-            "s.hold_state = 'placed'"
-            " OR (s.hold_state = 'lost' AND s.lost_reason = 'owner_moved')"
-            " OR a.state = ANY($1::text[]))",
-            list(OPEN_STATES),
-        )
-    }
+    kept_ids, kept_keys = await _kept(pool)
     grace = timedelta(minutes=module._require_config().time_asks.orphan_grace_minutes)
     deleted = pending = 0
     for event_id, event in holds.items():
-        if event_id in recorded:
+        if event_id in kept_ids or event.time_ask_slot in kept_keys:
             continue
         if event.created_at is None or now - event.created_at <= grace:
             continue  # young or of unknown age: its ledger write may be in flight
+        if not _looks_untouched(event):
+            continue  # the owner made it theirs: not ours to delete
         try:
             await module._require_provider().delete_event(
                 calendar_id=calendar_id, event_id=event_id, send_updates="none"
@@ -307,12 +359,13 @@ async def _release_closed(module: CalendarModule, pool: Any) -> dict[str, int]:
         " ON s.ask_id = a.id WHERE a.state = ANY($1::text[]) AND s.hold_state = 'placed'",
         list(RELEASING_STATES),
     )
-    released = pending = 0
+    released = converted = pending = 0
     for ask in asks:
         outcome = await release_holds(module, ask["id"])
         released += outcome["released"]
+        converted += outcome["converted"]
         pending += outcome["pending"]
-    return {"released": released, "pending": pending}
+    return {"released": released, "converted": converted, "pending": pending}
 
 
 async def sweep(module: CalendarModule, *, now: datetime | None = None) -> dict[str, Any]:
@@ -321,10 +374,12 @@ async def sweep(module: CalendarModule, *, now: datetime | None = None) -> dict[
     now = now or datetime.now(UTC)
     summary: dict[str, Any] = {
         "complete": True,
+        "orphans_complete": True,
         "expired": 0,
         "booked_elsewhere": 0,
         "lost": 0,
         "released": 0,
+        "converted": 0,
         "pending": 0,
         "orphans_deleted": 0,
         "orphans_pending": 0,
@@ -350,7 +405,7 @@ async def sweep(module: CalendarModule, *, now: datetime | None = None) -> dict[
         summary.update(await _delete_orphans(module, pool, now))
     except (_ListingIncomplete, *_DB_ERRORS):
         logger.warning("time-ask orphan listing incomplete; nothing deleted", exc_info=True)
-        summary["complete"] = False
+        summary["orphans_complete"] = False
     try:
         summary["stale_ask_ids"] = await _stale_asks(pool)
     except _DB_ERRORS:

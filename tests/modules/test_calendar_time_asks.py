@@ -46,7 +46,8 @@ class _Provider(CalendarProvider):
         self.created: dict[str, datetime] = {}
         self.default_created = datetime(2026, 12, 1, tzinfo=UTC)
         self.list_error: Exception | None = None
-        self.list_cap: int | None = None
+        self.page_size: int | None = None  # a smaller page than asked for forces paging
+        self.endless = False  # a provider whose pages never end
         self.fail_after_create: set[int] = set()
         self.touched: dict[str, dict[str, Any]] = {}
 
@@ -80,6 +81,14 @@ class _Provider(CalendarProvider):
         return sorted(windows, key=lambda w: w.start_at)
 
     async def list_events(self, *, calendar_id, start_at=None, end_at=None, limit=50):
+        events, _token = await self.list_events_page(
+            calendar_id=calendar_id, start_at=start_at, end_at=end_at, limit=limit
+        )
+        return events
+
+    async def list_events_page(
+        self, *, calendar_id, start_at=None, end_at=None, limit=50, page_token=None
+    ):
         if self.list_error is not None:
             raise self.list_error
         events = [
@@ -87,8 +96,11 @@ class _Provider(CalendarProvider):
             for event_id, (cal, payload) in self.events.items()
             if cal == calendar_id and payload.start_at < end_at and payload.end_at > start_at
         ]
-        # A provider that fills its page may have more: model it by padding to the cap.
-        return events + [events[0]] * max(0, (self.list_cap or 0) - len(events)) if events else []
+        offset = int(page_token or 0)
+        size = self.page_size or limit
+        page = events[offset : offset + size]
+        more = offset + size < len(events)
+        return page, str(offset + size) if (more or self.endless) else None
 
     def _event(self, event_id, payload):
         edits = self.touched.get(event_id, {})

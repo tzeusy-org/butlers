@@ -14,6 +14,7 @@ import pytest
 
 from butlers.modules.calendar import time_ask_sweep, time_asks
 from butlers.modules.calendar.errors import CalendarRequestError
+from butlers.modules.calendar.models import AttendeeInfo
 from tests.modules.test_calendar_time_asks import (
     BUTLERS,
     NOW,
@@ -276,19 +277,90 @@ async def test_a_recorded_hold_is_never_an_orphan(db) -> None:
     assert result["orphans_deleted"] == 0 and len(provider.events) == 3
 
 
-async def test_a_failed_or_possibly_truncated_listing_deletes_nothing(db) -> None:
+async def test_a_failed_or_endless_listing_deletes_nothing(db) -> None:
     provider, pool, module, *_ = await _offered(db, butlers_synced=None)
     orphan = await _duplicate(provider, pool, age=timedelta(hours=2))
 
     provider.list_error = CalendarRequestError(status_code=500, message="boom")
     failed = await time_ask_sweep.sweep(module, now=T)
-    assert failed["complete"] is False and failed["orphans_deleted"] == 0
+    assert failed["orphans_complete"] is False and failed["orphans_deleted"] == 0
 
     provider.list_error = None
-    provider.list_cap = 250  # a full page may be truncated
-    full = await time_ask_sweep.sweep(module, now=T)
-    assert full["complete"] is False and full["orphans_deleted"] == 0
+    provider.endless = True  # never reaches a last page
+    endless = await time_ask_sweep.sweep(module, now=T)
+    assert endless["orphans_complete"] is False and endless["orphans_deleted"] == 0
     assert orphan in provider.events
+
+
+async def test_a_listing_longer_than_one_page_is_read_to_the_end(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    orphan = await _duplicate(provider, pool, age=timedelta(hours=2))
+    provider.page_size = 1  # four events, one per page
+
+    result = await time_ask_sweep.sweep(module, now=T)
+
+    assert result["orphans_complete"] is True and result["orphans_deleted"] == 1
+    assert orphan not in provider.events and len(provider.events) == 3
+
+
+async def test_a_listing_failure_does_not_stop_the_stale_condition(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    await pool.execute(
+        "UPDATE calendar_time_ask_slots SET hold_state = 'lost', lost_reason = 'now_busy'"
+    )
+    ask_id = str(await pool.fetchval("SELECT id FROM calendar_time_asks"))
+    provider.list_error = CalendarRequestError(status_code=500, message="boom")
+
+    result = await time_ask_sweep.sweep(module, now=T)
+
+    assert result["complete"] is True and result["orphans_complete"] is False
+    assert result["stale_ask_ids"] == [ask_id]
+
+
+async def test_an_orphan_the_owner_touched_is_not_deleted(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    orphan = await _duplicate(provider, pool, age=timedelta(hours=2))
+    provider.touch(orphan, attendees=[AttendeeInfo(email="guest@example.test")])
+
+    result = await time_ask_sweep.sweep(module, now=T)
+
+    assert result["orphans_deleted"] == 0 and orphan in provider.events
+
+
+async def test_the_hold_of_an_unrecorded_slot_of_an_open_ask_is_kept(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    event_id = await pool.fetchval(
+        "SELECT hold_provider_event_id FROM calendar_time_ask_slots WHERE slot_no = 2"
+    )
+    provider.created[event_id] = T - timedelta(days=1)
+    # The create timed out, so the ledger holds no id for the slot, yet the event exists.
+    await pool.execute(
+        "UPDATE calendar_time_ask_slots SET hold_state = 'unknown', hold_provider_event_id = NULL"
+        " WHERE slot_no = 2"
+    )
+
+    result = await time_ask_sweep.sweep(module, now=T)
+
+    assert result["orphans_deleted"] == 0 and event_id in provider.events
+
+
+async def test_an_expiring_hold_the_owner_added_an_attendee_to_is_not_deleted(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    mine = await pool.fetchval(
+        "SELECT hold_provider_event_id FROM calendar_time_ask_slots WHERE slot_no = 1"
+    )
+    provider.touch(mine, attendees=[AttendeeInfo(email="guest@example.test")])
+    expiry = await pool.fetchval("SELECT hold_expires_at FROM calendar_time_asks")
+
+    result = await time_ask_sweep.sweep(module, now=expiry + timedelta(minutes=1))
+
+    assert result["expired"] == 1 and result["released"] == 2 and result["converted"] == 1
+    assert list(provider.events) == [mine]
+    states = {
+        r["slot_no"]: r["hold_state"]
+        for r in await pool.fetch("SELECT slot_no, hold_state FROM calendar_time_ask_slots")
+    }
+    assert states == {1: "converted", 2: "released", 3: "released"}
 
 
 async def test_a_refused_orphan_delete_is_retried_next_pass(db) -> None:

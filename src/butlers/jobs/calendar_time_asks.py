@@ -76,8 +76,9 @@ async def run_calendar_time_asks_check(db: DatabaseManager, call_tool: Any) -> d
         return _skip("sweep_unavailable")
     if not isinstance(swept, dict) or swept.get("status") == "error":
         return _skip("sweep_refused")
+    # The orphan listing is separate: it feeds no condition, so only ``complete`` gates reconciling.
     complete = swept.get("complete") is True
-    if not complete:
+    if not complete or swept.get("orphans_complete") is False:
         mark_tick_incomplete()
     try:
         transitions = await reconcile_snapshot(
@@ -93,6 +94,8 @@ async def run_calendar_time_asks_check(db: DatabaseManager, call_tool: Any) -> d
     return {
         "reconciled": True,
         "complete": complete,
+        "orphans_complete": swept.get("orphans_complete") is not False,
+        "converted": swept.get("converted", 0),
         "expired": swept.get("expired", 0),
         "booked_elsewhere": swept.get("booked_elsewhere", 0),
         "lost": swept.get("lost", 0),

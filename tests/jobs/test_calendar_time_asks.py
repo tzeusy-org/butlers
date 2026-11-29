@@ -52,6 +52,19 @@ async def test_each_stale_ask_is_one_observation_carrying_ids_only(parts) -> Non
     assert all(set(o.metadata) == {"butler", "ask_id"} for o in observations)
 
 
+async def test_an_incomplete_orphan_listing_still_reconciles_the_stale_condition(parts) -> None:
+    db, reconcile, marks = parts
+
+    result = await job.run_calendar_time_asks_check(
+        db, _sweep(orphans_complete=False, stale_ask_ids=[A])
+    )
+
+    assert result["complete"] is True and result["orphans_complete"] is False
+    assert reconcile.await_args.kwargs["snapshot_complete"] is True
+    assert len(reconcile.await_args.kwargs["observations"]) == 1
+    assert marks == ["incomplete"]  # tick health still reads the partial orphan pass
+
+
 async def test_an_incomplete_sweep_reconciles_nothing_by_omission(parts) -> None:
     db, reconcile, marks = parts
 

@@ -382,6 +382,20 @@ class _GoogleProvider(CalendarProvider):
         end_at: datetime | None = None,
         limit: int = 50,
     ) -> list[CalendarEvent]:
+        events, _next = await self.list_events_page(
+            calendar_id=calendar_id, start_at=start_at, end_at=end_at, limit=limit
+        )
+        return events
+
+    async def list_events_page(
+        self,
+        *,
+        calendar_id: str,
+        start_at: datetime | None = None,
+        end_at: datetime | None = None,
+        limit: int = 50,
+        page_token: str | None = None,
+    ) -> tuple[list[CalendarEvent], str | None]:
         if limit < 1:
             raise ValueError("limit must be at least 1")
 
@@ -396,6 +410,8 @@ class _GoogleProvider(CalendarProvider):
             params["timeMin"] = _google_rfc3339(start_at)
         if end_at is not None:
             params["timeMax"] = _google_rfc3339(end_at)
+        if page_token:
+            params["pageToken"] = page_token
 
         payload = await self._request_google_json(
             "GET",
@@ -413,7 +429,8 @@ class _GoogleProvider(CalendarProvider):
             event = _google_event_to_calendar_event(item, fallback_timezone=self._config.timezone)
             if event is not None:
                 events.append(event)
-        return events
+        next_token = payload.get("nextPageToken")
+        return events, next_token if isinstance(next_token, str) and next_token else None
 
     async def get_event(self, *, calendar_id: str, event_id: str) -> CalendarEvent | None:
         normalized_event_id = event_id.strip()
