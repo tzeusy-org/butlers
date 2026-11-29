@@ -148,12 +148,14 @@ report a hold busy, so no other offer returns its slot.
 
 The workspace list SHALL NOT draw an untouched hold a second time (the strip and the hatched block
 draw it), and SHALL NOT hide anything else. A projected event is left out of the list only when it
-carries the hold's `time_ask_id`, sits on a calendar with the Butlers role, is `tentative` and has no
-attendee; a hold the owner moved to another calendar, confirmed, or turned into a meeting is the
+carries the hold's `time_ask_id`, sits on a calendar with the Butlers role, is `tentative`, has no
+attendee and still starts and ends at the original times stamped on it as private properties
+(`butlers_time_ask_start`, `butlers_time_ask_end`; the test reads the event alone, so every butler
+schema that projects the same event judges it alike, whichever schema holds the ledger); a hold the owner moved to another calendar, confirmed, or turned into a meeting is the
 owner's event and SHALL appear like any other.
 
 #### Scenario: A touched hold still shows
-- **WHEN** a hold is moved to the primary calendar, or gains an attendee, or is confirmed
+- **WHEN** a hold is moved to the primary calendar, dragged to another time, gains an attendee, or is confirmed
 - **THEN** the workspace list shows it
 
 #### Scenario: Conflict scan is unchanged by holds
