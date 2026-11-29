@@ -37,6 +37,7 @@ Five-second fleet verification with earned calm: nothing fabricated, failure nev
 | 24 (Chronicler regeneration) | 2026-11-21 | 15 | bu-uhbhzq | [2026-11-21-chronicler-pursuit.md](2026-11-21-chronicler-pursuit.md) |
 | 25 (QA self-healing) | 2026-11-21 | 15 | bu-ejow5p | [2026-11-21-qa-self-healing-pursuit.md](2026-11-21-qa-self-healing-pursuit.md) |
 | 26 (calendar ecosystem) | 2026-11-22 | 15 | bu-5ii4gj | [2026-11-22-calendar-pursuit.md](2026-11-22-calendar-pursuit.md) |
+| 27 (butler dev sandbox) | 2026-11-29 | 14 | bu-tpc8ho | [2026-11-29-butler-sandbox-pursuit.md](2026-11-29-butler-sandbox-pursuit.md) |
 
 ## Tier history
 
@@ -556,3 +557,23 @@ surfaces functional, calendar across other surfaces weak). Runs 24 (Chronicler r
 
 Eighteen further candidates were dropped or deferred; dispositions are in
 [the dossier](2026-11-22-calendar-pursuit.md). Report: https://claude.ai/artifact/CMbkGQPx9EeQy4tyf2Ccea (private to the owner).
+
+### 27 (butler dev sandbox) (2026-11-29) · epic bu-tpc8ho
+
+1. Sandbox Postgres cluster: a user-owned unix-socket PG17, a PgEndpoint seam, durable chain-head-keyed templates and a reaper (`bu-tpc8ho.1`)
+2. `butlers sandbox up|call|ls|down`: a pytest-free boot of a real roster butler from the worktree, with positive DB attestation and an env allowlist (`bu-tpc8ho.2`)
+3. Hermetic confinement: a bubblewrap network namespace per sandbox, reached over a unix socket, gated by a breakout probe (`bu-tpc8ho.3`)
+4. Zero-credential fidelity: a default-deny fakes registry, an outbox Switchboard, synthetic identity and a quarantined credential store (`bu-tpc8ho.4`)
+5. ScriptedRuntime and `sandbox drive`: the stand-in model acts through real MCP, and each step returns a compact receipt (`bu-tpc8ho.5`)
+6. Exact per-step DB diff from a logical decoding slot, with DbAssertion skeletons (`bu-tpc8ho.6`)
+7. Sandboxes as session tools: a stdio control MCP, the butler-sandbox subskill, docs and RFC 0040 (`bu-tpc8ho.7`)
+8. Behavioural evidence reviewers re-run: roster probes, sandbox receipts in the PR body, a replay verb and lane/reviewer steps (`bu-tpc8ho.8`)
+9. Sandbox clock: inject `now` into the scheduler tick and shift due rows (`bu-tpc8ho.9`)
+10. Constellations: Switchboard plus N roster butlers on one clone, with real inter-butler MCP (`bu-tpc8ho.10`)
+11. Goal-mode constellations for the RFC 0038 gate: one control-plane assembly factory, a scenario trace and an adversarial lead library (`bu-tpc8ho.11`)
+12. Real-model sandbox runs through a host-side credential-injecting relay, with per-sandbox budgets and a daily cap (`bu-tpc8ho.12`)
+13. One scenario format: converge the e2e runner and the sandbox into SandboxScenario, recorded and replayable (`bu-tpc8ho.13`)
+14. Kubernetes substrate: the same manifest rendered as a pod with a Postgres sidecar, lease, janitor and default-deny egress (`bu-tpc8ho.14`)
+
+Thirty further candidates were folded, dropped or deferred; dispositions are in
+[the dossier](2026-11-29-butler-sandbox-pursuit.md). Report: https://claude.ai/artifact/6uRPJ95z2ev7qz6oeCp8Xf (private to the owner).

@@ -69,6 +69,7 @@ live in the [JARVIS pursuit skill, Phase 4](../../.claude/skills/butlers-develop
 
 | Run | Dossier |
 |---|---|
+| 27 (2026-11-29) | [2026-11-29-butler-sandbox-pursuit.md](2026-11-29-butler-sandbox-pursuit.md) — butler dev sandbox lens |
 | 26 (2026-11-22) | [2026-11-22-calendar-pursuit.md](2026-11-22-calendar-pursuit.md) — calendar ecosystem lens |
 | 25 (2026-11-21) | [2026-11-21-qa-self-healing-pursuit.md](2026-11-21-qa-self-healing-pursuit.md) — QA self-healing lens |
 | 24 (2026-11-21) | [2026-11-21-chronicler-pursuit.md](2026-11-21-chronicler-pursuit.md) — Chronicler ingestion, indexing and regenerability lens |
