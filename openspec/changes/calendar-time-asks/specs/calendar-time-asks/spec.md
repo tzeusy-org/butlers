@@ -69,6 +69,17 @@ then earlier start). The result SHALL carry a `slot_set_digest`, the SHA-256 of 
 free/busy fetch bucket they were computed from. When the window holds fewer than `k` usable days, the
 function SHALL return as many slots as it found, including none.
 
+Every offered slot SHALL start on a 15-minute boundary with seconds and microseconds at zero, however
+the window's start was given (a window starting at "now" carries fractional seconds, and a busy window
+can end at any second): the free-slot tiling used for an offer rounds each gap start and each slot end
+up to the next boundary, while the shared `calendar_find_free_slots` tool keeps its existing tiling.
+Times the system stamps on a hold, or compares with what the provider reads back, SHALL be compared at
+whole-second precision, because a provider returns whole seconds.
+
+#### Scenario: Slots are aligned
+- **WHEN** an offer is previewed from a window that starts at 10:23:17.483912
+- **THEN** every slot starts on a 15-minute boundary with zero seconds, and the copy text shows times such as 10:30
+
 #### Scenario: Three slots on three days
 - **WHEN** the window holds free time on five local days
 - **THEN** three slots are returned on three distinct local days, not all in the same part of the day
