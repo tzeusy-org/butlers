@@ -71,6 +71,15 @@ class CalendarSyncState(BaseModel):
     last_batch_change_count: int = 0
 
 
+class CalendarTimeAskConfig(BaseModel):
+    """Limits of the time-ask ledger (``[modules.calendar.time_asks]``, bu-5ii4gj.8)."""
+
+    hold_hours: int = Field(default=72, ge=1, le=24 * 14)
+    open_cap: int = Field(default=6, ge=1, le=50)
+    hold_cap: int = Field(default=18, ge=3, le=150)
+    min_notice_hours: int = Field(default=18, ge=0, le=24 * 14)
+
+
 class CalendarConfig(ToolGroupMixin, BaseModel):
     """Configuration for the Calendar module.
 
@@ -93,6 +102,7 @@ class CalendarConfig(ToolGroupMixin, BaseModel):
         default_factory=CalendarNotificationDefaults
     )
     sync: CalendarSyncConfig = Field(default_factory=CalendarSyncConfig)
+    time_asks: CalendarTimeAskConfig = Field(default_factory=CalendarTimeAskConfig)
 
     @field_validator("provider")
     @classmethod

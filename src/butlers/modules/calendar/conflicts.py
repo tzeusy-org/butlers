@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -194,6 +197,83 @@ def _compute_free_slots(
         }
         for start, end, _ in candidates[:limit]
     ]
+
+
+DEFAULT_MIN_NOTICE = timedelta(hours=18)
+_PART_ORDER: tuple[str, ...] = ("morning", "afternoon", "evening")
+
+
+@dataclass(frozen=True)
+class SlotOffer:
+    """The slots chosen for one offer and the digest that binds them to their free/busy read."""
+
+    slots: list[dict[str, str]]
+    slot_set_digest: str
+
+
+def _part_of_day(hour: int) -> str:
+    for name in _PART_ORDER:
+        low, high = _PART_OF_DAY_BOUNDS[name]
+        if low <= hour < high:
+            return name
+    return "evening"  # unreachable: the bounds cover 0 to 24
+
+
+def offer_slots(
+    free: Sequence[tuple[datetime, datetime]],
+    *,
+    now: datetime,
+    k: int = 3,
+    min_notice: timedelta = DEFAULT_MIN_NOTICE,
+    display_timezone: str | None = None,
+    bucket: str = "",
+) -> SlotOffer:
+    """Pick at most ``k`` well-spread slots from already-free, duration-sized candidates.
+
+    Pure and deterministic: no provider call, no model. At most one slot per local day; days are
+    taken earliest first but skip the day right after a chosen one while a later day exists; within
+    the chosen days each slot prefers a part of the day (morning, afternoon, evening) not yet used.
+    No slot starts sooner than ``min_notice`` after ``now``. ``bucket`` names the free/busy fetch
+    the candidates came from, so the digest changes when either the slots or the read changes.
+    """
+    zone = _coerce_zoneinfo(display_timezone) if display_timezone else UTC
+    earliest = now + min_notice
+    by_day: dict[date, list[tuple[datetime, datetime]]] = {}
+    for start, end in sorted(set(free)):
+        if start < earliest:
+            continue
+        by_day.setdefault(start.astimezone(zone).date(), []).append((start, end))
+
+    days = sorted(by_day)
+    chosen_days: list[date] = []
+    for day in days:
+        if len(chosen_days) >= k:
+            break
+        if not chosen_days or (day - chosen_days[-1]).days >= 2:
+            chosen_days.append(day)
+    for day in days:
+        if len(chosen_days) >= k:
+            break
+        if day not in chosen_days:
+            chosen_days.append(day)
+
+    used_parts: set[str] = set()
+    picked: list[tuple[datetime, datetime]] = []
+    for day in sorted(chosen_days):
+        candidates = by_day[day]
+        fresh = [
+            c for c in candidates if _part_of_day(c[0].astimezone(zone).hour) not in used_parts
+        ]
+        start, end = (fresh or candidates)[0]
+        used_parts.add(_part_of_day(start.astimezone(zone).hour))
+        picked.append((start, end))
+
+    label = display_timezone or "UTC"
+    slots = [
+        {"start_at": s.isoformat(), "end_at": e.isoformat(), "timezone": label} for s, e in picked
+    ]
+    material = json.dumps({"slots": slots, "bucket": bucket}, sort_keys=True)
+    return SlotOffer(slots=slots, slot_set_digest=hashlib.sha256(material.encode()).hexdigest())
 
 
 # Only a failed read may read as "unavailable"; a coding error must surface as itself.

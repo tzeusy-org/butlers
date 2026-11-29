@@ -167,6 +167,7 @@ from .reminders import RemindersMixin, register_reminder_tools
 from .response_tools import register_response_tools
 from .sync import SyncMixin
 from .sync_queue import SyncQueueMixin
+from .time_ask_tools import register_time_ask_tools
 from .time_helpers import _cron_next_occurrence as _cron_next_occurrence
 from .time_helpers import _cron_occurrences_in_window as _cron_occurrences_in_window
 from .time_helpers import _format_ical_utc as _format_ical_utc
@@ -1308,3 +1309,4 @@ class CalendarModule(
         register_sync_tools(self, mcp, _tool, butler_name)
         register_reminder_tools(self, mcp, _tool, butler_name)
         register_proposal_tools(self, mcp, _tool, butler_name)
+        register_time_ask_tools(self, mcp, _tool, butler_name)

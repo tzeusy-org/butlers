@@ -1,0 +1,597 @@
+"""Time-ask ledger operations: preview, offer, withdraw, release (bu-5ii4gj.8 S1).
+
+Deterministic and model-free. The dashboard reaches these through owner-only tools; the S2 job
+reuses :func:`release_holds`. Every state change is a compare-and-set on the ask's ``version`` and
+appends a receipt. A hold lives on the Butlers subcalendar only, is tentative and opaque, has no
+attendee, and carries a server-composed title with the owner-verified entity name and nothing a
+counterparty wrote.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
+
+from butlers.core.entity_posture import fetch_entity_posture
+
+from .conflicts import _parse_slot_constraints, offer_slots
+from .constants import BUTLER_GENERATED_PRIVATE_KEY
+from .errors import CalendarAuthError, CalendarRequestError
+from .invitation_guard import pool_of
+from .models import CalendarEventCreate
+
+if TYPE_CHECKING:
+    from . import CalendarModule
+
+logger = logging.getLogger(__name__)
+
+DURATIONS = (15, 20, 30, 45, 60, 90, 120)
+MODES = ("call", "in_person", "unspecified")
+OPEN_STATES = ("draft", "offered", "picked", "countered")
+RELEASING_STATES = {
+    "declined": "declined",
+    "withdrawn": "withdrawn",
+    "booked": "booked",
+    "booked_elsewhere": "booked_elsewhere",
+    "expired": "expired",
+}
+MAX_WINDOW = timedelta(days=30)
+#: How many candidate slots the picker may choose from: enough tiles for a 30-day window.
+CANDIDATE_LIMIT = 600
+HOLD_PRIVATE_ASK = "butlers_time_ask"
+HOLD_PRIVATE_SLOT = "butlers_time_ask_slot"
+
+DEFAULT_TEMPLATE = "Hi {first_name}, I could do {duration} on {slots}. Let me know which suits you."
+
+
+def hold_event_id(ask_id: uuid.UUID | str, revision: int, slot_no: int) -> str:
+    """A provider event id that is the same for the same hold: a retried create cannot duplicate.
+
+    Google accepts 5 to 1024 characters of ``a-v`` and ``0-9``; hex digits qualify.
+    """
+    digest = hashlib.sha256(f"timeask:{ask_id}:{revision}:{slot_no}".encode()).hexdigest()
+    return "ta" + digest[:40]
+
+
+def hold_title(display_name: str, slot_no: int, total: int = 3) -> str:
+    return f"Held · {display_name} ({slot_no}/{total})"
+
+
+def _duration_words(minutes: int) -> str:
+    if minutes % 60 == 0:
+        hours = minutes // 60
+        return "1 hour" if hours == 1 else f"{hours} hours"
+    return f"{minutes} minutes"
+
+
+def _slot_words(slot: dict[str, str]) -> str:
+    start = datetime.fromisoformat(slot["start_at"]).astimezone(ZoneInfo(slot["timezone"]))
+    return f"{start.strftime('%a')} {start.day} {start.strftime('%b, %H:%M %Z')}"
+
+
+def render_offer_text(first_name: str, slots: list[dict[str, str]], duration_minutes: int) -> str:
+    """The copy text, rendered from typed slots only: no model text, no counterparty text."""
+    words = [_slot_words(slot) for slot in slots]
+    joined = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " or " + words[-1]
+    return DEFAULT_TEMPLATE.format(
+        first_name=first_name, duration=_duration_words(duration_minutes), slots=joined
+    )
+
+
+def _refused(reason: str, **extra: Any) -> dict[str, Any]:
+    return {"status": "refused", "reason": reason, **extra}
+
+
+def _slot_payload(row: Any) -> dict[str, Any]:
+    return {
+        "slot_no": row["slot_no"],
+        "start_at": row["start_at"].isoformat(),
+        "end_at": row["end_at"].isoformat(),
+        "timezone": row["timezone"],
+        "hold_state": row["hold_state"],
+        "lost_reason": row["lost_reason"],
+    }
+
+
+async def _entity(pool: Any, entity_id: uuid.UUID) -> tuple[str, str] | None:
+    row = await pool.fetchrow("SELECT canonical_name FROM public.entities WHERE id = $1", entity_id)
+    if row is None or not (row["canonical_name"] or "").strip():
+        return None
+    name = row["canonical_name"].strip()
+    return name, name.split()[0]
+
+
+def _bucket(candidates: list[tuple[datetime, datetime]]) -> str:
+    material = ",".join(f"{s.isoformat()}/{e.isoformat()}" for s, e in sorted(candidates))
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+async def _compute_offer(
+    module: CalendarModule,
+    *,
+    duration_minutes: int,
+    window_start: datetime,
+    window_end: datetime,
+    constraints: dict[str, Any],
+    now: datetime,
+) -> dict[str, Any]:
+    """Free/busy to a spread offer. ``available=False`` when free/busy cannot be read."""
+    found = await module._find_free_slots(
+        duration_minutes=duration_minutes,
+        search_start=max(window_start, now),
+        search_end=window_end,
+        constraints=constraints or None,
+        limit=CANDIDATE_LIMIT,
+    )
+    if found.get("status") == "error":
+        return {"available": False, "slots": [], "slot_set_digest": None}
+    candidates = [
+        (datetime.fromisoformat(s["start_at"]), datetime.fromisoformat(s["end_at"]))
+        for s in found["slots"]
+    ]
+    config = module._require_config()
+    offer = offer_slots(
+        candidates,
+        now=now,
+        min_notice=timedelta(hours=config.time_asks.min_notice_hours),
+        display_timezone=config.timezone,
+        bucket=_bucket(candidates),
+    )
+    return {"available": True, "slots": offer.slots, "slot_set_digest": offer.slot_set_digest}
+
+
+async def _receipt(
+    conn: Any,
+    ask_id: uuid.UUID,
+    kind: str,
+    *,
+    from_state: str | None,
+    to_state: str | None,
+    actor: str,
+    revision: int | None,
+) -> None:
+    await conn.execute(
+        "INSERT INTO calendar_time_ask_events (ask_id, kind, from_state, to_state, actor,"
+        " offer_revision) VALUES ($1, $2, $3, $4, $5, $6)",
+        ask_id,
+        kind,
+        from_state,
+        to_state,
+        actor,
+        revision,
+    )
+
+
+async def _cas_state(
+    conn: Any,
+    ask: Any,
+    new_state: str,
+    *,
+    actor: str,
+    kind: str,
+    extra_sql: str = "",
+    extra_args: tuple[Any, ...] = (),
+) -> int | None:
+    """Move an ask to ``new_state`` iff its version is unchanged. Returns the new version."""
+    row = await conn.fetchrow(
+        f"UPDATE calendar_time_asks SET state = $3, version = version + 1, updated_at = now()"
+        f"{extra_sql} WHERE id = $1 AND version = $2 RETURNING version",
+        ask["id"],
+        ask["version"],
+        new_state,
+        *extra_args,
+    )
+    if row is None:
+        return None
+    await _receipt(
+        conn,
+        ask["id"],
+        kind,
+        from_state=ask["state"],
+        to_state=new_state,
+        actor=actor,
+        revision=ask["offer_revision"],
+    )
+    return row["version"]
+
+
+async def _open_asks(pool: Any) -> list[Any]:
+    return await pool.fetch(
+        "SELECT id, state, created_at FROM calendar_time_asks"
+        " WHERE state = ANY($1::text[]) ORDER BY created_at ASC, id ASC",
+        list(OPEN_STATES),
+    )
+
+
+async def preview(
+    module: CalendarModule,
+    *,
+    counterparty_entity_id: uuid.UUID,
+    duration_minutes: int,
+    window_start: datetime,
+    window_end: datetime,
+    mode: str = "unspecified",
+    constraints: dict[str, Any] | None = None,
+    ask_id: uuid.UUID | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Open (or refresh) a draft ask and return three spread slots plus the copy text."""
+    now = now or datetime.now(UTC)
+    if duration_minutes not in DURATIONS:
+        return _refused("bad_duration")
+    if mode not in MODES:
+        return _refused("bad_mode")
+    if window_start.tzinfo is None or window_end.tzinfo is None:
+        return _refused("window_not_timezone_aware")
+    if window_end <= window_start or window_end - window_start > MAX_WINDOW:
+        return _refused("bad_window")
+    try:
+        part_of_day, avoid = _parse_slot_constraints(constraints)
+    except ValueError:
+        return _refused("bad_constraints")
+    clean: dict[str, Any] = {}
+    if part_of_day:
+        clean["part_of_day"] = part_of_day
+    if avoid:
+        clean["avoid_weekdays"] = sorted(avoid)
+
+    pool = pool_of(module)
+    posture = await fetch_entity_posture(pool, counterparty_entity_id)
+    entity = await _entity(pool, counterparty_entity_id)
+    if posture is None or entity is None:
+        return _refused("unresolved_counterparty")
+    if posture in ("no_contact", "deceased"):
+        return _refused(posture)
+
+    open_rows = await _open_asks(pool)
+    if ask_id is None and len(open_rows) >= module._require_config().time_asks.open_cap:
+        return _refused(
+            "open_cap",
+            oldest_open=[str(r["id"]) for r in open_rows[:3]],
+        )
+
+    computed = await _compute_offer(
+        module,
+        duration_minutes=duration_minutes,
+        window_start=window_start,
+        window_end=window_end,
+        constraints=clean,
+        now=now,
+    )
+    if not computed["available"]:
+        return {"status": "ok", "available": False, "slots": [], "ask_id": None}
+
+    import json
+
+    async with pool.acquire() as conn, conn.transaction():
+        if ask_id is None:
+            row = await conn.fetchrow(
+                "INSERT INTO calendar_time_asks (origin, channel, counterparty_entity_id,"
+                " duration_minutes, window_start, window_end, mode, constraints, state,"
+                " slot_set_digest) VALUES ('owner_dashboard', 'other', $1, $2, $3, $4, $5,"
+                " ($6::text)::jsonb, 'draft', $7) RETURNING id, version",
+                counterparty_entity_id,
+                duration_minutes,
+                window_start,
+                window_end,
+                mode,
+                json.dumps(clean),
+                computed["slot_set_digest"],
+            )
+            await _receipt(
+                conn,
+                row["id"],
+                "opened",
+                from_state=None,
+                to_state="draft",
+                actor="owner",
+                revision=0,
+            )
+        else:
+            row = await conn.fetchrow(
+                "UPDATE calendar_time_asks SET duration_minutes = $2, window_start = $3,"
+                " window_end = $4, mode = $5, constraints = ($6::text)::jsonb,"
+                " slot_set_digest = $7, version = version + 1, updated_at = now()"
+                " WHERE id = $1 AND state = 'draft' RETURNING id, version",
+                ask_id,
+                duration_minutes,
+                window_start,
+                window_end,
+                mode,
+                json.dumps(clean),
+                computed["slot_set_digest"],
+            )
+            if row is None:
+                return _refused("not_a_draft")
+    return {
+        "status": "ok",
+        "available": True,
+        "ask_id": str(row["id"]),
+        "version": row["version"],
+        "slots": computed["slots"],
+        "slot_set_digest": computed["slot_set_digest"],
+        "copy_text": (
+            render_offer_text(entity[1], computed["slots"], duration_minutes)
+            if computed["slots"]
+            else None
+        ),
+    }
+
+
+async def _place_hold(
+    module: CalendarModule, ask: Any, slot: Any, display_name: str, calendar_id: str
+) -> tuple[str, str | None]:
+    """Create one hold. Returns ``(hold_state, provider_event_id)``; a duplicate id is a success."""
+    provider = module._require_provider()
+    event_id = hold_event_id(ask["id"], slot["offer_revision"], slot["slot_no"])
+    payload = CalendarEventCreate(
+        event_id=event_id,
+        title=hold_title(display_name, slot["slot_no"]),
+        start_at=slot["start_at"],
+        end_at=slot["end_at"],
+        timezone=slot["timezone"],
+        status="tentative",
+        private_metadata={
+            BUTLER_GENERATED_PRIVATE_KEY: "true",
+            HOLD_PRIVATE_ASK: str(ask["id"]),
+            HOLD_PRIVATE_SLOT: f"{slot['offer_revision']}:{slot['slot_no']}",
+        },
+    )
+    try:
+        await provider.create_event(calendar_id=calendar_id, payload=payload)
+    except CalendarRequestError as exc:
+        if exc.status_code != 409:
+            logger.warning("time-ask hold create failed (%s)", exc.status_code)
+            return "failed", None
+        # The same hold already exists: a retried offer, not a second event.
+    except CalendarAuthError:
+        logger.warning("time-ask hold create refused by the provider", exc_info=True)
+        return "failed", None
+    return "placed", event_id
+
+
+async def offer(
+    module: CalendarModule,
+    *,
+    ask_id: uuid.UUID,
+    slot_set_digest: str,
+    version: int,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Place the holds for a previewed draft and mark it offered (copy delivery only)."""
+    now = now or datetime.now(UTC)
+    pool = pool_of(module)
+    ask = await pool.fetchrow("SELECT * FROM calendar_time_asks WHERE id = $1", ask_id)
+    if ask is None:
+        return _refused("not_found")
+    entity = await _entity(pool, ask["counterparty_entity_id"])
+    if entity is None:
+        return _refused("unresolved_counterparty")
+    posture = await fetch_entity_posture(pool, ask["counterparty_entity_id"])
+    if posture in ("no_contact", "deceased"):
+        return _refused(posture)
+
+    existing = await pool.fetch(
+        "SELECT * FROM calendar_time_ask_slots WHERE ask_id = $1 AND offer_revision = $2"
+        " ORDER BY slot_no",
+        ask_id,
+        ask["offer_revision"],
+    )
+    resuming = ask["state"] == "draft" and ask["offer_revision"] > 0 and bool(existing)
+    if ask["state"] == "offered" and ask["slot_set_digest"] == slot_set_digest:
+        return await _offer_result(ask, existing, entity[1])  # a replayed tap
+    if ask["state"] not in ("draft",):
+        return _refused("not_a_draft")
+    if not resuming and ask["version"] != version:
+        return _refused("version_conflict")
+
+    if resuming and ask["slot_set_digest"] == slot_set_digest:
+        slots = existing
+        revision = ask["offer_revision"]
+    else:
+        computed = await _compute_offer(
+            module,
+            duration_minutes=ask["duration_minutes"],
+            window_start=ask["window_start"],
+            window_end=ask["window_end"],
+            constraints=_as_dict(ask["constraints"]),
+            now=now,
+        )
+        if not computed["available"]:
+            return {"status": "ok", "available": False, "slots": []}
+        if computed["slot_set_digest"] != slot_set_digest or not computed["slots"]:
+            return {
+                "status": "stale",
+                "available": True,
+                "slots": computed["slots"],
+                "slot_set_digest": computed["slot_set_digest"],
+                "version": ask["version"],
+            }
+        cap = module._require_config().time_asks.hold_cap
+        placed = await pool.fetchval(
+            "SELECT count(*) FROM calendar_time_ask_slots WHERE hold_state = 'placed'"
+        )
+        if placed + len(computed["slots"]) > cap:
+            return _refused("hold_cap")
+        revision = ask["offer_revision"] + 1
+        hours = module._require_config().time_asks.hold_hours
+        async with pool.acquire() as conn, conn.transaction():
+            moved = await conn.fetchrow(
+                "UPDATE calendar_time_asks SET offer_revision = $3, slot_set_digest = $4,"
+                " hold_expires_at = $5, version = version + 1, updated_at = now()"
+                " WHERE id = $1 AND version = $2 RETURNING version",
+                ask_id,
+                ask["version"],
+                revision,
+                computed["slot_set_digest"],
+                now + timedelta(hours=hours),
+            )
+            if moved is None:
+                return _refused("version_conflict")
+            for number, slot in enumerate(computed["slots"], start=1):
+                await conn.execute(
+                    "INSERT INTO calendar_time_ask_slots (ask_id, offer_revision, slot_no,"
+                    " start_at, end_at, timezone) VALUES ($1, $2, $3, $4, $5, $6)",
+                    ask_id,
+                    revision,
+                    number,
+                    datetime.fromisoformat(slot["start_at"]),
+                    datetime.fromisoformat(slot["end_at"]),
+                    slot["timezone"],
+                )
+        ask = await pool.fetchrow("SELECT * FROM calendar_time_asks WHERE id = $1", ask_id)
+        slots = await pool.fetch(
+            "SELECT * FROM calendar_time_ask_slots WHERE ask_id = $1 AND offer_revision = $2"
+            " ORDER BY slot_no",
+            ask_id,
+            revision,
+        )
+
+    calendar_id = module._resolve_role_calendar_id("butlers")
+    if not calendar_id:
+        return _refused("no_butlers_calendar")
+    for slot in slots:
+        if slot["hold_state"] == "placed":
+            continue
+        state, event_id = await _place_hold(module, ask, slot, entity[0], calendar_id)
+        await pool.execute(
+            "UPDATE calendar_time_ask_slots SET hold_state = $4, hold_calendar_id = $5,"
+            " hold_provider_event_id = $6, updated_at = now()"
+            " WHERE ask_id = $1 AND offer_revision = $2 AND slot_no = $3",
+            ask_id,
+            slot["offer_revision"],
+            slot["slot_no"],
+            state,
+            calendar_id if state == "placed" else None,
+            event_id,
+        )
+    slots = await pool.fetch(
+        "SELECT * FROM calendar_time_ask_slots WHERE ask_id = $1 AND offer_revision = $2"
+        " ORDER BY slot_no",
+        ask_id,
+        revision,
+    )
+    ask = await pool.fetchrow("SELECT * FROM calendar_time_asks WHERE id = $1", ask_id)
+    if any(s["hold_state"] != "placed" for s in slots):
+        # Nothing is offered until every hold exists; a retry places only the missing ones.
+        return {
+            "status": "draft",
+            "reason": "hold_failed",
+            "ask_id": str(ask_id),
+            "version": ask["version"],
+            "slot_set_digest": ask["slot_set_digest"],
+            "slots": [_slot_payload(s) for s in slots],
+        }
+    async with pool.acquire() as conn, conn.transaction():
+        new_version = await _cas_state(conn, ask, "offered", actor="owner", kind="offered")
+    if new_version is None:
+        return _refused("version_conflict")
+    ask = await pool.fetchrow("SELECT * FROM calendar_time_asks WHERE id = $1", ask_id)
+    return await _offer_result(ask, slots, entity[1])
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        import json
+
+        value = json.loads(value)
+    return dict(value or {})
+
+
+async def _offer_result(ask: Any, slots: Any, first_name: str) -> dict[str, Any]:
+    payload = [
+        {
+            "start_at": s["start_at"].isoformat(),
+            "end_at": s["end_at"].isoformat(),
+            "timezone": s["timezone"],
+        }
+        for s in slots
+    ]
+    return {
+        "status": "ok",
+        "available": True,
+        "ask_id": str(ask["id"]),
+        "state": ask["state"],
+        "version": ask["version"],
+        "offer_revision": ask["offer_revision"],
+        "hold_expires_at": ask["hold_expires_at"].isoformat() if ask["hold_expires_at"] else None,
+        "slot_set_digest": ask["slot_set_digest"],
+        "slots": [_slot_payload(s) for s in slots],
+        "copy_text": render_offer_text(first_name, payload, ask["duration_minutes"]),
+    }
+
+
+async def release_holds(
+    module: CalendarModule, ask_id: uuid.UUID, *, lost_reason: str | None = None
+) -> dict[str, int]:
+    """Delete every placed hold of an ask. A hold the provider no longer has counts as released;
+    a delete that fails leaves the slot ``placed`` (shown as release pending) for the next try."""
+    pool = pool_of(module)
+    provider = module._require_provider()
+    rows = await pool.fetch(
+        "SELECT offer_revision, slot_no, hold_calendar_id, hold_provider_event_id"
+        " FROM calendar_time_ask_slots WHERE ask_id = $1 AND hold_state = 'placed'",
+        ask_id,
+    )
+    released = pending = 0
+    for row in rows:
+        try:
+            await provider.delete_event(
+                calendar_id=row["hold_calendar_id"],
+                event_id=row["hold_provider_event_id"],
+                send_updates="none",
+            )
+        except CalendarRequestError as exc:
+            if exc.status_code not in (404, 410):
+                pending += 1
+                logger.warning("time-ask hold delete failed (%s)", exc.status_code)
+                continue
+        except CalendarAuthError:
+            pending += 1
+            logger.warning("time-ask hold delete refused by the provider", exc_info=True)
+            continue
+        await pool.execute(
+            "UPDATE calendar_time_ask_slots SET hold_state = 'released', updated_at = now()"
+            " WHERE ask_id = $1 AND offer_revision = $2 AND slot_no = $3",
+            ask_id,
+            row["offer_revision"],
+            row["slot_no"],
+        )
+        released += 1
+    return {"released": released, "pending": pending}
+
+
+async def withdraw(module: CalendarModule, *, ask_id: uuid.UUID, version: int) -> dict[str, Any]:
+    pool = pool_of(module)
+    ask = await pool.fetchrow("SELECT * FROM calendar_time_asks WHERE id = $1", ask_id)
+    if ask is None:
+        return _refused("not_found")
+    if ask["state"] == "withdrawn":
+        return {
+            "status": "ok",
+            "ask_id": str(ask_id),
+            "state": "withdrawn",
+            **await _tally(pool, ask_id),
+        }
+    if ask["state"] not in OPEN_STATES:
+        return _refused("not_open")
+    if ask["version"] != version:
+        return _refused("version_conflict")
+    async with pool.acquire() as conn, conn.transaction():
+        new_version = await _cas_state(conn, ask, "withdrawn", actor="owner", kind="withdrawn")
+    if new_version is None:
+        return _refused("version_conflict")
+    outcome = await release_holds(module, ask_id)
+    return {"status": "ok", "ask_id": str(ask_id), "state": "withdrawn", **outcome}
+
+
+async def _tally(pool: Any, ask_id: uuid.UUID) -> dict[str, int]:
+    pending = await pool.fetchval(
+        "SELECT count(*) FROM calendar_time_ask_slots WHERE ask_id = $1 AND hold_state = 'placed'",
+        ask_id,
+    )
+    return {"released": 0, "pending": int(pending)}
