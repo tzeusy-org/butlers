@@ -693,18 +693,18 @@ async def delete_hold_if_untouched(
 ) -> str:
     """Delete a placed hold only when the owner has not touched it.
 
-    Reads the event first. Gone counts as ``released``; a touched event (an attendee added,
-    moved, retitled or confirmed) is the owner's now, is left alone and the slot becomes
-    ``converted``. Returns ``released``, ``converted`` or ``pending`` (a read or delete failed;
-    the slot stays ``placed`` for the next try). The caller records the new slot state.
+    Reads the event first. Gone (absent or cancelled) counts as ``released``; a touched event
+    (an attendee added, moved, retitled or confirmed) is the owner's now, is left alone and the
+    slot becomes ``converted``. Returns ``released``, ``converted`` or ``pending`` (a read or
+    delete failed; the slot stays ``placed`` for the next try). The caller records the new state.
     """
     provider = module._require_provider()
     try:
         event = await provider.get_event(
             calendar_id=slot["hold_calendar_id"], event_id=slot["hold_provider_event_id"]
         )
-        if event is None:
-            return final_state
+        if event is None or event.status == EventStatus.cancelled:
+            return final_state  # already gone
         total = await pool.fetchval(
             "SELECT count(*) FROM calendar_time_ask_slots WHERE ask_id = $1"
             " AND offer_revision = $2",

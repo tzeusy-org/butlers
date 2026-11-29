@@ -1160,12 +1160,16 @@ async def query_calendar_workspace(
         "COALESCE(i.status, e.status) != 'cancelled'",
         # An untouched time-ask hold is drawn by the "Asked for your time" strip and the hatched
         # grid block (bu-5ii4gj.8), so it is not also listed as an ordinary entry. Only a
-        # tentative, attendee-free event on a Butlers-role calendar is hidden: a hold the owner
-        # moved to another calendar, or turned into a meeting, is the owner's event and shows.
+        # tentative, attendee-free event on a Butlers-role calendar that still matches a placed
+        # slot's recorded id and original times is hidden: a hold the owner moved, took to another
+        # calendar, confirmed or turned into a meeting is the owner's event and shows.
         "NOT (e.metadata ? 'time_ask_id' AND s.time_role = 'butler'"
         " AND COALESCE(i.status, e.status) = 'tentative'"
         " AND COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(e.metadata->'attendees') = 'array'"
-        " THEN e.metadata->'attendees' END), 0) = 0)",
+        " THEN e.metadata->'attendees' END), 0) = 0"
+        " AND EXISTS (SELECT 1 FROM calendar_time_ask_slots ts WHERE ts.hold_state = 'placed'"
+        " AND ts.hold_provider_event_id = e.origin_ref"
+        " AND ts.start_at = i.starts_at AND ts.end_at = i.ends_at))",
     ]
     args: list[Any] = [view, end, start]
     idx = 4

@@ -391,6 +391,33 @@ async def test_withdraw_never_deletes_a_hold_the_owner_touched(db) -> None:
     assert states == {1: "converted", 2: "released", 3: "released"}
 
 
+async def test_a_hold_the_provider_reports_cancelled_is_released_not_converted(db) -> None:
+    provider = _Provider()
+    pool, module = await _world(db, provider)
+    entity = await _person(pool)
+    preview = await _preview(module, entity)
+    ask_id = uuid.UUID(preview["ask_id"])
+    offered = await time_asks.offer(
+        module,
+        ask_id=ask_id,
+        slot_set_digest=preview["slot_set_digest"],
+        version=preview["version"],
+        now=NOW,
+    )
+    gone = await pool.fetchval(
+        "SELECT hold_provider_event_id FROM calendar_time_ask_slots WHERE slot_no = 1"
+    )
+    provider.touch(gone, status=EventStatus.cancelled)
+
+    out = await time_asks.withdraw(module, ask_id=ask_id, version=offered["version"])
+
+    assert (out["released"], out["converted"], out["pending"]) == (3, 0, 0)
+    states = {
+        r["hold_state"] for r in await pool.fetch("SELECT hold_state FROM calendar_time_ask_slots")
+    }
+    assert states == {"released"}
+
+
 async def test_a_counterparty_who_must_not_be_contacted_is_refused_with_a_reason(db) -> None:
     provider = _Provider()
     pool, module = await _world(db, provider)
