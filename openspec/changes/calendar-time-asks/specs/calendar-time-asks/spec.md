@@ -146,6 +146,16 @@ A hold SHALL NOT inflate the owner's day load or the overlap radar: it is butler
 existing analysis-candidate rule excludes butler-generated rows. The provider's free/busy SHALL still
 report a hold busy, so no other offer returns its slot.
 
+The workspace list SHALL NOT draw an untouched hold a second time (the strip and the hatched block
+draw it), and SHALL NOT hide anything else. A projected event is left out of the list only when it
+carries the hold's `time_ask_id`, sits on a calendar with the Butlers role, is `tentative` and has no
+attendee; a hold the owner moved to another calendar, confirmed, or turned into a meeting is the
+owner's event and SHALL appear like any other.
+
+#### Scenario: A touched hold still shows
+- **WHEN** a hold is moved to the primary calendar, or gains an attendee, or is confirmed
+- **THEN** the workspace list shows it
+
 #### Scenario: Conflict scan is unchanged by holds
 - **WHEN** the conflict scan and the day load are computed before and after three holds are placed
 - **THEN** their results are identical
@@ -269,22 +279,34 @@ ID: REQ-calendar-time-asks-008
 Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
-A deterministic, zero-model job `calendar_time_asks` SHALL delete every placed hold whose ask has
+A deterministic, zero-model job `calendar_time_asks` SHALL release every placed hold whose ask has
 reached `hold_expires_at`, and set the ask to `expired`; the same pass SHALL expire a `draft` 72 hours after its `created_at`. The one quiet digest line for expiry is deferred to the slice that
 wires time asks to the delivery ledger; until then the job returns and logs the counts. A hold that
 fails to delete SHALL be retried on the next tick, SHALL stay visible as "release pending", and SHALL
 never be reported as released. The job SHALL release every hold of an ask that reaches `declined`,
 `withdrawn`, `booked` or `booked_elsewhere` without owner action.
 
-The job SHALL also find and delete an orphaned hold: an event on the Butlers calendar that carries the
-private property `butlers_time_ask` (an id, never third-party text) but is not recorded as the
-`hold_provider_event_id` of a `placed` slot, of a slot `lost` as `owner_moved` (the owner moved it on
-purpose), or of any slot of an ask that is still open. It SHALL delete one only when it is older than
+Nothing SHALL delete an event the owner touched. Before any delete (release, lost or orphan) the
+event SHALL be read back from the provider and deleted only while it is still an untouched hold:
+`tentative`, no attendee, the slot's own start and end, and a server-composed hold title. An event that
+is not (an attendee was added, it was moved, retitled or confirmed) SHALL be left in place and its slot
+set to `converted`. An event the provider no longer has counts as released. A hold the owner deleted or
+moved SHALL never be deleted for that reason: `lost(owner_deleted)` has nothing to delete and
+`lost(owner_moved)` is the owner's own placement.
+
+The job SHALL also find and delete an orphaned hold: an untouched event on the Butlers calendar that carries the
+private property `butlers_time_ask` (an id, never third-party text) and that nothing keeps. Kept are:
+the event id recorded on any slot of an ask that is not closed, or on a `placed`, `converted` or
+`lost(owner_moved)` slot; and the slot key (`butlers_time_ask_slot`) of every slot of an open ask that
+records no event id, including `pending`, `failed` and `unknown` slots, whose create outcome may not be
+known yet. It SHALL delete one only when it is older than
 `time_asks.orphan_grace_minutes` by the provider's created time (an event of unknown age is kept, so a
 hold whose ledger write is in flight is never deleted) and only after a complete listing of the
-open-ask horizon (one day back to 31 days ahead, in week-sized requests). A listing that failed or whose
-page may be truncated SHALL delete nothing and SHALL mark the pass incomplete. A 404 or 410 on delete
-counts as gone; a refused delete is retried on the next tick.
+open-ask horizon (one day back to 31 days ahead, in week-sized requests, each followed through every
+`pageToken` page to the last). A listing that failed, cannot page, or never reaches its last page SHALL
+delete nothing and SHALL mark the orphan pass incomplete. That incompleteness SHALL NOT stop the stale-ask
+condition of REQ-calendar-time-asks-010 from reconciling, because that condition does not read the
+listing. A 404 or 410 on delete counts as gone; a refused delete is retried on the next tick.
 
 #### Scenario: A duplicate left by a crash is deleted
 - **WHEN** a crash between a provider create and its ledger write was followed by a retry, leaving an
@@ -296,12 +318,29 @@ counts as gone; a refused delete is retried on the next tick.
 - **THEN** it is not deleted
 
 #### Scenario: A partial listing deletes nothing
-- **WHEN** the Butlers-calendar listing fails or returns a full page
+- **WHEN** the Butlers-calendar listing fails or never reaches its last page
 - **THEN** no orphan is deleted and the tick is marked incomplete
+- **AND** the stale-ask condition still reconciles from the rest of the pass
+
+#### Scenario: A long listing is read to the end
+- **WHEN** the Butlers calendar holds more events in a week than one page returns
+- **THEN** every page is read before any orphan is chosen
+
+#### Scenario: An orphan the owner touched is kept
+- **WHEN** an unrecorded hold has gained an attendee
+- **THEN** it is not deleted
+
+#### Scenario: An unknown slot's hold is kept
+- **WHEN** a slot of an open ask is `unknown` and records no event id
+- **THEN** an event carrying that slot key is not deleted as an orphan
 
 #### Scenario: Expiry deletes the holds
 - **WHEN** the tick runs after `hold_expires_at`
 - **THEN** the three holds are deleted and the ask is `expired`
+
+#### Scenario: An owner-edited hold survives expiry
+- **WHEN** the owner added an attendee to a hold and the ask then expires
+- **THEN** that event is not deleted and its slot becomes `converted`, and the other holds are deleted
 
 #### Scenario: A failed delete stays pending
 - **WHEN** the provider refuses a hold deletion at expiry
@@ -314,10 +353,11 @@ Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
 The job SHALL mark a placed slot `lost` with reason `now_busy` when a busy window from another owner calendar's
-projection (never the hold's own event) now overlaps it, and SHALL delete its hold first, leaving the
-slot `placed` for a retry when the delete fails. It SHALL mark a slot `lost` with reason `owner_deleted` or
+projection (never the hold's own event) now overlaps it, and SHALL delete its hold first, as
+REQ-calendar-time-asks-008 allows, leaving the slot `placed` for a retry when the delete fails and
+marking it `converted` instead of `lost` when the owner touched the hold. It SHALL mark a slot `lost` with reason `owner_deleted` or
 `owner_moved` only when the calendar sync is fresh and complete under the calendar sync freshness
-gate; a stale or partial sync SHALL conclude nothing. It SHALL set the ask to `booked_elsewhere` and
+gate; a stale or partial sync SHALL conclude nothing. Neither of those reasons deletes anything. It SHALL set the ask to `booked_elsewhere` and
 release its holds when a projected event in the window lists the counterparty's email (from `public.entity_info`,
 type `email`) and is not a quarantined invitation.
 

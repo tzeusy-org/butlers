@@ -60,7 +60,7 @@ ID: REQ-module-calendar-064
 Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
-The module SHALL provide a deterministic hold writer, used by the time-ask ledger and reached only through the owner-authority time-ask tools in this change, that creates one private hold per offered slot on the Butlers subcalendar only. A hold SHALL be created with status `tentative`, opaque transparency and no attendees; its title SHALL be composed by the server from the owner-verified entity name and the offered slot count (`n/<m>`); and it SHALL carry the private properties `butler_generated`, `butlers_time_ask` and `butlers_time_ask_slot`. Creation SHALL be idempotent through the module's mutation idempotency key over the ask, revision and slot number: an applied record is reused and a retry sends no second create. Nothing SHALL be passed to the provider as a caller-chosen event id or request id. A hold SHALL keep the provider's default opaque transparency. A hold's provider event exposes the ask id and slot marker (ids only) so an orphaned hold can be found. The writer SHALL delete a hold by the provider event id it recorded and SHALL treat a hold already absent as released.
+The module SHALL provide a deterministic hold writer, used by the time-ask ledger and reached only through the owner-authority time-ask tools in this change, that creates one private hold per offered slot on the Butlers subcalendar only. A hold SHALL be created with status `tentative`, opaque transparency and no attendees; its title SHALL be composed by the server from the owner-verified entity name and the offered slot count (`n/<m>`); and it SHALL carry the private properties `butler_generated`, `butlers_time_ask` and `butlers_time_ask_slot`. Creation SHALL be idempotent through the module's mutation idempotency key over the ask, revision and slot number: an applied record is reused and a retry sends no second create. Nothing SHALL be passed to the provider as a caller-chosen event id or request id. A hold SHALL keep the provider's default opaque transparency. A hold's provider event exposes the ask id and slot marker (ids only) so an orphaned hold can be found. The writer SHALL delete a hold by the provider event id it recorded, but only after reading the event back and finding it an untouched hold (tentative, no attendee, the slot's own start and end, a server-composed hold title); an event the owner touched is left alone and its slot becomes `converted`. It SHALL treat a hold already absent as released. The provider's event listing SHALL be followable through the provider's page token so that a caller can read a window to its last page.
 
 #### Scenario: A hold lands on the Butlers subcalendar
 
@@ -72,6 +72,11 @@ The module SHALL provide a deterministic hold writer, used by the time-ask ledge
 
 - **WHEN** the writer is called twice with the same request id
 - **THEN** one provider event exists and both calls report its id
+
+#### Scenario: An owner-edited hold is not deleted
+
+- **WHEN** the writer is asked to release a hold that now has an attendee
+- **THEN** the event is left in place and the slot is reported `converted`
 
 #### Scenario: Deleting an absent hold is not an error
 
