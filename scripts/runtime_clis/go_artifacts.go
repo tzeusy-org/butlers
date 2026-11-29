@@ -21,7 +21,7 @@ import (
 	"strings"
 )
 
-const builder = "sha256:bbb255b0e131db500cf0520adc97441d2260cf629c7fa7e39e025ddf53995a24"
+const builder = "sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52"
 
 type entry struct {
 	Path   string `json:"path"`
@@ -50,7 +50,7 @@ func digest(file string) (string, error) {
 }
 
 func target() map[string]string {
-	return map[string]string{"go": "1.25.11", "platform": "linux-amd64", "builder": builder}
+	return map[string]string{"go": "1.26.11", "platform": "linux-amd64", "builder": builder}
 }
 
 func projectPins(project string) (map[string]string, error) {
@@ -135,7 +135,7 @@ func inventory(root string, canonical bool) ([]entry, error) {
 }
 
 func contained() error {
-	if runtime.Version() != "go1.25.11" || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+	if runtime.Version() != "go1.26.11" || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		return errors.New("wrong Go builder target")
 	}
 	interfaces, err := net.Interfaces()

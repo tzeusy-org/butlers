@@ -6,8 +6,8 @@
 ARG BUTLERS_BASE_IMAGE
 
 # Retain the original WhatsApp bridge source build and dependency lock.
-# Digest-pinned for full reproducibility (Go 1.25.11).
-FROM golang:1.25.11-bookworm@sha256:bbb255b0e131db500cf0520adc97441d2260cf629c7fa7e39e025ddf53995a24 AS go-builder
+# Digest-pinned for full reproducibility (Go 1.26.11).
+FROM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS go-builder
 
 WORKDIR /build
 

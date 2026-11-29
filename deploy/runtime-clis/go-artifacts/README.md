@@ -1,6 +1,6 @@
 # Offline WhatsApp bridge build inputs
 
-`Dockerfile.go-artifacts` uses the same digest-pinned Go 1.25.11 builder as the
+`Dockerfile.go-artifacts` uses the same digest-pinned Go 1.26.11 builder as the
 application. Its public phase downloads the complete original module graph
 from `proxy.golang.org`, checked against `sum.golang.org`. The download runs on
 a separate copy of `go.mod` and `go.sum`: checksum-only additions never replace
@@ -12,7 +12,7 @@ docker buildx build --file Dockerfile.go-artifacts --target artifacts \
 ```
 
 The subsequent `RUN --network=none` phase uses only the stdlib producer,
-original bridge source, and that module cache. It checks Go 1.25.11/Linux amd64
+original bridge source, and that module cache. It checks Go 1.26.11/Linux amd64
 and an actual loopback-only network with no external route before closing the
 context. It copies every cache file and directory into an independent context,
 normalizes directory modes to 0755 and regular files to 0644 or 0755, and refuses

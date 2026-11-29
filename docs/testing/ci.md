@@ -108,7 +108,7 @@ PR, merge group and main push. The required `alls-green` needs its verdict: Go f
 cancellation, missing result or a skip cannot read green. The Go job
 is separate from the five unit/six integration groups and coverage publication.
 
-The job uses the existing builder's Go1.25.11, a commit-pinned setup-go action,
+The job uses the existing builder's Go1.26.11, a commit-pinned setup-go action,
 and a cache keyed by `whatsapp-bridge/go.sum`. It runs all packages with
 `-mod=readonly -count=1 -timeout=5m` and refuses tracked go.mod/go.sum changes.
 It also runs the stdlib offline Go artifact-contract tests used by the pinned

@@ -2,7 +2,7 @@
 
 # Public acquisition is confined to this producer. The application consumes its
 # complete validated output through the mandatory named go-artifacts context.
-FROM golang:1.25.11-bookworm@sha256:bbb255b0e131db500cf0520adc97441d2260cf629c7fa7e39e025ddf53995a24 AS producer
+FROM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS producer
 ENV GOENV=off GOTOOLCHAIN=local GOVCS=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOMODCACHE=/seed/modules
 WORKDIR /source

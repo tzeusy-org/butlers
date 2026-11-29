@@ -207,10 +207,10 @@ def test_ci_cleanup_refuses_malformed_free_space_before_reclamation(
 def test_go_bridge_steps_fail_closed_on_error_timeout_and_lock_drift(tmp_path: Path) -> None:
     go_bridge = _ci_workflow()["jobs"]["go-bridge"]
     assert go_bridge["env"] == {"GOTOOLCHAIN": "local"}
-    setup_go = _workflow_step(job=go_bridge, name="Set up Go 1.25.11")
-    assert setup_go["with"]["go-version"] == "1.25.11"
+    setup_go = _workflow_step(job=go_bridge, name="Set up Go 1.26.11")
+    assert setup_go["with"]["go-version"] == "1.26.11"
     assert setup_go["with"]["check-latest"] is False
-    assert "FROM golang:1.25.11-bookworm@sha256:" in (REPO_ROOT / "Dockerfile").read_text()
+    assert "FROM golang:1.26.11-bookworm@sha256:" in (REPO_ROOT / "Dockerfile").read_text()
     tracked_go = subprocess.run(
         ["git", "ls-files", "whatsapp-bridge", "**/go.mod"],
         cwd=REPO_ROOT,
