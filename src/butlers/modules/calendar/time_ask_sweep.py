@@ -14,6 +14,10 @@ still run, so the job never reconciles from a partial scan.
 * Lost: a placed slot is ``lost(now_busy)`` when another owner event now overlaps it. It is
   ``lost(owner_deleted)`` or ``lost(owner_moved)`` only when the hold's calendar synced after the
   hold was placed and within the staleness grace; a stale or partial sync concludes nothing.
+* Orphans: a time-ask hold on the Butlers calendar that no placed slot records (a duplicate left by
+  a crash between the provider create and the ledger write) is deleted once it is older than
+  ``time_asks.orphan_grace_minutes``. A listing that failed or may be truncated deletes nothing and
+  marks the pass incomplete.
 * Release: every placed hold of an ask in a closing state is deleted; a failed delete stays
   ``placed`` (release pending) and is retried on the next pass.
 """
@@ -21,7 +25,7 @@ still run, so the job never reconciles from a partial scan.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import asyncpg
@@ -208,6 +212,74 @@ async def _detect_lost(module: CalendarModule, pool: Any, now: datetime) -> int:
     return lost
 
 
+#: The provider lists at most this many events per call; a full page may be truncated.
+_LIST_LIMIT = 250
+_ORPHAN_WINDOW_BACK = timedelta(days=1)
+_ORPHAN_WINDOW_AHEAD = timedelta(days=31)
+_ORPHAN_STEP = timedelta(days=7)
+
+
+class _ListingIncomplete(Exception):
+    """The Butlers-calendar listing failed or may be truncated: nothing may be deleted from it."""
+
+
+async def _list_holds(module: CalendarModule, calendar_id: str, now: datetime) -> dict[str, Any]:
+    """Every time-ask hold in the open-ask horizon by event id; raises if the listing is partial."""
+    provider = module._require_provider()
+    found: dict[str, Any] = {}
+    start = now - _ORPHAN_WINDOW_BACK
+    horizon = now + _ORPHAN_WINDOW_AHEAD
+    while start < horizon:
+        end = min(start + _ORPHAN_STEP, horizon)
+        try:
+            events = await provider.list_events(
+                calendar_id=calendar_id, start_at=start, end_at=end, limit=_LIST_LIMIT
+            )
+        except (CalendarAuthError, CalendarRequestError) as exc:
+            raise _ListingIncomplete from exc
+        if len(events) >= _LIST_LIMIT:
+            raise _ListingIncomplete
+        for event in events:
+            if event.time_ask_id:
+                found[event.event_id] = event
+        start = end
+    return found
+
+
+async def _delete_orphans(module: CalendarModule, pool: Any, now: datetime) -> dict[str, int]:
+    calendar_id = module._resolve_role_calendar_id("butlers")
+    if not calendar_id:
+        return {"orphans_deleted": 0, "orphans_pending": 0}
+    holds = await _list_holds(module, calendar_id, now)
+    recorded = {
+        row["hold_provider_event_id"]
+        for row in await pool.fetch(
+            "SELECT hold_provider_event_id FROM calendar_time_ask_slots"
+            " WHERE hold_state = 'placed' AND hold_provider_event_id IS NOT NULL"
+        )
+    }
+    grace = timedelta(minutes=module._require_config().time_asks.orphan_grace_minutes)
+    deleted = pending = 0
+    for event_id, event in holds.items():
+        if event_id in recorded:
+            continue
+        if event.created_at is None or now - event.created_at <= grace:
+            continue  # young or of unknown age: its ledger write may be in flight
+        try:
+            await module._require_provider().delete_event(
+                calendar_id=calendar_id, event_id=event_id, send_updates="none"
+            )
+        except CalendarRequestError as exc:
+            if exc.status_code not in (404, 410):
+                pending += 1
+                continue
+        except CalendarAuthError:
+            pending += 1
+            continue
+        deleted += 1
+    return {"orphans_deleted": deleted, "orphans_pending": pending}
+
+
 async def _stale_asks(pool: Any) -> list[str]:
     """Offered asks whose every slot in the current offer is lost."""
     rows = await pool.fetch(
@@ -245,6 +317,8 @@ async def sweep(module: CalendarModule, *, now: datetime | None = None) -> dict[
         "lost": 0,
         "released": 0,
         "pending": 0,
+        "orphans_deleted": 0,
+        "orphans_pending": 0,
         "stale_ask_ids": [],
     }
     steps = (
@@ -262,6 +336,11 @@ async def sweep(module: CalendarModule, *, now: datetime | None = None) -> dict[
         summary.update(await _release_closed(module, pool))
     except _DB_ERRORS:
         logger.warning("time-ask sweep release failed", exc_info=True)
+        summary["complete"] = False
+    try:
+        summary.update(await _delete_orphans(module, pool, now))
+    except (_ListingIncomplete, *_DB_ERRORS):
+        logger.warning("time-ask orphan listing incomplete; nothing deleted", exc_info=True)
         summary["complete"] = False
     try:
         summary["stale_ask_ids"] = await _stale_asks(pool)

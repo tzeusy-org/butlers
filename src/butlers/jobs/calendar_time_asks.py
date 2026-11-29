@@ -98,6 +98,8 @@ async def run_calendar_time_asks_check(db: DatabaseManager, call_tool: Any) -> d
         "lost": swept.get("lost", 0),
         "released": swept.get("released", 0),
         "pending": swept.get("pending", 0),
+        "orphans_deleted": swept.get("orphans_deleted", 0),
+        "orphans_pending": swept.get("orphans_pending", 0),
         "transitions": [t.transition for t in transitions],
     }
 

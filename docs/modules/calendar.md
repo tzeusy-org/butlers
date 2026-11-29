@@ -927,6 +927,12 @@ because deleting a hold needs that butler's provider. No model, no message.
   deleted first, and a hold that cannot be deleted is not marked lost, so none is left behind.
   `owner_deleted` and `owner_moved` are concluded only when the hold's calendar synced after the hold
   was placed and within the staleness grace; a stale or partial sync concludes nothing.
+- **Orphaned holds.** A crash between the provider create and the ledger write can leave an event
+  the ledger does not record. The pass lists the Butlers calendar from one day back to 31 days ahead
+  (week-sized requests) and deletes any event carrying the `butlers_time_ask` property that no
+  `placed` slot records, once it is older than `time_asks.orphan_grace_minutes` (default 15) by the
+  provider's created time. A failed listing, or a page that may be truncated, deletes nothing and
+  marks the pass incomplete; a refused delete is retried next pass.
 - **Booked elsewhere.** A projected event in the ask's window that lists the counterparty's email
   (`public.entity_info`, type `email`) closes the ask as `booked_elsewhere`.
 - **Owner condition.** When every slot of an offered ask is lost the job raises one

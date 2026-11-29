@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from butlers.modules.calendar import time_ask_sweep, time_asks
+from butlers.modules.calendar.errors import CalendarRequestError
 from tests.modules.test_calendar_time_asks import (
     BUTLERS,
     NOW,
@@ -232,3 +233,72 @@ async def test_a_withdrawn_ask_with_a_pending_hold_is_released_by_the_next_pass(
     result = await time_ask_sweep.sweep(module, now=NOW)
 
     assert result["released"] == 3 and provider.events == {}
+
+
+async def _duplicate(provider, pool, *, age: timedelta) -> str:
+    """A second event for slot 1, as a crash between the provider create and the ledger write
+    followed by a retry leaves behind: the ledger records only the retry's event."""
+    recorded = await pool.fetchval(
+        "SELECT hold_provider_event_id FROM calendar_time_ask_slots WHERE slot_no = 1"
+    )
+    calendar_id, payload = provider.events[recorded]
+    provider.events["evt-orphan"] = (calendar_id, payload)
+    provider.created["evt-orphan"] = T - age
+    return "evt-orphan"
+
+
+async def test_a_duplicate_left_by_a_crash_is_deleted_after_the_grace_window(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    orphan = await _duplicate(provider, pool, age=timedelta(minutes=16))
+
+    result = await time_ask_sweep.sweep(module, now=T)
+
+    assert result["orphans_deleted"] == 1 and result["complete"] is True
+    assert orphan not in provider.events and len(provider.events) == 3
+    assert {s for s, _ in await _states(pool)} == {"placed"}
+
+
+async def test_a_hold_inside_the_grace_window_is_kept(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    orphan = await _duplicate(provider, pool, age=timedelta(minutes=14))
+
+    result = await time_ask_sweep.sweep(module, now=T)
+
+    assert result["orphans_deleted"] == 0 and orphan in provider.events
+
+
+async def test_a_recorded_hold_is_never_an_orphan(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    provider.default_created = T - timedelta(days=2)
+
+    result = await time_ask_sweep.sweep(module, now=T)
+
+    assert result["orphans_deleted"] == 0 and len(provider.events) == 3
+
+
+async def test_a_failed_or_possibly_truncated_listing_deletes_nothing(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    orphan = await _duplicate(provider, pool, age=timedelta(hours=2))
+
+    provider.list_error = CalendarRequestError(status_code=500, message="boom")
+    failed = await time_ask_sweep.sweep(module, now=T)
+    assert failed["complete"] is False and failed["orphans_deleted"] == 0
+
+    provider.list_error = None
+    provider.list_cap = 250  # a full page may be truncated
+    full = await time_ask_sweep.sweep(module, now=T)
+    assert full["complete"] is False and full["orphans_deleted"] == 0
+    assert orphan in provider.events
+
+
+async def test_a_refused_orphan_delete_is_retried_next_pass(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    orphan = await _duplicate(provider, pool, age=timedelta(hours=2))
+    provider.delete_fails = True
+
+    first = await time_ask_sweep.sweep(module, now=T)
+    assert first["orphans_pending"] == 1 and orphan in provider.events
+
+    provider.delete_fails = False
+    second = await time_ask_sweep.sweep(module, now=T)
+    assert second["orphans_deleted"] == 1 and orphan not in provider.events
