@@ -195,6 +195,53 @@ async def test_a_preview_returns_three_slots_on_three_days_and_the_copy_text(db)
     assert await pool.fetchval("SELECT count(*) FROM calendar_time_ask_slots") == 0
 
 
+async def test_slots_start_on_a_quarter_hour_with_whole_seconds(db) -> None:
+    # The strip sends "now" with milliseconds, and a busy window can end at any second.
+    start = datetime(2026, 12, 9, 10, 23, 17, 483912, tzinfo=UTC)
+    busy = [
+        BusyWindow(start + timedelta(hours=2), start + timedelta(hours=2, minutes=44, seconds=24))
+    ]
+    provider = _Provider(busy=busy)
+    pool, module = await _world(db, provider)
+    entity = await _person(pool)
+
+    for minutes in (20, 45):
+        result = await _preview(
+            module,
+            entity,
+            duration_minutes=minutes,
+            window_start=start,
+            window_end=start + timedelta(days=5),
+        )
+        assert result["slots"]
+        for slot in result["slots"]:
+            first = datetime.fromisoformat(slot["start_at"])
+            last = datetime.fromisoformat(slot["end_at"])
+            assert first.microsecond == 0 and first.second == 0 and first.minute % 15 == 0
+            assert last - first == timedelta(minutes=minutes)
+        assert ":17" not in result["copy_text"] and ":23" not in result["copy_text"]
+
+
+async def test_a_hold_read_back_at_whole_seconds_is_still_untouched() -> None:
+    slot = {
+        "start_at": datetime(2026, 12, 9, 10, 30, 0, 483912, tzinfo=UTC),
+        "end_at": datetime(2026, 12, 9, 11, 0, 0, 483912, tzinfo=UTC),
+        "slot_no": 2,
+    }
+    event = CalendarEvent(
+        event_id="e",
+        title="Held \u00b7 Priya Example (2/3)",
+        start_at=slot["start_at"].replace(microsecond=0),
+        end_at=slot["end_at"].replace(microsecond=0),
+        timezone="UTC",
+        status=EventStatus.tentative,
+    )
+
+    assert time_asks._is_untouched_hold(event, slot, 3) is True
+    event.attendees = [AttendeeInfo(email="guest@example.test")]
+    assert time_asks._is_untouched_hold(event, slot, 3) is False
+
+
 async def test_a_fully_busy_window_offers_nothing_and_an_outage_says_unavailable(db) -> None:
     provider = _Provider(busy=[BusyWindow(WINDOW[0] - timedelta(days=1), WINDOW[1])])
     pool, module = await _world(db, provider)

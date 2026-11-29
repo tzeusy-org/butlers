@@ -42,6 +42,9 @@ RELEASING_STATES = {
 MAX_WINDOW = timedelta(days=30)
 #: How many candidate slots the picker may choose from: enough tiles for a 30-day window.
 CANDIDATE_LIMIT = 600
+#: Offered slots start on this boundary with whole seconds, so a time read back from the provider
+#: (whole seconds) equals the time the ledger holds, and the copy text reads cleanly.
+SLOT_ALIGNMENT_MINUTES = 15
 HOLD_PRIVATE_ASK = "butlers_time_ask"
 HOLD_PRIVATE_SLOT = "butlers_time_ask_slot"
 #: The hold's original start and end, so a projected copy tells an untouched hold from a moved one
@@ -127,6 +130,7 @@ async def _compute_offer(
         search_end=window_end,
         constraints=constraints or None,
         limit=CANDIDATE_LIMIT,
+        align_minutes=SLOT_ALIGNMENT_MINUTES,
     )
     if found.get("status") == "error":
         return {"available": False, "slots": [], "slot_set_digest": None}
@@ -347,7 +351,10 @@ def slot_key(ask_id: Any, revision: int, slot_no: int) -> str:
 async def _adopt(module: CalendarModule, calendar_id: str, slot: Any, key: str) -> str | None:
     """The event already on the calendar for this slot key, if any. Raises if the lookup fails."""
     events = await module._require_provider().list_events(
-        calendar_id=calendar_id, start_at=slot["start_at"], end_at=slot["end_at"], limit=50
+        calendar_id=calendar_id,
+        start_at=_whole_seconds(slot["start_at"]),
+        end_at=slot["end_at"],
+        limit=50,
     )
     for event in events:
         if event.time_ask_slot == key:
@@ -390,8 +397,8 @@ async def _place_hold(
                 BUTLER_GENERATED_PRIVATE_KEY: "true",
                 HOLD_PRIVATE_ASK: str(ask["id"]),
                 HOLD_PRIVATE_SLOT: slot_marker,
-                HOLD_PRIVATE_START: slot["start_at"].astimezone(UTC).isoformat(),
-                HOLD_PRIVATE_END: slot["end_at"].astimezone(UTC).isoformat(),
+                HOLD_PRIVATE_START: _whole_seconds(slot["start_at"]).astimezone(UTC).isoformat(),
+                HOLD_PRIVATE_END: _whole_seconds(slot["end_at"]).astimezone(UTC).isoformat(),
             },
         )
         try:
@@ -681,14 +688,19 @@ async def _offer_result(ask: Any, slots: Any, first_name: str) -> dict[str, Any]
     }
 
 
+def _whole_seconds(moment: datetime) -> datetime:
+    """Providers read times back at whole seconds; compare and stamp at that precision."""
+    return moment.replace(microsecond=0)
+
+
 def _is_untouched_hold(event: Any, slot: Any, total: int) -> bool:
     """True while the provider event is still exactly the hold we placed: tentative, nobody
     invited, the slot's own start and end, and the server-composed title for this slot."""
     return (
         event.status == EventStatus.tentative
         and not event.attendees
-        and event.start_at == slot["start_at"]
-        and event.end_at == slot["end_at"]
+        and _whole_seconds(event.start_at) == _whole_seconds(slot["start_at"])
+        and _whole_seconds(event.end_at) == _whole_seconds(slot["end_at"])
         and event.title.startswith("Held \u00b7 ")
         and event.title.endswith(f"({slot['slot_no']}/{total})")
     )

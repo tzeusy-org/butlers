@@ -141,6 +141,15 @@ def _slot_matches_constraints(
     return True
 
 
+def _ceil_to_boundary(moment: datetime, minutes: int) -> datetime:
+    """The first instant at or after ``moment`` on a ``minutes`` boundary, seconds and
+    microseconds zero. The boundary is read on the UTC clock."""
+    base = moment.replace(second=0, microsecond=0)
+    if base < moment:
+        base += timedelta(minutes=1)
+    return base + timedelta(minutes=(-base.astimezone(UTC).minute) % minutes)
+
+
 def _compute_free_slots(
     *,
     search_start: datetime,
@@ -152,8 +161,12 @@ def _compute_free_slots(
     avoid_weekdays: frozenset[str] = frozenset(),
     display_timezone: str | None = None,
     limit: int = 10,
+    align_minutes: int | None = None,
 ) -> list[dict[str, str]]:
     """Turn free/busy data into ranked, duration-sized open slots.
+
+    ``align_minutes`` starts every slot on that boundary with whole seconds (each gap start, and
+    the end of each slot, is rounded up); the default tiles from the gap start as before.
 
     Subtracts ``busy`` from the search window, tiles each free gap into
     ``duration``-sized candidate slots, hard-filters them through the owner's
@@ -174,7 +187,7 @@ def _compute_free_slots(
 
     candidates: list[tuple[datetime, datetime, bool]] = []
     for gap_start, gap_end in _subtract_busy(search_start, search_end, busy):
-        cursor = gap_start
+        cursor = _ceil_to_boundary(gap_start, align_minutes) if align_minutes else gap_start
         while cursor + duration <= gap_end:
             slot_end = cursor + duration
             if not apply_prefs or scheduling_preferences.allows(cursor, slot_end):
@@ -184,7 +197,7 @@ def _compute_free_slots(
                     avoid_weekdays=avoid_weekdays,
                 )
                 candidates.append((cursor, slot_end, matches))
-            cursor = slot_end
+            cursor = _ceil_to_boundary(slot_end, align_minutes) if align_minutes else slot_end
 
     # Constraint-matching slots first, then earliest-first within each group.
     candidates.sort(key=lambda c: (0 if c[2] else 1, c[0]))
@@ -694,6 +707,7 @@ class ConflictsMixin:
         calendar_ids: list[str] | None = None,
         constraints: dict[str, Any] | None = None,
         limit: int = 10,
+        align_minutes: int | None = None,
     ) -> dict[str, Any]:
         """Rank open slots over a window; backs ``calendar_find_free_slots``.
 
@@ -748,6 +762,7 @@ class ConflictsMixin:
             part_of_day=part_of_day,
             avoid_weekdays=avoid_weekdays,
             limit=limit,
+            align_minutes=align_minutes,
         )
         return {
             "slots": slots,
