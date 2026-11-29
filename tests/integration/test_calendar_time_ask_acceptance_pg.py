@@ -201,3 +201,63 @@ async def test_a_missing_ledger_table_reads_as_unavailable_not_a_server_error(db
     data = response.json()["data"]
     assert data["available"] is False and data["items"] == []
     assert data["sources_degraded"]
+
+
+async def _stale_world(db):
+    """An offered ask whose three slots all went busy, on one migrated schema."""
+    from tests.modules.test_calendar_time_ask_sweep import T, _event, _offered
+
+    provider, pool, module, primary, _b, _e, slots = await _offered(db, butlers_synced=None)
+    for number, slot in enumerate(slots, start=1):
+        await _event(pool, primary, f"meeting-{number}", slot["start_at"], slot["end_at"])
+    return provider, pool, module, T
+
+
+async def _tick(pool, module, now):
+    from butlers.jobs import calendar_time_asks as job
+    from butlers.modules.calendar import time_ask_sweep
+
+    async def call_tool(butler, tool, arguments):
+        assert (butler, tool) == ("relationship", "calendar_time_ask_sweep")
+        return await time_ask_sweep.sweep(module, now=now)
+
+    manager = db_manager(
+        {"switchboard": pool, "relationship": pool}, modules={"relationship": {"calendar"}}
+    )
+    return await job.run_calendar_time_asks_check(manager, call_tool)
+
+
+async def _conditions(pool):
+    return await pool.fetch(
+        "SELECT state, episode FROM public.owner_conditions WHERE source = $1 ORDER BY episode",
+        "calendar:time_ask_stale",
+    )
+
+
+@pytest.mark.parametrize("ending", ["withdrawn", "expired"])
+async def test_a_stale_ask_raises_one_condition_and_the_next_complete_tick_resolves_it(
+    db, ending
+) -> None:
+    from butlers.modules.calendar import time_asks
+    from tests.modules.test_calendar_time_asks import NOW
+
+    _provider, pool, module, t = await _stale_world(db)
+
+    first = await _tick(pool, module, t)
+    again = await _tick(pool, module, t)
+
+    assert first["reconciled"] and again["reconciled"]
+    rows = await _conditions(pool)
+    assert len(rows) == 1 and rows[0]["episode"] == 1  # exactly one episode, not two
+    assert rows[0]["state"] in ("open", "aging")
+
+    if ending == "withdrawn":
+        ask = await pool.fetchrow("SELECT id, version FROM calendar_time_asks")
+        await time_asks.withdraw(module, ask_id=ask["id"], version=ask["version"])
+        later = t
+    else:
+        later = NOW + timedelta(hours=73)
+    resolved = await _tick(pool, module, later)
+
+    assert resolved["complete"] is True
+    assert [(r["state"], r["episode"]) for r in await _conditions(pool)] == [("resolved", 1)]

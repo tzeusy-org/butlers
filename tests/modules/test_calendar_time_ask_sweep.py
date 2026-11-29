@@ -302,3 +302,15 @@ async def test_a_refused_orphan_delete_is_retried_next_pass(db) -> None:
     provider.delete_fails = False
     second = await time_ask_sweep.sweep(module, now=T)
     assert second["orphans_deleted"] == 1 and orphan not in provider.events
+
+
+async def test_a_draft_expires_72_hours_after_it_was_created(db) -> None:
+    provider = _Provider()
+    pool, module = await _world(db, provider)
+    await _preview(module, await _person(pool))  # created_at is pinned to NOW
+
+    early = await time_ask_sweep.sweep(module, now=NOW + timedelta(hours=71))
+    late = await time_ask_sweep.sweep(module, now=NOW + timedelta(hours=73))
+
+    assert early["expired"] == 0 and late["expired"] == 1
+    assert await pool.fetchval("SELECT state FROM calendar_time_asks") == "expired"

@@ -919,7 +919,8 @@ butler finds three spread slots, holds them privately and renders the reply from
 calls the owner-authority tool `calendar_time_ask_sweep` on the butler that owns the ledger,
 because deleting a hold needs that butler's provider. No model, no message.
 
-- **Expiry and release.** An ask past `hold_expires_at` becomes `expired`. Every placed hold of an
+- **Expiry and release.** An ask past `hold_expires_at` becomes `expired` A draft expires 72h after it was created (`hold_hours`), and a draft past that no longer
+  counts toward the open cap. Every placed hold of an
   ask that is `declined`, `withdrawn`, `booked`, `booked_elsewhere` or `expired` is deleted. A delete
   the provider refuses leaves the slot `placed` ("release pending") and is retried next pass; a
   404/410 counts as gone.

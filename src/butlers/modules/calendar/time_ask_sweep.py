@@ -8,7 +8,8 @@ health. No model, no message, no write to the primary calendar.
 Each step is independent: a read that fails marks the pass ``complete=False`` and the other steps
 still run, so the job never reconciles from a partial scan.
 
-* Expiry: an ask past ``hold_expires_at`` becomes ``expired``.
+* Expiry: an ask past ``hold_expires_at`` becomes ``expired``, and so does a draft older than
+  ``time_asks.hold_hours`` since it was created.
 * Booked elsewhere: a projected owner event in the ask's window that lists the counterparty's email
   closes the ask as ``booked_elsewhere``. A stale projection only misses; it never invents one.
 * Lost: a placed slot is ``lost(now_busy)`` when another owner event now overlaps it. It is
@@ -95,12 +96,15 @@ _BOOKED_SQL = (
 )
 
 
-async def _expire(pool: Any, now: datetime) -> int:
+async def _expire(pool: Any, now: datetime, draft_hours: int) -> int:
+    """Close asks past ``hold_expires_at``, and drafts older than their lifetime."""
     asks = await pool.fetch(
-        "SELECT * FROM calendar_time_asks WHERE state = ANY($1::text[])"
-        " AND hold_expires_at IS NOT NULL AND hold_expires_at <= $2",
+        "SELECT * FROM calendar_time_asks WHERE state = ANY($1::text[]) AND"
+        " ((hold_expires_at IS NOT NULL AND hold_expires_at <= $2)"
+        " OR (state = 'draft' AND created_at <= $2::timestamptz - make_interval(hours => $3)))",
         list(OPEN_STATES),
         now,
+        draft_hours,
     )
     expired = 0
     for ask in asks:
@@ -322,7 +326,7 @@ async def sweep(module: CalendarModule, *, now: datetime | None = None) -> dict[
         "stale_ask_ids": [],
     }
     steps = (
-        ("expired", lambda: _expire(pool, now)),
+        ("expired", lambda: _expire(pool, now, module._require_config().time_asks.hold_hours)),
         ("booked_elsewhere", lambda: _booked_elsewhere(pool)),
         ("lost", lambda: _detect_lost(module, pool, now)),
     )
