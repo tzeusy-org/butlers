@@ -26,7 +26,7 @@ keyed by `(ask_id, offer_revision, slot_no)` with `slot_no` in 1 to 3 and carry 
 `owner_moved`, `now_busy` or `expired`). No column SHALL hold third-party free text. The open-ask cap
 (default 6) and the placed-hold cap (default 18) SHALL be values of the calendar module configuration
 (`time_asks.open_cap`, `time_asks.hold_cap`), beside `time_asks.hold_hours` (default 72) and
-`time_asks.min_notice_hours` (default 18); they are not `runtime_config` values.
+`time_asks.min_notice_hours` (default 18) and `time_asks.orphan_grace_minutes` (default 15); they are not `runtime_config` values.
 Every state change SHALL be a compare-and-set on `version` and SHALL append a receipt.
 
 The migration SHALL follow the per-schema core-migration rules: it replays once per butler schema, so
@@ -100,8 +100,8 @@ properties `butler_generated=true`, `butlers_time_ask=<ask_id>` and
 mutation idempotency key (`_mutation_idempotency_key` over the ask, revision and slot number, recorded
 in `calendar_action_log`): an applied record is reused and no second create is sent. Nothing SHALL be
 passed to the provider as a caller-chosen event id or request id. A crash between the provider create
-and the ledger write can leave one unrecorded hold, which expires with nothing referencing it; this is
-the accepted residual. A hold SHALL live
+and the ledger write can leave one hold the ledger does not record; the orphan sweep of
+REQ-calendar-time-asks-008 finds and deletes it. A hold SHALL live
 for `time_asks.hold_hours` (default 72) from the offer and the ask's `hold_expires_at` SHALL record it.
 
 #### Scenario: Offering places three private holds
@@ -258,6 +258,28 @@ wires time asks to the delivery ledger; until then the job returns and logs the 
 fails to delete SHALL be retried on the next tick, SHALL stay visible as "release pending", and SHALL
 never be reported as released. The job SHALL release every hold of an ask that reaches `declined`,
 `withdrawn`, `booked` or `booked_elsewhere` without owner action.
+
+The job SHALL also find and delete an orphaned hold: an event on the Butlers calendar that carries the
+private property `butlers_time_ask` (an id, never third-party text) but is not recorded as the
+`hold_provider_event_id` of any `placed` slot. It SHALL delete one only when it is older than
+`time_asks.orphan_grace_minutes` by the provider's created time (an event of unknown age is kept, so a
+hold whose ledger write is in flight is never deleted) and only after a complete listing of the
+open-ask horizon (one day back to 31 days ahead, in week-sized requests). A listing that failed or whose
+page may be truncated SHALL delete nothing and SHALL mark the pass incomplete. A 404 or 410 on delete
+counts as gone; a refused delete is retried on the next tick.
+
+#### Scenario: A duplicate left by a crash is deleted
+- **WHEN** a crash between a provider create and its ledger write was followed by a retry, leaving an
+  event the ledger does not record, and the event is older than the grace window
+- **THEN** the tick deletes that event and keeps the recorded hold
+
+#### Scenario: A young hold is kept
+- **WHEN** an unrecorded hold is younger than the grace window
+- **THEN** it is not deleted
+
+#### Scenario: A partial listing deletes nothing
+- **WHEN** the Butlers-calendar listing fails or returns a full page
+- **THEN** no orphan is deleted and the tick is marked incomplete
 
 #### Scenario: Expiry deletes the holds
 - **WHEN** the tick runs after `hold_expires_at`
