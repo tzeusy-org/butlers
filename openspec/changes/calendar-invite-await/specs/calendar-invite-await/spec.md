@@ -64,7 +64,9 @@ recorded attendee ref of a goal's effect, matching the projected event's attende
 the keyed ref, never by `attendee_index` (the provider does not keep attendee order stable). The
 answer for a ref SHALL be one of `accepted`, `declined`, `tentative` (only when the provider sent it
 as an explicit response, as the explicit-versus-default flag distinguishes), `cancelled` (the event
-was deleted), `needs_action` (present, default), or nothing (the event is not projected yet). With no
+was deleted, or the attendee's ref is missing from an event that is still projected because the
+attendee was removed), `needs_action` (present, default), or nothing (the event is not projected
+yet, which is not the same as removed). With no
 key the domain SHALL report unavailable, never nothing; a ref whose `key_version` is not the current
 key SHALL read `unknown`. The goal ledger SHALL keep, per `(effect_id, attendee_index)`, the current
 echo `(value, revision)` in `switchboard.effect_echoes`, which is where the producer persists, so the
@@ -109,6 +111,11 @@ echo SHALL carry no comment, address or other text.
 
 - **WHEN** the owner deletes the event the effect created
 - **THEN** the echo for each attendee is `cancelled`
+
+#### Scenario: A removed attendee is cancelled, not unprojected
+
+- **WHEN** the event is still projected but an attendee's ref is no longer on it
+- **THEN** that attendee's echo is `cancelled`, and an event not yet projected reports nothing
 
 ### Requirement: Attendee-Response Leaf
 
@@ -235,12 +242,14 @@ Scope: v1-mandatory
 envelope flag that is immutable across generations and is not part of the AST. Registration SHALL
 accept the marker only when the goal already has a committed owner-delivered reply effect with that
 id, and only for a predicate that holds an accept-only `attendee_response` leaf; otherwise the call
-is refused `resource`, and the lead is woken by an accept as for any wait. When the accept leaf is the
-only true leaf of the fire AND the goal has no unsettled effect and no open decision (D11
+is refused `resource` and nothing is registered. When the accept leaf is the
+only true leaf of the fire, its echo value in that fire is `accepted`, AND the goal has no unsettled effect and no open decision (D11
 `_UNSETTLED`), the fire SHALL resolve through the settle path, completing the goal deterministically
 with no model launch; the outcome SHALL be the fixed `completed` template carrying ids only, bound to
 the registering lead's invocation, citing the reply effect, the create effect and the echo revision.
-When another leaf is true, or the precondition fails, the fire SHALL wake a lead. The wake label SHALL
+When another leaf is true, the settle leaf's echo value is anything other than `accepted` (a
+`cancelled` deletion fires the leaf, REQ-004, and wakes), or the precondition fails, the fire SHALL
+wake a lead. The wake label SHALL
 join the label of every true echo leaf, including when another source (such as the `at` deadline)
 triggered the fire. The settle path SHALL record the echo revision it relied on.
 
@@ -258,6 +267,11 @@ triggered the fire. The settle path SHALL record the echo revision it relied on.
 
 - **WHEN** the accept is the only true leaf but an effect is still dispatched or a decision is open
 - **THEN** a lead is woken, not settled
+
+#### Scenario: A deleted event wakes a lead and does not settle
+
+- **WHEN** a goal waits with the marker and the owner deletes the invited event
+- **THEN** one lead wakes on the `cancelled` fire and the goal is not settled
 
 #### Scenario: Another true leaf wakes a lead
 
@@ -307,7 +321,10 @@ Unlike a decision or a settled effect, an RSVP can change. The revision a wait i
 live in the generation's registration cursor and instance, not in the leaf, and `goal__wait_again`
 SHALL arm the next generation against the next revision, so an old value fed again never fires a new
 wake. The producer SHALL keep reading the recorded attendees of goals that already settled, until the
-event's end. When an `accepted` response then flips to `declined`, `tentative` or `reset`, the system
+event's end. The component is the goal-event feed's post-settle pass, which calls
+`Domains.effect_echoes` for settled goals; the calendar reader returns the event's end instant (a
+timestamp, no text) with each answer and the ledger keeps it in `effect_echoes.event_ends_at`, so the
+internal event reference is never needed to learn it. When an `accepted` response then flips to `declined`, `tentative` or `reset`, the system
 SHALL raise one owner condition `calendar:invite_answer_changed`, carrying ids only (goal, effect,
 attendee index, closed value), resolved at the event's end or on owner acknowledgement, and SHALL NOT
 reopen the goal or send anything.

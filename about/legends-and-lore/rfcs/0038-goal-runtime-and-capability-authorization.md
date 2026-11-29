@@ -2211,8 +2211,8 @@ the trusted echo of the explicit RSVP of an attendee of the goal's own calendar
 invite, a third-party-valued source admitted only as a closed enum
 (`accepted`, `declined`, `tentative`, `cancelled`); `cancelled` is always in its
 fire set. A wait may carry an envelope-level settle marker naming a committed
-owner-delivered reply effect of the goal; when the accept leaf alone is true and
-no effect or decision is unsettled the fire resolves through the settle path
+owner-delivered reply effect of the goal; when the accept leaf alone is true with the echo value `accepted` (a `cancelled`
+fire always wakes) and no effect or decision is unsettled the fire resolves through the settle path
 with no model launch, otherwise it wakes a lead whose label joins every true
 echo leaf's label. See `calendar-invite-await`.
 
