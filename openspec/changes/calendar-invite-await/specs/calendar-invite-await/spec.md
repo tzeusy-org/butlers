@@ -7,38 +7,50 @@ Source: bu-5ii4gj.8.1 (Invite-and-await)
 Scope: v1-mandatory
 
 A committed calendar create or update effect of a goal SHALL record, beside the effect row, one row
-per attendee the call named, and the provider event it produced. A row SHALL carry the effect id, the
-`attendee_index` (the zero-based position in the attendee list the lead itself passed), an
-`attendee_digest`, and the provider event reference from the effect's receipt. The digest SHALL be a
-keyed HMAC-SHA256 over `invite-attendee:` + effect id + `:` + the lower-cased address, under a key
-resolved from the shared credential store as `connectors/owner_outbound_events.py` resolves its dedup
-key (bu-szrvwu): `env_fallback=False`, never printed, fail closed. With no key nothing SHALL be
-recorded, so no attendee is waitable. No row SHALL hold an address, a display name, a comment or an
-entity id; the broker SHALL NOT resolve a third party to an entity. A room or equipment address (a
-`resource.calendar.google.com` address) SHALL NOT be recorded. The event reference is an internal
-column that no tool result, label, prompt or owner card exposes. A row SHALL be written once, in the
-transaction that commits the effect, and never change. An effect that is not a calendar create or
-update, or that named no attendee, SHALL record nothing.
+per waitable attendee the call named, and the provider event it produced. A row SHALL carry the
+effect id, the `attendee_index` (the zero-based position in the attendee list the lead passed, used
+for labels only), an `attendee_ref`, a `key_version`, and the provider event reference from the
+effect's receipt. The `attendee_ref` SHALL be the keyed HMAC-SHA256 of `invite_attendee:v1:` +
+lower-cased, trimmed address under its own key `INVITE_ATTENDEE_REF_KEY`, never `OWNER_OUTBOUND_DEDUP_KEY`.
+The key SHALL live in the shared credential store and be resolved with `env_fallback=False`, once
+at startup, as `connectors/owner_outbound_events.py` resolves its dedup key (bu-szrvwu). A missing key
+SHALL fail closed: the broker SHALL record no row, so a wait on that attendee is refused `resource`.
+Rotating the key SHALL NOT rehash stored refs; every row carries the `key_version` it was written
+under, and a row whose version is not the producer's current key reads `unknown` (REQ-005), never
+false or silence. No row SHALL hold an address, a display name, a comment or an entity id.
+
+Entity ids only was the stricter form and is dropped for one reason: the Switchboard role can
+resolve only the owner (`public.resolve_owner_triple` returns owner matches only), so the broker
+cannot turn a third party's address into an entity id, and a new definer to do so would be a new
+`public` privilege over third-party identity. The keyed ref stores no entity and no address and needs
+no resolution.
+
+The owner's own attendee entry (the address that resolves to the owner by the same owner match the
+broker already uses) and any room or equipment address (`@resource.calendar.google.com`) SHALL NOT
+be recorded or waitable. The event reference is an internal column that no tool result, label,
+prompt or owner card exposes. A row SHALL be written once, in the transaction that commits the effect,
+and never change. An effect that is not a calendar create or update, or that named no attendee,
+SHALL record nothing.
 
 #### Scenario: A committed invite records its attendee
 
-- **WHEN** a goal's calendar create with one attendee commits
-- **THEN** one row names the effect, index 0, a keyed digest and the created event
+- **WHEN** a goal's calendar create with one third-party attendee commits
+- **THEN** one row names the effect, index 0, a keyed ref, the key version and the created event
 - **AND** it holds no address, name or entity id
 
-#### Scenario: A room is never recorded
+#### Scenario: A room and the owner are never recorded
 
-- **WHEN** an attendee is a room or equipment calendar
+- **WHEN** an attendee is a room or equipment calendar, or the owner's own address
 - **THEN** no row exists for it and a wait naming its index is refused `resource`
 
 #### Scenario: No key records nothing
 
-- **WHEN** the digest key is not provisioned
-- **THEN** the effect commits and records no attendee
+- **WHEN** `INVITE_ATTENDEE_REF_KEY` is not provisioned
+- **THEN** the effect commits, no attendee is recorded, and a wait on it is refused `resource`
 
-#### Scenario: The digest is not reversible from a known address list
+#### Scenario: The ref is not reversible from a known address list
 
-- **WHEN** an attacker holds the stored digest and a list of candidate addresses but not the key
+- **WHEN** a reader holds the stored refs and a list of candidate addresses but not the key
 - **THEN** no candidate can be confirmed
 
 ### Requirement: Effect Echo From Explicit Responses
@@ -48,18 +60,19 @@ Source: bu-5ii4gj.8.1 (Invite-and-await)
 Scope: v1-mandatory
 
 The calendar domain SHALL answer, read-only and ids-and-enums-only, the current state of each
-recorded attendee of a goal's effect, matched by recomputing the same keyed digest over the projected
-event's attendees. The answer for an attendee SHALL be one of `accepted`, `declined`, `tentative`
-(only when the provider sent it as an explicit response, as the explicit-versus-default flag
-distinguishes), `cancelled` (the event was deleted), `needs_action` (present, default), or nothing
-(the event is not projected yet). The goal ledger SHALL keep, per `(effect_id, attendee_index)`, the
-current echo `(value, revision)` in `switchboard.effect_echoes`, which is where the producer persists,
-so the revision stays monotonic across restarts and resyncs. The ledger SHALL advance the revision by
-one when the answer changes between explicit values, and SHALL set the closed value `reset`, also one
-revision up, when an explicit value is followed by `needs_action` (a move or re-invite reset the
-answer). `reset` SHALL never be true for any leaf. A `needs_action` with no prior explicit value
-SHALL produce no echo. An echo SHALL carry no comment, address or other text. The domain reader
-SHALL read ids and enum values only.
+recorded attendee ref of a goal's effect, matching the projected event's attendees by recomputing
+the keyed ref, never by `attendee_index` (the provider does not keep attendee order stable). The
+answer for a ref SHALL be one of `accepted`, `declined`, `tentative` (only when the provider sent it
+as an explicit response, as the explicit-versus-default flag distinguishes), `cancelled` (the event
+was deleted), `needs_action` (present, default), or nothing (the event is not projected yet). With no
+key the domain SHALL report unavailable, never nothing; a ref whose `key_version` is not the current
+key SHALL read `unknown`. The goal ledger SHALL keep, per `(effect_id, attendee_index)`, the current
+echo `(value, revision)` in `switchboard.effect_echoes`, which is where the producer persists, so the
+revision stays monotonic across restarts and resyncs. The ledger SHALL advance the revision by one
+when the answer changes between explicit values, and SHALL set the closed value `reset`, also one
+revision up, when an explicit value is followed by `needs_action` (a move re-asks). `reset` SHALL
+never be true for any leaf. A `needs_action` with no prior explicit value SHALL produce no echo. An
+echo SHALL carry no comment, address or other text.
 
 #### Scenario: An explicit accept is echoed once
 
@@ -68,7 +81,7 @@ SHALL read ids and enum values only.
 
 #### Scenario: A default needs-action is never echoed
 
-- **WHEN** the status is the provider's default `needsAction` and no explicit value preceded it
+- **WHEN** the status is the provider's default and no explicit value preceded it
 - **THEN** no echo exists
 
 #### Scenario: A flipped response is a new revision
@@ -86,6 +99,11 @@ SHALL read ids and enum values only.
 
 - **WHEN** the feed restarts and re-reads the same explicit value
 - **THEN** the stored revision is unchanged and no new event is produced
+
+#### Scenario: A reordered attendee list still matches
+
+- **WHEN** the provider returns the attendees in another order
+- **THEN** each ref still reads its own attendee's answer
 
 #### Scenario: A deleted event is cancelled
 
@@ -159,14 +177,21 @@ Scope: v1-mandatory
 
 The goal-event feed SHALL pull the current echoes of a waiting goal's recorded effects from the
 calendar domain through the broker's domain protocol, as `sync_parked` pulls the domain's decisions
-(a new `Domains.effect_echoes(domain, goal_id, effect_ids)`, answering ids and enum values only),
-store them, and map each to a condition event for the leaf, with an event id derived
-from the source, effect, attendee, value and revision and a position from the echo's last change. A
-feed-triggered wake from an echo SHALL carry an **exposed** label whose principal is that attendee, so
-the woken lead's first call is already under exposure and any message to a person parks. A fire whose
-event holds no label SHALL join `unknown` as for any unlabelled producer. The feed and the leaf SHALL
-ship dark behind `WAIT_UNTIL_LIVE`: until bu-dhloi1.305 PR5 sets that flag and calls the feed in the
-sweep, no echo wakes or settles any goal.
+(a new `Domains.effect_echoes(domain, goal_id, invites)`, read-only, ids and enum values only).
+The domain SHALL answer only for effect ids recorded for that `goal_id` in `effect_attendees`. The
+broker SHALL validate every reply item: a closed-enum value, an integer revision, an effect id and an
+`attendee_index` among those recorded; it SHALL drop or refuse anything else and never coerce it. An
+unreachable domain, a failed read, a missing key or a key-version mismatch SHALL evaluate to
+`unknown` and report `system.dep.conditions`; it SHALL never read as "no echo" or as false, and after
+a key rotation outstanding refs that no longer match read `unknown`. The feed SHALL stamp each echo's
+label at ingestion from `effect_attendees`, so no unlabelled value reaches the evaluator; the label
+principal SHALL be "attendee #n of effect X", with no address and no entity, and the principal SHALL
+never be the owner. The feed SHALL store the echoes and map each to a condition event for the leaf,
+with an event id derived from the source, effect, attendee, value and revision and a position from the
+echo's last change. A feed-triggered wake from an echo SHALL carry an **exposed** label so the woken
+lead's first call is already under exposure and any message to a person parks. The feed and the leaf
+SHALL ship dark behind `WAIT_UNTIL_LIVE`: until bu-dhloi1.305 PR5 sets that flag and calls the feed in
+the sweep, no echo wakes or settles any goal.
 
 #### Scenario: An echo is one event
 
@@ -176,8 +201,24 @@ sweep, no echo wakes or settles any goal.
 #### Scenario: A decline wakes an exposed lead
 
 - **WHEN** a goal waits on `declined` and the attendee declines
-- **THEN** exactly one lead launches and its label is exposed to that attendee
+- **THEN** exactly one lead launches and its label is exposed to "attendee #n of effect X"
 - **AND** a message it tries to send parks
+
+#### Scenario: A foreign effect in a reply is dropped
+
+- **WHEN** the domain answers an effect id not recorded for the goal, an unknown value or an unrecorded index
+- **THEN** the broker drops it and stores nothing
+
+#### Scenario: A failed read is unknown, not false
+
+- **WHEN** the domain is unreachable or the read fails
+- **THEN** the leaf evaluates `unknown` and `system.dep.conditions` is reported
+- **AND** an accepted leaf neither fires nor goes false
+
+#### Scenario: A key rotation reads unknown
+
+- **WHEN** the key is rotated and a stored ref was written under the old version
+- **THEN** that attendee reads `unknown`, never false
 
 #### Scenario: Dark means inert
 
