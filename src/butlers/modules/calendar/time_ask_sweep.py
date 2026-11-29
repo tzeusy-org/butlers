@@ -225,7 +225,9 @@ async def _detect_lost(module: CalendarModule, pool: Any, now: datetime) -> int:
         )
         if row is None or row["status"] == "cancelled":
             lost += await _mark_lost(module, pool, slot, "owner_deleted")
-        elif row["starts_at"] != slot["start_at"] or row["ends_at"] != slot["end_at"]:
+        elif row["starts_at"].replace(microsecond=0) != slot["start_at"].replace(
+            microsecond=0
+        ) or row["ends_at"].replace(microsecond=0) != slot["end_at"].replace(microsecond=0):
             lost += await _mark_lost(module, pool, slot, "owner_moved")
     return lost
 
