@@ -1,0 +1,12 @@
+## 1. Spec
+
+- [ ] 1.1 This change reviewed before runtime code.
+
+## 2. Slices
+
+- [ ] 2.1 S1 `switchboard.effect_attendees` and the effect-echo store (switchboard migration, grants, inventories; keyed ref and key version, attendee index for labels, closed-enum value and revision only; revision persisted in `effect_echoes`), the stateless calendar reader of explicit `response_status`, and the feed's pull of echoes through `Domains.effect_echoes`. Dark.
+- [ ] 2.2 S2 the `attendee_response` leaf in `conditions/predicate.py`, `scripts/init-db.sql` and a new core migration that replaces the `core_322` validator function, with a contract test that Python and SQL accept and refuse the same predicates; the registration checks and refusals in `goal__wait_until`, including the `settle_reply_effect_id` marker; the feed mapping in `own_conditions`.
+- [ ] 2.3 S3 the settle resolve on accept with no model launch, the exposed wake on decline, tentative-by-predicate, deadline and cancelled, and the owner-visible condition when an accepted response later flips.
+- [ ] 2.3a RFC 0038 S4 conforming amendment and decision-log row (this change).
+- [ ] 2.4 S4 (optional, not specified) runner-up holds through `calendar_time_ask_slots`.
+- [ ] 2.5 Not here: the live flip of `WAIT_UNTIL_LIVE` and the feed in the sweep (bu-dhloi1.305 PR5).
