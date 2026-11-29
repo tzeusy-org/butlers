@@ -25,6 +25,7 @@ from butlers.core.capability_json import (
 )
 from butlers.core.goal_admission import Grant
 from butlers.core.goal_labels import Label, output_label
+from butlers.core.invite_ref import InviteKey
 from butlers.core.owner_policy import PolicyHold
 from butlers.core.resource_pairs import encode_pair, pair_key
 
@@ -44,6 +45,16 @@ from .contracts import (
     Reservation,
 )
 from .domains import DomainReceipt, Domains, ParkReceipt
+from .invites import (
+    INVITE_CAPABILITIES,
+    EchoSync,
+    InviteRecord,
+    apply_answers,
+    invite_record,
+    invite_targets,
+    owner_positions,
+    validate_echoes,
+)
 from .ledger import UNPUBLISHED_CAPABILITY, BrokerLedger
 from .policy import (
     GMAIL_MODIFY_CAP,
@@ -140,6 +151,7 @@ class Broker:
         alias_timeout: float = 2,
         health: HealthSource | None = None,
         health_timeout: float = 1,
+        invite_key: InviteKey | None = None,
     ):
         self.pool, self.catalog, self.domains, self.signer = pool, catalog, domains, signer
         # RFC 0038 S6: published capability health. It can only refuse a call whose
@@ -159,6 +171,8 @@ class Broker:
         # it a narrowing on an alias-resolved param cannot be trusted and selects.
         self.aliases = aliases
         self.alias_timeout = alias_timeout
+        # bu-5ii4gj.8.1: the keyed digest of invited attendees; without it none is recorded.
+        self.invite_key = invite_key
         self.clock = clock
         self.transaction_timeout = transaction_timeout
         self.forward_timeout = forward_timeout
@@ -575,8 +589,26 @@ class Broker:
         )
         writers = receipt.stamped_writers if capability.output_trust == "stamped" else ()
         handle = None
+        invite = None
+        if (
+            status == "committed"
+            and reserved.effect_id is not None
+            and capability.identity in INVITE_CAPABILITIES
+            and self.invite_key is not None
+        ):
+            try:
+                async with self._transaction() as ledger:
+                    skip = await owner_positions(ledger.connection, args)
+            except Exception:  # noqa: BLE001 - the owner is never waitable; unsure records nothing
+                skip = None
+            if skip is not None:
+                invite = invite_record(
+                    capability.identity, args, receipt.value, self.invite_key, skip
+                )
         if output is not None and self.quarantine_reads:
-            handle = await self._settle_holding(reserved, status, receipt, output, writers, args)
+            handle = await self._settle_holding(
+                reserved, status, receipt, output, writers, args, invite
+            )
         else:
             await self._settle(
                 reserved,
@@ -587,6 +619,7 @@ class Broker:
                 delivery=receipt.delivery,
                 report=receipt.report,
                 awaits_reply_seconds=args.get("awaits_reply_seconds"),
+                invite=invite,
             )
         if approval_ref is not None:
             await self._write_back(reserved, approval_ref, status, receipt.receipt_ref)
@@ -607,6 +640,7 @@ class Broker:
         output: Label,
         writers: tuple[tuple[Any, Any], ...],
         args: dict[str, Any],
+        invite: InviteRecord | None = None,
     ) -> UUID | None:
         """Settle a committed result, quarantining it if it would expose its reader.
 
@@ -633,6 +667,7 @@ class Broker:
                     delivery=receipt.delivery,
                     report=receipt.report,
                     awaits_reply_seconds=args.get("awaits_reply_seconds"),
+                    invite=invite,
                 )
                 return None
             await ledger.settle(
@@ -642,6 +677,7 @@ class Broker:
                 delivery=receipt.delivery,
                 report=receipt.report,
                 awaits_reply_seconds=args.get("awaits_reply_seconds"),
+                invite=invite,
             )
             return await BoundaryLedger(ledger).quarantine(
                 reserved.principal, reserved.effect_id, label, raw
@@ -945,6 +981,44 @@ class Broker:
                 async with self._transaction() as ledger:
                     ended += await ledger.end_parked(goal_id, effect_id, status)
         return ended
+
+    async def sync_echoes(self, goal_id: UUID) -> EchoSync:
+        """Read the calendar domain's current answers for the goal's invites into the echo store.
+
+        Read-only toward the domain (ids and closed enums), like :meth:`sync_parked`. A failed
+        read, no key or an unreachable domain is ``unavailable``, which the evaluator reads as
+        ``unknown`` and reports as ``system.dep.conditions``; it is never "no echo". Dark: no
+        caller until the goal-event feed is live (bu-dhloi1.305 PR5).
+        """
+        self._require_available()
+        from butlers.modules.calendar.effect_echoes import InviteRead
+
+        async with self._transaction() as ledger:
+            rows = await invite_targets(ledger.connection, goal_id)
+        if not rows:
+            return EchoSync()
+        recorded: dict[UUID, set[int]] = {}
+        grouped: dict[tuple[Any, str, str], list[tuple[int, str, str]]] = {}
+        for row in rows:
+            recorded.setdefault(row["effect_id"], set()).add(row["attendee_index"])
+            key = (row["effect_id"], row["calendar_ref"], row["event_ref"])
+            grouped.setdefault(key, []).append(
+                (row["attendee_index"], row["attendee_ref"], row["key_version"])
+            )
+        invites = [
+            InviteRead(str(effect), calendar, event, tuple(people))
+            for (effect, calendar, event), people in grouped.items()
+        ]
+        try:
+            echoes = await self._live_domains.effect_echoes("calendar", goal_id, invites)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return EchoSync(unavailable=True)
+        readings, unknown, dropped = validate_echoes(echoes, recorded)
+        async with self._transaction() as ledger:
+            changed = await apply_answers(ledger.connection, goal_id, readings)
+        return EchoSync(changed, False, frozenset(unknown), dropped)
 
     async def cancel_parked(self, goal_id: UUID) -> int:
         """After Stop commits: cancel parked effects here and in their domains."""
