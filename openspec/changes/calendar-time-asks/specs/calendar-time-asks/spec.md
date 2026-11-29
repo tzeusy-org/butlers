@@ -278,7 +278,8 @@ never be reported as released. The job SHALL release every hold of an ask that r
 
 The job SHALL also find and delete an orphaned hold: an event on the Butlers calendar that carries the
 private property `butlers_time_ask` (an id, never third-party text) but is not recorded as the
-`hold_provider_event_id` of any `placed` slot. It SHALL delete one only when it is older than
+`hold_provider_event_id` of a `placed` slot, of a slot `lost` as `owner_moved` (the owner moved it on
+purpose), or of any slot of an ask that is still open. It SHALL delete one only when it is older than
 `time_asks.orphan_grace_minutes` by the provider's created time (an event of unknown age is kept, so a
 hold whose ledger write is in flight is never deleted) and only after a complete listing of the
 open-ask horizon (one day back to 31 days ahead, in week-sized requests). A listing that failed or whose
