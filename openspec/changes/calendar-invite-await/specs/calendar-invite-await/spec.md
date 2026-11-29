@@ -184,10 +184,12 @@ Scope: v1-mandatory
 
 The goal-event feed SHALL pull the current echoes of a waiting goal's recorded effects from the
 calendar domain through the broker's domain protocol, as `sync_parked` pulls the domain's decisions
-(a new `Domains.effect_echoes(domain, goal_id, invites)`, read-only, ids and enum values only).
+(a new `Domains.effect_echoes(domain, goal_id, invites)`, read-only, ids, enum values and the
+event's end instant only).
 The domain SHALL answer only for effect ids recorded for that `goal_id` in `effect_attendees`. The
-broker SHALL validate every reply item: a closed-enum value, an integer revision, an effect id and an
-`attendee_index` among those recorded; it SHALL drop or refuse anything else and never coerce it. An
+broker SHALL validate every reply item: a closed-enum value, an effect id, an
+`attendee_index` among those recorded and an event end that is a timezone-aware timestamp or null
+(the broker assigns revisions itself, so a reply carries none); it SHALL drop or refuse anything else and never coerce it. An
 unreachable domain, a failed read, a missing key or a key-version mismatch SHALL evaluate to
 `unknown` and report `system.dep.conditions`; it SHALL never read as "no echo" or as false, and after
 a key rotation outstanding refs that no longer match read `unknown`. The feed SHALL stamp each echo's
