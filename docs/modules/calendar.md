@@ -931,7 +931,7 @@ because deleting a hold needs that butler's provider. No model, no message.
 - **Orphaned holds.** A crash between the provider create and the ledger write can leave an event
   the ledger does not record. The pass lists the Butlers calendar from one day back to 31 days ahead
   (week-sized requests) and deletes any event carrying the `butlers_time_ask` property that no
-  `placed` slot records, once it is older than `time_asks.orphan_grace_minutes` (default 15) by the
+  `placed` slot, no slot `lost` as `owner_moved` and no slot of an open ask records, once it is older than `time_asks.orphan_grace_minutes` (default 15) by the
   provider's created time. A failed listing, or a page that may be truncated, deletes nothing and
   marks the pass incomplete; a refused delete is retried next pass.
 - **Booked elsewhere.** A projected event in the ask's window that lists the counterparty's email

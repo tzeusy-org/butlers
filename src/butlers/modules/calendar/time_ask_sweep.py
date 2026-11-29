@@ -258,8 +258,13 @@ async def _delete_orphans(module: CalendarModule, pool: Any, now: datetime) -> d
     recorded = {
         row["hold_provider_event_id"]
         for row in await pool.fetch(
-            "SELECT hold_provider_event_id FROM calendar_time_ask_slots"
-            " WHERE hold_state = 'placed' AND hold_provider_event_id IS NOT NULL"
+            "SELECT s.hold_provider_event_id FROM calendar_time_ask_slots s"
+            " JOIN calendar_time_asks a ON a.id = s.ask_id"
+            " WHERE s.hold_provider_event_id IS NOT NULL AND ("
+            "s.hold_state = 'placed'"
+            " OR (s.hold_state = 'lost' AND s.lost_reason = 'owner_moved')"
+            " OR a.state = ANY($1::text[]))",
+            list(OPEN_STATES),
         )
     }
     grace = timedelta(minutes=module._require_config().time_asks.orphan_grace_minutes)

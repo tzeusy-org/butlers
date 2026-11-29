@@ -314,3 +314,30 @@ async def test_a_draft_expires_72_hours_after_it_was_created(db) -> None:
 
     assert early["expired"] == 0 and late["expired"] == 1
     assert await pool.fetchval("SELECT state FROM calendar_time_asks") == "expired"
+
+
+async def test_an_event_the_owner_moved_on_purpose_is_never_deleted_as_an_orphan(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    event_id = await pool.fetchval(
+        "SELECT hold_provider_event_id FROM calendar_time_ask_slots WHERE slot_no = 1"
+    )
+    await pool.execute(
+        "UPDATE calendar_time_ask_slots SET hold_state = 'lost', lost_reason = 'owner_moved'"
+        " WHERE slot_no = 1"
+    )
+    await pool.execute("UPDATE calendar_time_asks SET state = 'declined'")  # no longer open
+
+    result = await time_ask_sweep.sweep(module, now=T)
+
+    assert event_id in provider.events and result["orphans_deleted"] == 0
+
+
+async def test_an_event_recorded_on_a_slot_of_an_open_ask_is_kept(db) -> None:
+    provider, pool, module, *_ = await _offered(db, butlers_synced=None)
+    await pool.execute(
+        "UPDATE calendar_time_ask_slots SET hold_state = 'unknown' WHERE slot_no = 2"
+    )
+
+    result = await time_ask_sweep.sweep(module, now=T)
+
+    assert result["orphans_deleted"] == 0 and len(provider.events) == 3
