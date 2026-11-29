@@ -22,12 +22,14 @@ with `window_end > window_start` and a span of at most 30 days; `mode` (`call`, 
 `goal_id`; a `version` for compare-and-set; and `created_at` and `updated_at`. A slot row SHALL be
 keyed by `(ask_id, offer_revision, slot_no)` with `slot_no` in 1 to 3 and carry `start_at`, `end_at`,
 `timezone`, `hold_calendar_id`, `hold_provider_event_id`, `hold_state` (`pending`, `placed`,
-`released`, `converted`, `lost` or `failed`) and a nullable `lost_reason` (`owner_deleted`,
+`released`, `converted`, `lost`, `failed` or `unknown`) and a nullable `lost_reason` (`owner_deleted`,
 `owner_moved`, `now_busy` or `expired`). No column SHALL hold third-party free text. The open-ask cap
 (default 6) and the placed-hold cap (default 18) SHALL be values of the calendar module configuration
 (`time_asks.open_cap`, `time_asks.hold_cap`), beside `time_asks.hold_hours` (default 72) and
 `time_asks.min_notice_hours` (default 18) and `time_asks.orphan_grace_minutes` (default 15); they are not `runtime_config` values.
-Every state change SHALL be a compare-and-set on `version` and SHALL append a receipt.
+A `draft` SHALL expire 72 hours (`time_asks.hold_hours`) after its `created_at`, by the sweep of
+REQ-calendar-time-asks-008, and an expired draft SHALL NOT count toward the open-ask cap even before the
+sweep reaches it. Every state change SHALL be a compare-and-set on `version` and SHALL append a receipt.
 
 The migration SHALL follow the per-schema core-migration rules: it replays once per butler schema, so
 both directions take an advisory lock, upgrade is idempotent, and downgrade removes shared objects
@@ -96,18 +98,31 @@ and SHALL carry a server-composed title `Held · <entity display name> (n/<m>)` 
 owner-verified entity name, `m` is the number of slots offered (one to three) and nothing else comes
 from the counterparty. A hold SHALL carry the private
 properties `butler_generated=true`, `butlers_time_ask=<ask_id>` and
-`butlers_time_ask_slot=<revision>:<n>`. Hold creation SHALL be idempotent through the module's
+`butlers_time_ask_slot=<ask>:<revision>:<n>`. Hold creation SHALL be idempotent through three mechanisms.
+First, before creating a hold the writer SHALL look the slot up on the Butlers calendar by that slot key
+and SHALL adopt a matching event instead of creating one, so a provider timeout or 5xx after which the
+provider created the event anyway never yields a duplicate; a create whose outcome is unknown SHALL mark
+the slot `unknown`, not `failed`, and a lookup that fails SHALL create nothing. Second, placement SHALL be
+serialized per ask, so two concurrent offers of one ask cannot both place holds. Third, the module's
 mutation idempotency key (`_mutation_idempotency_key` over the ask, revision and slot number, recorded
 in `calendar_action_log`): an applied record is reused and no second create is sent. Nothing SHALL be
 passed to the provider as a caller-chosen event id or request id. A crash between the provider create
-and the ledger write can leave one hold the ledger does not record; the orphan sweep of
-REQ-calendar-time-asks-008 finds and deletes it. A hold SHALL live
+and the ledger write can still leave a hold the ledger does not record; the orphan sweep of
+REQ-calendar-time-asks-008 finds and deletes it, so no hold stays on the calendar indefinitely. A hold SHALL live
 for `time_asks.hold_hours` (default 72) from the offer and the ask's `hold_expires_at` SHALL record it.
 
 #### Scenario: Offering places three private holds
 - **WHEN** an owner offers an ask with three slots
 - **THEN** three tentative opaque events exist on the Butlers subcalendar with the private properties
   above, none on the primary calendar and none with an attendee
+
+#### Scenario: A create whose outcome is unknown is adopted
+- **WHEN** a hold create times out after the provider created the event and the offer is retried
+- **THEN** the retry finds the event by its slot key, adopts it and creates no second event
+
+#### Scenario: Concurrent offers place one set of holds
+- **WHEN** two offers of the same ask run at once
+- **THEN** one places the holds and the other is refused as in progress
 
 #### Scenario: Repeating an offer creates no new event
 - **WHEN** the same offer revision is submitted twice
@@ -150,7 +165,9 @@ origin: entity, duration, window, mode; returns a preview and persists a `draft`
 preview; a re-offer of an offered ask is a later slice. The routes SHALL reach the ledger and the
 provider through three owner-authority butler tools (`calendar_time_ask_preview`,
 `calendar_time_ask_offer`, `calendar_time_ask_withdraw`), declared `administer` with owner authority so
-no model context holds them, as the accept-proposal route does. An offer SHALL recompute the slots, and when the digest differs from the
+no model context holds them, as the accept-proposal route does. An offer, including a retry that resumes a draft, SHALL check the ask `version` and the hold cap. A
+refresh of a draft (the open route with an `ask_id`) that names a different counterparty SHALL be refused
+with `counterparty_changed`. An offer SHALL recompute the slots, and when the digest differs from the
 one shown SHALL answer 409, place nothing and return the new slots. Any `delivery` other than `copy`
 (including `send`) SHALL be refused with 422 until a later slice enables it. An ask SHALL be refused, with a typed reason, when
 the counterparty is unresolved, when person posture is `no_contact` or `deceased`, or when a cap would be
@@ -253,7 +270,7 @@ Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
 A deterministic, zero-model job `calendar_time_asks` SHALL delete every placed hold whose ask has
-reached `hold_expires_at`, and set the ask to `expired`. The one quiet digest line for expiry is deferred to the slice that
+reached `hold_expires_at`, and set the ask to `expired`; the same pass SHALL expire a `draft` 72 hours after its `created_at`. The one quiet digest line for expiry is deferred to the slice that
 wires time asks to the delivery ledger; until then the job returns and logs the counts. A hold that
 fails to delete SHALL be retried on the next tick, SHALL stay visible as "release pending", and SHALL
 never be reported as released. The job SHALL release every hold of an ask that reaches `declined`,

@@ -2,6 +2,10 @@
 
 ### Requirement: Proposals Workspace Projection View
 
+ID: REQ-calendar-event-proposals-002
+Source: bu-5ii4gj.8 (Asked for your time)
+Scope: v1-mandatory
+
 The capability SHALL extend the calendar workspace read endpoint so
 `GET /api/calendar/workspace?view=proposals` projects pending proposals into the
 unified entry shape, tagged with the `source_type` value `"proposed_event"`.

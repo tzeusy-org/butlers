@@ -2,6 +2,10 @@
 
 ### Requirement: Find Free Slots Tool
 
+ID: REQ-module-calendar-063
+Source: bu-5ii4gj.8 (Asked for your time)
+Scope: v1-mandatory
+
 The module SHALL register an MCP tool `calendar_find_free_slots` that turns free/busy data into ranked open time slots. It is a read-only availability tool: it proposes slots and never creates, updates, or deletes an event. The module SHALL also provide a pure function `offer_slots` beside the free-slot tiling that picks a small, spread-out offer from the same free gaps (see the `calendar-time-asks` capability); `calendar_find_free_slots` itself keeps its earliest-first ranking.
 
 #### Scenario: Rank open slots over a search window
@@ -51,6 +55,10 @@ The module SHALL register an MCP tool `calendar_find_free_slots` that turns free
 ## ADDED Requirements
 
 ### Requirement: Time-Ask Hold Writer
+
+ID: REQ-module-calendar-064
+Source: bu-5ii4gj.8 (Asked for your time)
+Scope: v1-mandatory
 
 The module SHALL provide a deterministic hold writer, used by the time-ask ledger and reached only through the owner-authority time-ask tools in this change, that creates one private hold per offered slot on the Butlers subcalendar only. A hold SHALL be created with status `tentative`, opaque transparency and no attendees; its title SHALL be composed by the server from the owner-verified entity name and the offered slot count (`n/<m>`); and it SHALL carry the private properties `butler_generated`, `butlers_time_ask` and `butlers_time_ask_slot`. Creation SHALL be idempotent through the module's mutation idempotency key over the ask, revision and slot number: an applied record is reused and a retry sends no second create. Nothing SHALL be passed to the provider as a caller-chosen event id or request id. A hold SHALL keep the provider's default opaque transparency. A hold's provider event exposes the ask id and slot marker (ids only) so an orphaned hold can be found. The writer SHALL delete a hold by the provider event id it recorded and SHALL treat a hold already absent as released.
 
