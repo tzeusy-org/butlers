@@ -201,11 +201,16 @@ async def _cas_state(
     return row["version"]
 
 
-async def _open_asks(pool: Any) -> list[Any]:
+async def _open_asks(pool: Any, now: datetime, draft_hours: int) -> list[Any]:
+    """Open asks; a draft older than its lifetime no longer counts, even before the sweep."""
     return await pool.fetch(
         "SELECT id, state, created_at FROM calendar_time_asks"
-        " WHERE state = ANY($1::text[]) ORDER BY created_at ASC, id ASC",
+        " WHERE state = ANY($1::text[])"
+        " AND NOT (state = 'draft' AND created_at <= $2::timestamptz - make_interval(hours => $3))"
+        " ORDER BY created_at ASC, id ASC",
         list(OPEN_STATES),
+        now,
+        draft_hours,
     )
 
 
@@ -249,7 +254,13 @@ async def preview(
     if posture in ("no_contact", "deceased"):
         return _refused(posture)
 
-    open_rows = await _open_asks(pool)
+    if ask_id is not None:
+        current = await pool.fetchrow(
+            "SELECT counterparty_entity_id FROM calendar_time_asks WHERE id = $1", ask_id
+        )
+        if current is not None and current["counterparty_entity_id"] != counterparty_entity_id:
+            return _refused("counterparty_changed")
+    open_rows = await _open_asks(pool, now, module._require_config().time_asks.hold_hours)
     if ask_id is None and len(open_rows) >= module._require_config().time_asks.open_cap:
         return _refused(
             "open_cap",
@@ -324,14 +335,32 @@ async def preview(
     }
 
 
+def slot_key(ask_id: Any, revision: int, slot_no: int) -> str:
+    """The private slot key a hold carries, ids only: the lookup key for adopt-before-create."""
+    return f"{ask_id}:{revision}:{slot_no}"
+
+
+async def _adopt(module: CalendarModule, calendar_id: str, slot: Any, key: str) -> str | None:
+    """The event already on the calendar for this slot key, if any. Raises if the lookup fails."""
+    events = await module._require_provider().list_events(
+        calendar_id=calendar_id, start_at=slot["start_at"], end_at=slot["end_at"], limit=50
+    )
+    for event in events:
+        if event.time_ask_slot == key:
+            return event.event_id
+    return None
+
+
 async def _place_hold(
     module: CalendarModule, ask: Any, slot: Any, display_name: str, calendar_id: str, total: int
 ) -> tuple[str, str | None]:
     """Create one hold. Returns ``(hold_state, provider_event_id)``.
 
-    Idempotent through the module's mutation idempotency key over ask, revision and slot: an
-    applied record is reused and sends no second create. Nothing is passed to the provider as an
-    event id or request id.
+    Idempotent three ways: an applied record under the module's mutation idempotency key is
+    reused; otherwise the calendar is searched for an event with this slot key and a match is
+    adopted; only then is one created. A create whose outcome is unknown (a timeout or 5xx, after
+    which the provider may have created the event) returns ``unknown`` so the retry adopts it; a
+    lookup that fails creates nothing. Nothing is passed to the provider as an event id.
     """
     request_id = f"{ask['id']}:{slot['offer_revision']}:{slot['slot_no']}"
     key = module._mutation_idempotency_key(HOLD_ACTION, request_id)
@@ -340,33 +369,48 @@ async def _place_hold(
         recorded_id = recorded[1].get("provider_event_id")
         if recorded_id:
             return "placed", str(recorded_id)
-    provider = module._require_provider()
-    payload = CalendarEventCreate(
-        title=hold_title(display_name, slot["slot_no"], total),
-        start_at=slot["start_at"],
-        end_at=slot["end_at"],
-        timezone=slot["timezone"],
-        status=EventStatus.tentative,
-        private_metadata={
-            BUTLER_GENERATED_PRIVATE_KEY: "true",
-            HOLD_PRIVATE_ASK: str(ask["id"]),
-            HOLD_PRIVATE_SLOT: f"{slot['offer_revision']}:{slot['slot_no']}",
-        },
-    )
+    slot_marker = slot_key(ask["id"], slot["offer_revision"], slot["slot_no"])
     try:
-        created = await provider.create_event(calendar_id=calendar_id, payload=payload)
-    except (CalendarRequestError, CalendarAuthError) as exc:
-        logger.warning("time-ask hold create failed (%s)", type(exc).__name__)
-        return "failed", None
+        event_id = await _adopt(module, calendar_id, slot, slot_marker)
+    except Exception:  # noqa: BLE001 - any failed lookup: create nothing, retry later
+        logger.warning("time-ask hold lookup failed", exc_info=True)
+        return "unknown", None
+    if event_id is None:
+        payload = CalendarEventCreate(
+            title=hold_title(display_name, slot["slot_no"], total),
+            start_at=slot["start_at"],
+            end_at=slot["end_at"],
+            timezone=slot["timezone"],
+            status=EventStatus.tentative,
+            private_metadata={
+                BUTLER_GENERATED_PRIVATE_KEY: "true",
+                HOLD_PRIVATE_ASK: str(ask["id"]),
+                HOLD_PRIVATE_SLOT: slot_marker,
+            },
+        )
+        try:
+            created = await module._require_provider().create_event(
+                calendar_id=calendar_id, payload=payload
+            )
+        except CalendarRequestError as exc:
+            logger.warning("time-ask hold create failed (%s)", exc.status_code)
+            return ("unknown" if exc.status_code >= 500 else "failed"), None
+        except CalendarAuthError:
+            logger.warning("time-ask hold create refused by the provider", exc_info=True)
+            return "failed", None
+        except Exception:  # noqa: BLE001 - a timeout or transport error: the outcome is unknown
+            logger.warning("time-ask hold create outcome unknown", exc_info=True)
+            return "unknown", None
+        event_id = created.event_id
     await module._finalize_workspace_mutation(
         idempotency_key=key,
         action_type=HOLD_ACTION,
         request_id=request_id,
         action_status="applied",
         action_payload={"ask_id": str(ask["id"]), "slot_no": slot["slot_no"]},
-        action_result={"provider_event_id": created.event_id, "calendar_id": calendar_id},
+        action_result={"provider_event_id": event_id, "calendar_id": calendar_id},
     )
-    return "placed", created.event_id
+    return "placed", event_id
 
 
 async def _recheck_unplaced(
@@ -379,6 +423,18 @@ async def _recheck_unplaced(
     ask's own placed holds are not compared, because they make their own slots busy.
     """
     unplaced = [r for r in existing if r["hold_state"] != "placed"]
+    calendar_id = module._resolve_role_calendar_id("butlers")
+    still_open = []
+    for row in unplaced:
+        try:
+            adoptable = calendar_id and await _adopt(
+                module, calendar_id, row, slot_key(ask["id"], row["offer_revision"], row["slot_no"])
+            )
+        except Exception:  # noqa: BLE001 - the placing loop marks the slot unknown
+            return None
+        if not adoptable:  # an event the provider already made is adopted, not rechecked
+            still_open.append(row)
+    unplaced = still_open
     if not unplaced:
         return None
     computed = await _compute_offer(
@@ -406,7 +462,7 @@ async def _recheck_unplaced(
     }
 
 
-async def offer(
+async def _offer_locked(
     module: CalendarModule,
     *,
     ask_id: uuid.UUID,
@@ -438,10 +494,17 @@ async def offer(
         return await _offer_result(ask, existing, entity[1])  # a replayed tap
     if ask["state"] not in ("draft",):
         return _refused("not_a_draft")
-    if not resuming and ask["version"] != version:
+    if ask["version"] != version:
         return _refused("version_conflict")
 
     if resuming and ask["slot_set_digest"] == slot_set_digest:
+        unplaced_count = sum(1 for r in existing if r["hold_state"] != "placed")
+        cap = module._require_config().time_asks.hold_cap
+        placed_now = await pool.fetchval(
+            "SELECT count(*) FROM calendar_time_ask_slots WHERE hold_state = 'placed'"
+        )
+        if placed_now + unplaced_count > cap:
+            return _refused("hold_cap")
         recheck = await _recheck_unplaced(module, ask, existing, now)
         if recheck is not None:
             return recheck
@@ -549,6 +612,36 @@ async def offer(
         return _refused("version_conflict")
     ask = await pool.fetchrow("SELECT * FROM calendar_time_asks WHERE id = $1", ask_id)
     return await _offer_result(ask, slots, entity[1])
+
+
+async def offer(
+    module: CalendarModule,
+    *,
+    ask_id: uuid.UUID,
+    slot_set_digest: str,
+    version: int,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Place the holds for a previewed draft and mark it offered (copy delivery only).
+
+    Placement is serialized per ask by a session advisory lock on a dedicated connection, so two
+    concurrent offers of one ask cannot both place holds: the second is refused ``in_progress``.
+    """
+    pool = pool_of(module)
+    async with pool.acquire() as conn:
+        locked = await conn.fetchval(
+            "SELECT pg_try_advisory_lock(hashtextextended($1::text, 0))", f"time_ask:{ask_id}"
+        )
+        if not locked:
+            return _refused("in_progress")
+        try:
+            return await _offer_locked(
+                module, ask_id=ask_id, slot_set_digest=slot_set_digest, version=version, now=now
+            )
+        finally:
+            await conn.execute(
+                "SELECT pg_advisory_unlock(hashtextextended($1::text, 0))", f"time_ask:{ask_id}"
+            )
 
 
 def _as_dict(value: Any) -> dict[str, Any]:

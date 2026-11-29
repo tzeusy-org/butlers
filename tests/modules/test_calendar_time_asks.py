@@ -17,7 +17,7 @@ from butlers.core.temporal.calendar_provenance import is_explicit_butler_generat
 from butlers.modules.calendar import CalendarModule, time_asks
 from butlers.modules.calendar.errors import CalendarAuthError, CalendarRequestError
 from butlers.modules.calendar.google_mapping import _build_google_event_body
-from butlers.modules.calendar.models import BusyWindow, CalendarConfig
+from butlers.modules.calendar.models import BusyWindow, CalendarConfig, CalendarEvent
 from butlers.modules.calendar.provider import CalendarProvider
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
@@ -37,6 +37,11 @@ class _Provider(CalendarProvider):
         self.fail_attempts: set[int] = set()
         self.delete_fails = False
         self.free_busy_error: Exception | None = None
+        self.created: dict[str, datetime] = {}
+        self.default_created = datetime(2026, 12, 1, tzinfo=UTC)
+        self.list_error: Exception | None = None
+        self.list_cap: int | None = None
+        self.fail_after_create: set[int] = set()
 
     @property
     def name(self) -> str:
@@ -49,6 +54,8 @@ class _Provider(CalendarProvider):
         assert payload.event_id is None  # nothing is passed to the provider as an event id
         event_id = f"evt-{len(self.events) + self.create_attempts}"
         self.events[event_id] = (calendar_id, payload)
+        if self.create_attempts in self.fail_after_create:
+            raise CalendarRequestError(status_code=503, message="timeout after create")
         return SimpleNamespace(event_id=event_id)
 
     async def delete_event(self, *, calendar_id, event_id, send_updates=None, etag=None):
@@ -65,8 +72,25 @@ class _Provider(CalendarProvider):
         windows += [BusyWindow(p.start_at, p.end_at) for _, p in self.events.values()]
         return sorted(windows, key=lambda w: w.start_at)
 
-    async def list_events(self, **kw):
-        raise NotImplementedError
+    async def list_events(self, *, calendar_id, start_at=None, end_at=None, limit=50):
+        if self.list_error is not None:
+            raise self.list_error
+        events = [
+            CalendarEvent(
+                event_id=event_id,
+                title=payload.title,
+                start_at=payload.start_at,
+                end_at=payload.end_at,
+                timezone="UTC",
+                created_at=self.created.get(event_id, self.default_created),
+                time_ask_id=payload.private_metadata.get("butlers_time_ask"),
+                time_ask_slot=payload.private_metadata.get("butlers_time_ask_slot"),
+            )
+            for event_id, (cal, payload) in self.events.items()
+            if cal == calendar_id and payload.start_at < end_at and payload.end_at > start_at
+        ]
+        # A provider that fills its page may have more: model it by padding to the cap.
+        return events + [events[0]] * max(0, (self.list_cap or 0) - len(events)) if events else []
 
     async def get_event(self, **kw):
         raise NotImplementedError
@@ -126,7 +150,15 @@ async def _preview(module, entity, **over):
         "now": NOW,
     }
     args.update(over)
-    return await time_asks.preview(module, **args)
+    result = await time_asks.preview(module, **args)
+    if result.get("ask_id") and args.get("ask_id") is None:
+        # created_at is the database clock; pin it to the test's instant.
+        await module._db.pool.execute(
+            "UPDATE calendar_time_asks SET created_at = $2 WHERE id = $1",
+            uuid.UUID(result["ask_id"]),
+            NOW,
+        )
+    return result
 
 
 async def test_a_preview_returns_three_slots_on_three_days_and_the_copy_text(db) -> None:
@@ -269,11 +301,14 @@ async def test_a_failed_hold_leaves_a_draft_and_a_retry_completes_only_the_missi
     first = await time_asks.offer(module, **call)
 
     assert first["status"] == "draft" and first["reason"] == "hold_failed"
-    assert [s["hold_state"] for s in first["slots"]] == ["placed", "failed", "placed"]
+    assert [s["hold_state"] for s in first["slots"]] == ["placed", "unknown", "placed"]
     assert await pool.fetchval("SELECT state FROM calendar_time_asks") == "draft"
     assert len(provider.events) == 2
 
-    retry = await time_asks.offer(module, **{**call, "slot_set_digest": first["slot_set_digest"]})
+    retry = await time_asks.offer(
+        module,
+        **{**call, "slot_set_digest": first["slot_set_digest"], "version": first["version"]},
+    )
 
     assert retry["status"] == "ok" and retry["state"] == "offered"
     assert len(provider.events) == 3
@@ -435,7 +470,7 @@ async def test_a_retry_after_the_calendar_changed_is_stale_and_places_nothing(db
         "now": NOW,
     }
     first = await time_asks.offer(module, **call)
-    failed = next(s for s in first["slots"] if s["hold_state"] == "failed")
+    failed = next(s for s in first["slots"] if s["hold_state"] == "unknown")
     provider.busy.append(
         BusyWindow(
             datetime.fromisoformat(failed["start_at"]), datetime.fromisoformat(failed["end_at"])
@@ -443,8 +478,132 @@ async def test_a_retry_after_the_calendar_changed_is_stale_and_places_nothing(db
     )
     attempts = provider.create_attempts
 
-    retry = await time_asks.offer(module, **{**call, "slot_set_digest": first["slot_set_digest"]})
+    retry = await time_asks.offer(
+        module,
+        **{**call, "slot_set_digest": first["slot_set_digest"], "version": first["version"]},
+    )
 
     assert retry["status"] == "stale" and retry["slots"]
     assert provider.create_attempts == attempts
     assert await pool.fetchval("SELECT state FROM calendar_time_asks") == "draft"
+
+
+async def test_an_unknown_create_is_adopted_on_retry_not_duplicated(db) -> None:
+    provider = _Provider()
+    pool, module = await _world(db, provider)
+    preview = await _preview(module, await _person(pool))
+    provider.fail_after_create = {2}  # the provider created it, then answered 503
+    call = {
+        "ask_id": uuid.UUID(preview["ask_id"]),
+        "slot_set_digest": preview["slot_set_digest"],
+        "version": preview["version"],
+        "now": NOW,
+    }
+
+    first = await time_asks.offer(module, **call)
+
+    assert first["status"] == "draft"
+    assert [s["hold_state"] for s in first["slots"]] == ["placed", "unknown", "placed"]
+    assert len(provider.events) == 3
+
+    retry = await time_asks.offer(
+        module,
+        **{**call, "slot_set_digest": first["slot_set_digest"], "version": first["version"]},
+    )
+
+    assert retry["state"] == "offered" and len(provider.events) == 3
+    assert provider.create_attempts == 3  # the retry adopted the event: no fourth create
+    recorded = await pool.fetchval(
+        "SELECT hold_provider_event_id FROM calendar_time_ask_slots WHERE slot_no = 2"
+    )
+    assert recorded in provider.events
+
+
+async def test_a_failed_lookup_creates_nothing_and_marks_the_slots_unknown(db) -> None:
+    provider = _Provider()
+    pool, module = await _world(db, provider)
+    preview = await _preview(module, await _person(pool))
+    provider.list_error = CalendarRequestError(status_code=500, message="boom")
+
+    result = await time_asks.offer(
+        module,
+        ask_id=uuid.UUID(preview["ask_id"]),
+        slot_set_digest=preview["slot_set_digest"],
+        version=preview["version"],
+        now=NOW,
+    )
+
+    assert result["status"] == "draft"
+    assert {s["hold_state"] for s in result["slots"]} == {"unknown"}
+    assert provider.create_attempts == 0
+
+
+async def test_two_offers_of_one_ask_do_not_both_place(db) -> None:
+    provider = _Provider()
+    pool, module = await _world(db, provider)
+    preview = await _preview(module, await _person(pool))
+    ask_id = uuid.UUID(preview["ask_id"])
+
+    async with pool.acquire() as other:  # another offer is mid-placement
+        await other.fetchval(
+            "SELECT pg_advisory_lock(hashtextextended($1::text, 0))", f"time_ask:{ask_id}"
+        )
+        try:
+            refused = await time_asks.offer(
+                module,
+                ask_id=ask_id,
+                slot_set_digest=preview["slot_set_digest"],
+                version=preview["version"],
+                now=NOW,
+            )
+        finally:
+            await other.execute(
+                "SELECT pg_advisory_unlock(hashtextextended($1::text, 0))", f"time_ask:{ask_id}"
+            )
+
+    assert refused == {"status": "refused", "reason": "in_progress"}
+    assert provider.create_attempts == 0
+
+
+async def test_a_retry_needs_the_current_version(db) -> None:
+    provider = _Provider()
+    pool, module = await _world(db, provider)
+    preview = await _preview(module, await _person(pool))
+    provider.fail_attempts = {2}
+    call = {
+        "ask_id": uuid.UUID(preview["ask_id"]),
+        "slot_set_digest": preview["slot_set_digest"],
+        "version": preview["version"],
+        "now": NOW,
+    }
+    first = await time_asks.offer(module, **call)
+
+    stale = await time_asks.offer(module, **{**call, "slot_set_digest": first["slot_set_digest"]})
+
+    assert stale == {"status": "refused", "reason": "version_conflict"}
+
+
+async def test_a_refresh_cannot_change_the_counterparty(db) -> None:
+    pool, module = await _world(db)
+    preview = await _preview(module, await _person(pool))
+
+    changed = await _preview(
+        module, await _person(pool, "Sam Example"), ask_id=uuid.UUID(preview["ask_id"])
+    )
+
+    assert changed == {"status": "refused", "reason": "counterparty_changed"}
+
+
+async def test_an_expired_draft_stops_counting_toward_the_open_cap(db) -> None:
+    pool, module = await _world(db)
+    module._config = module._config.model_copy(
+        update={"time_asks": module._config.time_asks.model_copy(update={"open_cap": 1})}
+    )
+    await _preview(module, await _person(pool))
+    assert (await _preview(module, await _person(pool, "Sam Example")))["reason"] == "open_cap"
+
+    later = await _preview(
+        module, await _person(pool, "Lee Example"), now=NOW + timedelta(hours=73)
+    )
+
+    assert later["status"] == "ok"

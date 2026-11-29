@@ -888,9 +888,14 @@ butler finds three spread slots, holds them privately and renders the reply from
   `public.entities` id; an ask states a closed set (`draft`, `offered`, `withdrawn`, ...).
 - **Slots.** `offer_slots` in `calendar/conflicts.py` picks `k` (default 3) slots from free/busy,
   spread over distinct days where it can, after a minimum notice (18h default).
-- **Holds.** Tentative events on the Butlers subcalendar only, idempotent through the
-  module's mutation idempotency key (an applied record in `calendar_action_log` is reused; nothing is
-  passed to Google as an event id), private metadata and a 72h lifetime. The title reads
+- **Holds.** Tentative events on the Butlers subcalendar only, idempotent three ways
+  (nothing is passed to Google as an event id): placement is serialized per ask by an advisory lock
+  (a second concurrent offer is refused `in_progress`); before creating, the calendar is searched for
+  an event with the slot key `butlers_time_ask_slot=<ask>:<revision>:<n>` and a match is adopted; and an
+  applied record under the module's mutation idempotency key in `calendar_action_log` is reused. A
+  create that times out or answers 5xx leaves the slot `unknown`, not `failed`, so the retry adopts the
+  event the provider may have made; a failed lookup creates nothing. Private metadata and a 72h
+  lifetime. A draft expires 72h after creation and stops counting toward the open cap. The title reads
   `Held · <name> (n/<offered count>)`. A hold counts as
   busy to free/busy but is excluded from radar and day load. A partial placement leaves the ask a
   `draft`; a retry re-reads free/busy first and answers 409 with new slots when an unplaced slot is

@@ -1158,6 +1158,9 @@ async def query_calendar_workspace(
         "i.starts_at < $2",
         "i.ends_at > $3",
         "COALESCE(i.status, e.status) != 'cancelled'",
+        # A time-ask hold is drawn by the "Asked for your time" strip and the hatched grid block
+        # (bu-5ii4gj.8), so its projected event is not also listed as an ordinary entry.
+        "NOT (e.metadata ? 'time_ask_id')",
     ]
     args: list[Any] = [view, end, start]
     idx = 4

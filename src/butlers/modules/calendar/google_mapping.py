@@ -146,6 +146,18 @@ def _extract_google_private_metadata(payload: Any) -> tuple[bool, str | None]:
     return butler_generated, butler_name
 
 
+def _extract_time_ask_ids(payload: Any) -> tuple[str | None, str | None]:
+    """The ask id and slot marker of a time-ask hold; ids only, never any other property."""
+    private = payload.get("private") if isinstance(payload, dict) else None
+    if not isinstance(private, dict):
+        return None, None
+    ask, slot = private.get("butlers_time_ask"), private.get("butlers_time_ask_slot")
+    return (
+        ask if isinstance(ask, str) and ask else None,
+        slot if isinstance(slot, str) and slot else None,
+    )
+
+
 def _normalize_optional_text(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
@@ -329,6 +341,8 @@ def _google_event_to_calendar_event(
         payload.get("extendedProperties")
     )
 
+    time_ask_id, time_ask_slot = _extract_time_ask_ids(payload.get("extendedProperties"))
+
     # Parse extended fields per spec section 5.1.
     event_status = _parse_google_event_status(status_raw)
     visibility = _parse_google_event_visibility(payload.get("visibility"))
@@ -371,6 +385,8 @@ def _google_event_to_calendar_event(
         etag=etag,
         created_at=created_at,
         updated_at=updated_at,
+        time_ask_id=time_ask_id,
+        time_ask_slot=time_ask_slot,
     )
 
 

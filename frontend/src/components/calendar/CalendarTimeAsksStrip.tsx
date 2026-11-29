@@ -30,6 +30,8 @@ const REASON_WORDS: Record<string, string> = {
   open_cap: "Too many asks are open. Withdraw one first.",
   hold_cap: "Too many slots are held. Withdraw an ask first.",
   bad_window: "Pick a window of at most 30 days.",
+  in_progress: "Another offer for this ask is running. Try again in a moment.",
+  counterparty_changed: "This ask is for someone else. Start a new one.",
   no_slots: "No free time to hold in that window.",
   version_conflict: "This ask changed. Refresh and try again.",
   not_a_draft: "This ask is already offered.",

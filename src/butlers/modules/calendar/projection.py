@@ -970,6 +970,8 @@ class ProjectionMixin:
                 "calendar_id": calendar_id,
                 "butler_generated": event.butler_generated,
                 "butler_name": event.butler_name,
+                # Ids only: marks a time-ask hold so the workspace does not list it twice.
+                **({"time_ask_id": event.time_ask_id} if event.time_ask_id else {}),
                 # The zone is the event's own only when the provider sent one.
                 "source_zone_from_payload": event.zone_from_payload,
                 "organizer": event.organizer,

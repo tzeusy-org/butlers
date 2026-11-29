@@ -142,7 +142,8 @@ def upgrade() -> None:
             CONSTRAINT chk_calendar_time_ask_slots_window CHECK (end_at > start_at),
             CONSTRAINT chk_calendar_time_ask_slots_state
                 CHECK (hold_state IN
-                       ('pending', 'placed', 'released', 'converted', 'lost', 'failed')),
+                       ('pending', 'placed', 'released', 'converted', 'lost', 'failed',
+                        'unknown')),
             CONSTRAINT chk_calendar_time_ask_slots_lost
                 CHECK (lost_reason IS NULL OR lost_reason IN
                        ('owner_deleted', 'owner_moved', 'now_busy', 'expired'))

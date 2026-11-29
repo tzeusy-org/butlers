@@ -157,6 +157,7 @@ _CURSOR_ENVELOPE_EXCEPTIONS = {
     "/api/timeline": "TimelineResponse; sibling heartbeat and degraded fields not yet on a Page",
     "/api/calendar/workspace": "ApiResponse payload; moves with the calendar workspace refactor",
     "/api/calendar/workspace/invitations": "ApiResponse payload; same calendar refactor",
+    "/api/calendar/workspace/time-asks": "ApiResponse payload with `available`; same envelope as invitations",
     "/api/qa/cases/{case_id}/journal": "tail-follow by event timestamp, not a keyset position",
 }
 

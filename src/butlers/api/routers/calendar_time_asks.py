@@ -44,6 +44,8 @@ _CONFLICT_REASONS = {
     "hold_cap",
     "open_cap",
     "no_slots",
+    "in_progress",
+    "counterparty_changed",
 }
 
 
