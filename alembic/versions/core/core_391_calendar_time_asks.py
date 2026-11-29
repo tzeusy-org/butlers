@@ -37,6 +37,9 @@ _SLOTS = "calendar_time_ask_slots"
 _EVENTS = "calendar_time_ask_events"
 _GUARD_FN = "calendar_time_ask_events_append_only"
 
+# ``counterparty_entity_id`` carries no foreign key to ``public.entities``: the tables are created
+# as the database owner (below), which need not hold REFERENCES on another role's entity table, and
+# the ledger is history that outlives an entity. The writer resolves the entity before any row.
 _LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('butlers:core_391:time_asks', 0))"
 # Per-schema tables are owned by the database owner; a bootstrap role that is a member of it
 # must create and drop them as that owner (same block as core_390).
@@ -77,7 +80,7 @@ def upgrade() -> None:
             origin_ingestion_event_id uuid,
             channel text NOT NULL,
             thread_ref_digest text,
-            counterparty_entity_id uuid NOT NULL REFERENCES public.entities(id),
+            counterparty_entity_id uuid NOT NULL,
             counterparty_channel_ref uuid,
             duration_minutes integer NOT NULL,
             window_start timestamptz NOT NULL,

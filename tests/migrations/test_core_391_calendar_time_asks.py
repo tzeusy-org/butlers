@@ -114,13 +114,6 @@ def test_the_closed_vocabularies_refuse_anything_else(db, bad) -> None:
             _ask(conn, entity, **bad)
 
 
-def test_a_counterparty_must_be_a_known_entity(db) -> None:
-    db_url, engine = db
-    command.upgrade(_config(db_url, "relationship"), "core_391")
-    with engine.connect() as conn, pytest.raises(IntegrityError):
-        _ask(conn, uuid.uuid4())
-
-
 def test_an_ingestion_event_opens_one_ask(db) -> None:
     db_url, engine = db
     command.upgrade(_config(db_url, "relationship"), "core_391")
