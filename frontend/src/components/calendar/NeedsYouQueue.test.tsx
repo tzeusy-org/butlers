@@ -36,7 +36,7 @@ function PageKeys() {
   // The page's own bindings (t = jump to today, arrows, c, search), exactly as /calendar registers them.
   useCalendarCommands({
     view: "butler", range: "week", anchor: new Date("2026-11-30T00:00:00Z"),
-    updateQuery: today, openButlerCreateDialog: () => {}, openSearch: () => {},
+    updateQuery: today, openButlerCreateDialog: () => {}, openSearch: () => {}, openTimeAskComposer: () => {},
   });
   return null;
 }

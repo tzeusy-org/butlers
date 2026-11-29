@@ -18,6 +18,8 @@ interface CalendarCommandsArgs {
   updateQuery: UpdateCalendarQuery;
   openButlerCreateDialog: () => void;
   openSearch: () => void;
+  /** Open the "Asked for your time" composer (bu-5ii4gj.8). */
+  openTimeAskComposer: () => void;
 }
 
 export function useCalendarCommands({
@@ -27,6 +29,7 @@ export function useCalendarCommands({
   updateQuery,
   openButlerCreateDialog,
   openSearch,
+  openTimeAskComposer,
 }: CalendarCommandsArgs) {
   // Only butler events are created from the dashboard; provider events are
   // created by the quick-add bar, which has its own input.
@@ -36,9 +39,23 @@ export function useCalendarCommands({
   // recompute when canCreateEvent changes. Route every invocation through a ref
   // so a shortcut pressed after navigating always sees the latest closure
   // (gemini-code-assist, PR #2958).
-  const actionsRef = useRef({ openButlerCreateDialog, openSearch, updateQuery, anchor, range });
+  const actionsRef = useRef({
+    openButlerCreateDialog,
+    openSearch,
+    openTimeAskComposer,
+    updateQuery,
+    anchor,
+    range,
+  });
   useEffect(() => {
-    actionsRef.current = { openButlerCreateDialog, openSearch, updateQuery, anchor, range };
+    actionsRef.current = {
+      openButlerCreateDialog,
+      openSearch,
+      openTimeAskComposer,
+      updateQuery,
+      anchor,
+      range,
+    };
   });
 
   // The handlers below only read the ref when invoked (key press / palette
@@ -87,6 +104,13 @@ export function useCalendarCommands({
         binding: ["→"],
       },
       {
+        id: "calendar-offer-times",
+        label: "Offer times to someone",
+        keywords: ["offer", "times", "schedule", "ask", "hold"],
+        perform: () => actionsRef.current.openTimeAskComposer(),
+        binding: ["o"],
+      },
+      {
         id: "calendar-search-events",
         label: "Search events",
         keywords: ["find", "search"],
@@ -103,6 +127,12 @@ export function useCalendarCommands({
       { key: "t", display: ["t"], description: "Jump to today", handler: goToday },
       { key: "ArrowLeft", display: ["←"], description: "Previous range", handler: step(-1) },
       { key: "ArrowRight", display: ["→"], description: "Next range", handler: step(1) },
+      {
+        key: "o",
+        display: ["o"],
+        description: "Offer times to someone",
+        handler: () => actionsRef.current.openTimeAskComposer(),
+      },
     ];
     if (canCreateEvent) {
       bindings.push({

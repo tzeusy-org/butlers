@@ -99,7 +99,7 @@ function PageKeys() {
     anchor: new Date("2026-11-30T00:00:00Z"),
     updateQuery: vi.fn(),
     openButlerCreateDialog: () => {},
-    openSearch: () => {},
+    openSearch: () => {}, openTimeAskComposer: () => {},
   });
   return null;
 }

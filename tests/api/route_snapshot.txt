@@ -128,6 +128,7 @@ OP GET /api/calendar/workspace/meta fe2b095641fb
 OP GET /api/calendar/workspace/prep/{event_id} d7e0a9abf65f
 OP GET /api/calendar/workspace/responses/{command_id} 88e3cd68c969
 OP GET /api/calendar/workspace/search 218dbf7abcbd
+OP GET /api/calendar/workspace/time-asks abce5d737732
 OP GET /api/chronicler/aggregate/by-category a08f9256d19f
 OP GET /api/chronicler/aggregate/by-day 943df6cf0a35
 OP GET /api/chronicler/aggregate/day-close 646f4656096a
@@ -538,6 +539,9 @@ OP POST /api/calendar/workspace/proposals/{proposal_id}/accept 1ab95b13dccc
 OP POST /api/calendar/workspace/proposals/{proposal_id}/dismiss e803059c2a81
 OP POST /api/calendar/workspace/respond bdfbe2e7268d
 OP POST /api/calendar/workspace/sync 695cee0ab86c
+OP POST /api/calendar/workspace/time-asks 8d5792717d9c
+OP POST /api/calendar/workspace/time-asks/{ask_id}/offer 3fe70afa74da
+OP POST /api/calendar/workspace/time-asks/{ask_id}/withdraw a5ae5f95c045
 OP POST /api/calendar/workspace/user-events 498d2c9aca46
 OP POST /api/chronicler/aggregate/day-close/refresh 1ac59b8d785f
 OP POST /api/chronicler/episodes/{episode_id}/corrections e5aa9b9f563c
@@ -865,6 +869,7 @@ ROUTE APIRoute GET '/api/calendar/workspace/meta' name=get_workspace_meta op=get
 ROUTE APIRoute GET '/api/calendar/workspace/prep/{event_id}' name=get_meeting_prep op=get_meeting_prep_api_calendar_workspace_prep__event_id__get tags=calendar,workspace schema=True
 ROUTE APIRoute GET '/api/calendar/workspace/responses/{command_id}' name=get_response_receipt op=get_response_receipt_api_calendar_workspace_responses__command_id__get tags=calendar,workspace schema=True
 ROUTE APIRoute GET '/api/calendar/workspace/search' name=search_workspace op=search_workspace_api_calendar_workspace_search_get tags=calendar,workspace schema=True
+ROUTE APIRoute GET '/api/calendar/workspace/time-asks' name=list_time_asks op=list_time_asks_api_calendar_workspace_time_asks_get tags=calendar schema=True
 ROUTE APIRoute GET '/api/chronicler/aggregate/by-category' name=aggregate_by_category op=aggregate_by_category_api_chronicler_aggregate_by_category_get tags=chronicler schema=True
 ROUTE APIRoute GET '/api/chronicler/aggregate/by-day' name=aggregate_by_day op=aggregate_by_day_api_chronicler_aggregate_by_day_get tags=chronicler schema=True
 ROUTE APIRoute GET '/api/chronicler/aggregate/day-close' name=get_day_close_cache op=get_day_close_cache_api_chronicler_aggregate_day_close_get tags=chronicler schema=True
@@ -1264,6 +1269,9 @@ ROUTE APIRoute POST '/api/calendar/workspace/proposals/{proposal_id}/accept' nam
 ROUTE APIRoute POST '/api/calendar/workspace/proposals/{proposal_id}/dismiss' name=dismiss_proposal op=dismiss_proposal_api_calendar_workspace_proposals__proposal_id__dismiss_post tags=calendar,workspace schema=True
 ROUTE APIRoute POST '/api/calendar/workspace/respond' name=respond_to_invitation op=respond_to_invitation_api_calendar_workspace_respond_post tags=calendar,workspace schema=True
 ROUTE APIRoute POST '/api/calendar/workspace/sync' name=sync_workspace op=sync_workspace_api_calendar_workspace_sync_post tags=calendar,workspace schema=True
+ROUTE APIRoute POST '/api/calendar/workspace/time-asks' name=open_time_ask op=open_time_ask_api_calendar_workspace_time_asks_post tags=calendar schema=True
+ROUTE APIRoute POST '/api/calendar/workspace/time-asks/{ask_id}/offer' name=offer_time_ask op=offer_time_ask_api_calendar_workspace_time_asks__ask_id__offer_post tags=calendar schema=True
+ROUTE APIRoute POST '/api/calendar/workspace/time-asks/{ask_id}/withdraw' name=withdraw_time_ask op=withdraw_time_ask_api_calendar_workspace_time_asks__ask_id__withdraw_post tags=calendar schema=True
 ROUTE APIRoute POST '/api/calendar/workspace/user-events' name=mutate_user_event op=mutate_user_event_api_calendar_workspace_user_events_post tags=calendar,workspace schema=True
 ROUTE APIRoute POST '/api/chronicler/aggregate/day-close/refresh' name=refresh_day_close op=refresh_day_close_api_chronicler_aggregate_day_close_refresh_post tags=chronicler schema=True
 ROUTE APIRoute POST '/api/chronicler/episodes/{episode_id}/corrections' name=submit_episode_correction op=submit_episode_correction_api_chronicler_episodes__episode_id__corrections_post tags=chronicler schema=True
@@ -1686,6 +1694,8 @@ SCHEMA ApiResponse_SystemDeleteStatus_ 03a2116702ee
 SCHEMA ApiResponse_TasteSummary_ 038956439d7d
 SCHEMA ApiResponse_TestResult_ 8d4d5554a9df
 SCHEMA ApiResponse_TickResponse_ 3e75b14883e9
+SCHEMA ApiResponse_TimeAskPage_ 10104eb9dd0b
+SCHEMA ApiResponse_TimeAskResult_ 61caefbac5b4
 SCHEMA ApiResponse_TokenLimitsResponse_ e886f27ed7af
 SCHEMA ApiResponse_TokenUsageResponse_ 30bfbc10c5b5
 SCHEMA ApiResponse_TrendsResponse_ e526e098d225
@@ -2326,8 +2336,10 @@ SCHEMA OAuthStartResponse 83d137b7e6c3
 SCHEMA OAuthStatusResponse e1333e3a1c91
 SCHEMA ObligationModel 4603f71b09d2
 SCHEMA ObligationsResponse 0a340bc34df0
+SCHEMA OfferRequest bd070b032536
 SCHEMA OfflineHoursThresholds d789014ff432
 SCHEMA OffsiteCopyFacts 634dae74eb67
+SCHEMA OpenRequest 40693c26daf0
 SCHEMA OpsSessionRow 6c8f8f05d5a4
 SCHEMA OverdueContact 04527ab74be0
 SCHEMA OverdueContactsResponse 93e9c56b0067
@@ -2687,6 +2699,10 @@ SCHEMA ThreadOverrideEntry b2cf94880599
 SCHEMA ThreadOverrideUpsert a2c978384d72
 SCHEMA ThresholdUpdateRequest b2528e612605
 SCHEMA TickResponse e8204de257d4
+SCHEMA TimeAskItem b99fe2927e22
+SCHEMA TimeAskPage c53bd0f5a872
+SCHEMA TimeAskResult baf7e7a41465
+SCHEMA TimeAskSlot ae2d6bca3001
 SCHEMA TimelineAttentionItem 52685fec7a82
 SCHEMA TimelineAttentionMeta 04b334a2fc9d
 SCHEMA TimelineAttentionResponse e44922ffe975
@@ -2758,6 +2774,7 @@ SCHEMA WhatsAppStatusResponse b13c774d1949
 SCHEMA WhoYouWereWithResponse af9e1c2c77c6
 SCHEMA WipeRequest b69218b65ddb
 SCHEMA WipeResponse eed9f48a0ca8
+SCHEMA WithdrawRequest 1d763fd6a8e7
 SCHEMA butlers__api__models__ApiResponse_Briefing___1 0a76ac69f01b
 SCHEMA butlers__api__models__ApiResponse_Briefing___2 1239fa1508f0
 SCHEMA butlers__api__models__memory__EntityDetail f72e5cacbd2a

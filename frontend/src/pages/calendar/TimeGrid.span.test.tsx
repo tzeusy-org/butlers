@@ -107,3 +107,34 @@ describe("TimeGrid multi-day spans", () => {
     expect(blocks[1].getAttribute("data-continues-to-next")).toBe("true");
   });
 });
+
+describe("TimeGrid held slots", () => {
+  it("draws a hatched, labelled block on the day a slot is held, and only there", () => {
+    const weekDays = [new Date(2026, 10, 23), new Date(2026, 10, 24)];
+    render(
+      <TimeGrid
+        holds={[
+          {
+            key: "ask-1-1",
+            label: "Held for Priya 1/3",
+            start_at: "2026-11-24T14:30:00Z",
+            end_at: "2026-11-24T15:00:00Z",
+          },
+        ]}
+        range="week"
+        weekDays={weekDays}
+        entriesByDay={new Map()}
+        overlaysEnabled={false}
+        overlaysByDayMap={new Map()}
+        overlapEntryIds={new Set()}
+        defaultTimezone={TZ}
+        timeGridRef={createRef<HTMLDivElement>()}
+        onOpenDetail={() => {}}
+      />,
+    );
+    const blocks = screen.getAllByTestId("time-ask-hold-block");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].textContent).toBe("Held for Priya 1/3");
+    expect(blocks[0].style.backgroundImage).toContain("repeating-linear-gradient");
+  });
+});

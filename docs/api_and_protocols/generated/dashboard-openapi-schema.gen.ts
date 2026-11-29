@@ -3083,6 +3083,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calendar/workspace/time-asks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Time Asks
+         * @description Open asks (newest first) with their current slots and held count.
+         */
+        get: operations["list_time_asks_api_calendar_workspace_time_asks_get"];
+        put?: never;
+        /**
+         * Open Time Ask
+         * @description Open an ask (or refresh a draft) and preview three spread slots with the copy text.
+         */
+        post: operations["open_time_ask_api_calendar_workspace_time_asks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/workspace/time-asks/{ask_id}/offer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Offer Time Ask
+         * @description Place the private holds for the previewed slots; copy delivery only.
+         *
+         *     A calendar that changed since the preview answers 409 with the new slots and writes nothing.
+         *     A hold that fails leaves the ask a draft (``reason="hold_failed"``): nothing is offered, and a
+         *     retry places only the missing ones.
+         */
+        post: operations["offer_time_ask_api_calendar_workspace_time_asks__ask_id__offer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/workspace/time-asks/{ask_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw Time Ask
+         * @description Withdraw an open ask and release its holds; a delete that fails stays ``pending``.
+         */
+        post: operations["withdraw_time_ask_api_calendar_workspace_time_asks__ask_id__withdraw_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/calendar/workspace/user-events": {
         parameters: {
             query?: never;
@@ -18983,6 +19051,16 @@ export interface components {
             data: components["schemas"]["TickResponse"];
             meta?: components["schemas"]["ApiMeta"];
         };
+        /** ApiResponse[TimeAskPage] */
+        ApiResponse_TimeAskPage_: {
+            data: components["schemas"]["TimeAskPage"];
+            meta?: components["schemas"]["ApiMeta"];
+        };
+        /** ApiResponse[TimeAskResult] */
+        ApiResponse_TimeAskResult_: {
+            data: components["schemas"]["TimeAskResult"];
+            meta?: components["schemas"]["ApiMeta"];
+        };
         /** ApiResponse[TokenLimitsResponse] */
         ApiResponse_TokenLimitsResponse_: {
             data: components["schemas"]["TokenLimitsResponse"];
@@ -33506,6 +33584,19 @@ export interface components {
              */
             items?: components["schemas"]["ObligationModel"][];
         };
+        /** OfferRequest */
+        OfferRequest: {
+            /**
+             * Delivery
+             * @default copy
+             * @constant
+             */
+            delivery?: "copy";
+            /** Slot Set Digest */
+            slot_set_digest: string;
+            /** Version */
+            version: number;
+        };
         /**
          * OfflineHoursThresholds
          * @description Offline duration thresholds for device health check.
@@ -33542,6 +33633,38 @@ export interface components {
             snapshot_id: string | null;
             /** Stale */
             stale: boolean;
+        };
+        /** OpenRequest */
+        OpenRequest: {
+            /** Ask Id */
+            ask_id?: string | null;
+            /** Constraints */
+            constraints?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Counterparty Entity Id
+             * Format: uuid
+             */
+            counterparty_entity_id: string;
+            /** Duration Minutes */
+            duration_minutes: number;
+            /**
+             * Mode
+             * @default unspecified
+             * @enum {string}
+             */
+            mode?: "call" | "in_person" | "unspecified";
+            /**
+             * Window End
+             * Format: date-time
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
         };
         /**
          * OpsSessionRow
@@ -40760,6 +40883,112 @@ export interface components {
             /** Success */
             success: boolean;
         };
+        /** TimeAskItem */
+        TimeAskItem: {
+            /** Copy Text */
+            copy_text?: string | null;
+            /** Counterparty Name */
+            counterparty_name: string;
+            /** Duration Minutes */
+            duration_minutes: number;
+            /** Held */
+            held: number;
+            /** Hold Expires At */
+            hold_expires_at?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Mode */
+            mode: string;
+            /** Offer Revision */
+            offer_revision: number;
+            /** Slots */
+            slots: components["schemas"]["TimeAskSlot"][];
+            /** State */
+            state: string;
+            /** Version */
+            version: number;
+            /**
+             * Window End
+             * Format: date-time
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
+        };
+        /** TimeAskPage */
+        TimeAskPage: {
+            /**
+             * Available
+             * @default true
+             */
+            available?: boolean;
+            /** Items */
+            items: components["schemas"]["TimeAskItem"][];
+            /** Limit */
+            limit: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Sources Degraded */
+            sources_degraded?: string[] | null;
+        };
+        /**
+         * TimeAskResult
+         * @description A preview, an offer or a withdrawal. ``state`` is ``draft`` until every hold is placed.
+         */
+        TimeAskResult: {
+            /** Ask Id */
+            ask_id?: string | null;
+            /**
+             * Available
+             * @default true
+             */
+            available?: boolean;
+            /** Copy Text */
+            copy_text?: string | null;
+            /** Hold Expires At */
+            hold_expires_at?: string | null;
+            /** Pending */
+            pending?: number | null;
+            /** Reason */
+            reason?: string | null;
+            /** Released */
+            released?: number | null;
+            /** Slot Set Digest */
+            slot_set_digest?: string | null;
+            /** Slots */
+            slots?: components["schemas"]["TimeAskSlot"][];
+            /** State */
+            state?: string | null;
+            /** Version */
+            version?: number | null;
+        };
+        /** TimeAskSlot */
+        TimeAskSlot: {
+            /**
+             * End At
+             * Format: date-time
+             */
+            end_at: string;
+            /** Hold State */
+            hold_state?: string | null;
+            /** Lost Reason */
+            lost_reason?: string | null;
+            /** Slot No */
+            slot_no?: number | null;
+            /**
+             * Start At
+             * Format: date-time
+             */
+            start_at: string;
+            /** Timezone */
+            timezone: string;
+        };
         /**
          * TimelineAttentionItem
          * @description Content-blind identifier for a recent record currently marked failed.
@@ -42380,6 +42609,11 @@ export interface components {
             message: string;
             /** Wiped */
             wiped: boolean;
+        };
+        /** WithdrawRequest */
+        WithdrawRequest: {
+            /** Version */
+            version: number;
         };
     };
     responses: never;
@@ -47062,6 +47296,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiResponse_CalendarWorkspaceSyncResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_time_asks_api_calendar_workspace_time_asks_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                include_closed?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_TimeAskPage_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_time_ask_api_calendar_workspace_time_asks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_TimeAskResult_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    offer_time_ask_api_calendar_workspace_time_asks__ask_id__offer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ask_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfferRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_TimeAskResult_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_time_ask_api_calendar_workspace_time_asks__ask_id__withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ask_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithdrawRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_TimeAskResult_"];
                 };
             };
             /** @description Validation Error */

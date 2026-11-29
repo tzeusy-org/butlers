@@ -34,7 +34,29 @@ import {
 /** Hour labels 0–23 for the y-axis. */
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 
+/** A slot held privately for someone who asked for the owner's time (bu-5ii4gj.8). */
+export interface TimeGridHold {
+  key: string;
+  /** "Held for Priya 1/3". */
+  label: string;
+  start_at: string;
+  end_at: string;
+}
+
+/** Minutes from the day's midnight, in `tz`, when the hold starts on `key`; else `null`. */
+function holdSpan(hold: TimeGridHold, key: string, tz: string): [number, number] | null {
+  if (formatEventTime(hold.start_at, tz, "yyyy-MM-dd") !== key) return null;
+  const start =
+    Number(formatEventTime(hold.start_at, tz, "H")) * 60 +
+    Number(formatEventTime(hold.start_at, tz, "m"));
+  const length = Math.round(
+    (new Date(hold.end_at).getTime() - new Date(hold.start_at).getTime()) / 60_000,
+  );
+  return [start, Math.min(start + Math.max(length, 15), 24 * 60)];
+}
+
 interface TimeGridProps {
+  holds?: TimeGridHold[];
   range: CalendarRange;
   weekDays: Date[];
   entriesByDay: Map<string, UnifiedCalendarEntry[]>;
@@ -65,6 +87,7 @@ function timedSegmentsFor(
 }
 
 export function TimeGrid({
+  holds = [],
   range,
   weekDays,
   entriesByDay,
@@ -252,6 +275,29 @@ export function TimeGrid({
                       />
                     ) : null}
                   </button>
+                );
+              })}
+              {holds.map((hold) => {
+                const span = holdSpan(hold, dayKey(day), defaultTimezone);
+                if (!span) return null;
+                return (
+                  <div
+                    key={hold.key}
+                    data-testid="time-ask-hold-block"
+                    title={hold.label}
+                    className="pointer-events-none absolute left-0.5 right-0.5 z-[5] overflow-hidden rounded-[3px] border border-dashed border-[var(--border)] px-1.5 py-0.5"
+                    style={{
+                      top: (span[0] / 60) * HOUR_HEIGHT_PX,
+                      height: ((span[1] - span[0]) / 60) * HOUR_HEIGHT_PX,
+                      minHeight: 16,
+                      backgroundImage:
+                        "repeating-linear-gradient(135deg, transparent 0 4px, var(--border) 4px 5px)",
+                    }}
+                  >
+                    <span className="block truncate text-[11px] leading-tight text-[var(--mfg)]">
+                      {hold.label}
+                    </span>
+                  </div>
                 );
               })}
             </div>

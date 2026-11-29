@@ -17,7 +17,7 @@ import { AgendaList } from "@/pages/calendar/AgendaList";
 import { ButlerLanes } from "@/pages/calendar/ButlerLanes";
 import { MonthGrid } from "@/pages/calendar/MonthGrid";
 import { SuppressedGroups } from "@/pages/calendar/SuppressedGroups";
-import { TimeGrid } from "@/pages/calendar/TimeGrid";
+import { TimeGrid, type TimeGridHold } from "@/pages/calendar/TimeGrid";
 import type { UpdateCalendarQuery } from "@/pages/calendar/use-calendar-url-state";
 import type { useCalendarContextData } from "@/pages/calendar/use-calendar-context-data";
 import type { useCalendarWorkspaceData } from "@/pages/calendar/use-calendar-workspace-data";
@@ -38,6 +38,8 @@ interface CalendarCanvasProps {
   /** Conflict radar rendered above the week/day time grid. */
   radar: ReactNode;
   timeGridRef: RefObject<HTMLDivElement>;
+  /** Slots held for people who asked for the owner's time. */
+  holds?: TimeGridHold[];
   onAddButlerEvent: (butlerName: string) => void;
   onOpenDetail: (entry: UnifiedCalendarEntry) => void;
   updateQuery: UpdateCalendarQuery;
@@ -61,6 +63,7 @@ export function CalendarCanvas({
   butlerPending,
   radar,
   timeGridRef,
+  holds,
   onAddButlerEvent,
   onOpenDetail,
   updateQuery,
@@ -106,6 +109,7 @@ export function CalendarCanvas({
       <div className="flex min-h-0 flex-1 flex-col">
         {radar}
         <TimeGrid
+          holds={holds}
           range={range}
           weekDays={data.weekDays}
           entriesByDay={data.entriesByDay}

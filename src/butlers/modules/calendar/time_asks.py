@@ -22,7 +22,7 @@ from .conflicts import _parse_slot_constraints, offer_slots
 from .constants import BUTLER_GENERATED_PRIVATE_KEY
 from .errors import CalendarAuthError, CalendarRequestError
 from .invitation_guard import pool_of
-from .models import CalendarEventCreate
+from .models import CalendarEventCreate, EventStatus
 
 if TYPE_CHECKING:
     from . import CalendarModule
@@ -334,7 +334,7 @@ async def _place_hold(
         start_at=slot["start_at"],
         end_at=slot["end_at"],
         timezone=slot["timezone"],
-        status="tentative",
+        status=EventStatus.tentative,
         private_metadata={
             BUTLER_GENERATED_PRIVATE_KEY: "true",
             HOLD_PRIVATE_ASK: str(ask["id"]),
