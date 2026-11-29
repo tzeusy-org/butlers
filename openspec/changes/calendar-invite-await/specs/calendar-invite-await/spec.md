@@ -8,9 +8,10 @@ Scope: v1-mandatory
 
 A committed calendar create or update effect of a goal SHALL record, beside the effect row, the
 attendees the call named after recipient resolution and the provider event it produced. A record row
-SHALL carry the effect id, an opaque `attendee_ref` (the resolved entity id, or a stable digest of the
-address when no entity resolves, never the address itself), a `resource` flag for a room or
-equipment calendar, and the provider event reference. A row SHALL be written once, in the
+SHALL carry the effect id, the `attendee_ref` (the resolved entity id, never an address), a
+`resource` flag for a room or equipment calendar, and the provider event reference from the effect's
+receipt. An attendee that resolves to no entity SHALL NOT be recorded and SHALL NOT be waitable. The
+event reference is an internal column: no tool result, label, prompt or owner card SHALL expose it. A row SHALL be written once, in the
 transaction that commits the effect, and SHALL never change. No column SHALL hold an address, a
 display name, an attendee comment or any other third-party text. An effect that is not a calendar
 create or update, or that named no attendee, SHALL record nothing.
@@ -77,8 +78,9 @@ and `response_in` is a non-empty subset of `accepted`, `declined`, `tentative` a
 repeats. The leaf SHALL count toward the existing depth, leaf and size bounds. It SHALL be a
 goal-own leaf, needing no approval, and its source SHALL be a new goal source for effect echoes. The
 three validators of the language (`conditions/predicate.py`, `perception_private.valid_predicate` in
-`scripts/init-db.sql`, and `core_322`) SHALL accept and refuse the same predicates, with one shared
-case table in tests.
+`scripts/init-db.sql`, and the core migration that replaces the `core_322` function) SHALL accept and
+refuse the same predicates, proven by a contract test over one shared case table that runs each
+case through the Python and the SQL validator in both directions.
 
 #### Scenario: A well-formed leaf is accepted
 
@@ -127,7 +129,9 @@ Source: bu-5ii4gj.8.1 (Invite-and-await)
 Scope: v1-mandatory
 
 The goal-event feed SHALL pull the current echoes of a waiting goal's recorded effects from the
-calendar domain, store them, and map each to a condition event for the leaf, with an event id derived
+calendar domain through the broker's domain protocol, as `sync_parked` pulls the domain's decisions
+(a new `Domains.effect_echoes(domain, goal_id, effect_ids)`, answering ids and enum values only),
+store them, and map each to a condition event for the leaf, with an event id derived
 from the source, effect, attendee, value and revision and a position from the echo's last change. A
 feed-triggered wake from an echo SHALL carry an **exposed** label whose principal is that attendee, so
 the woken lead's first call is already under exposure and any message to a person parks. A fire whose
