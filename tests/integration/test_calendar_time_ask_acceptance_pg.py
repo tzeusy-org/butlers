@@ -143,10 +143,17 @@ async def test_a_hold_the_owner_touched_still_shows_in_the_workspace(db) -> None
     # Dragged to another hour on the Butlers calendar, still tentative and attendee-free: its
     # stamped original times no longer match, so this is the owner's event now.
     await _event(general, butlers, "shifted", 20, _hold(19), status="tentative")
+    # No usable stamp: unstamped, or a malformed or out-of-range value. Never hidden, never an
+    # error that fails the schema's fan-out.
+    plain = {"butler_generated": True, "time_ask_id": "00000000-0000-0000-0000-000000000001"}
+    await _event(general, butlers, "unstamped", 21, plain, status="tentative")
+    junk = {**plain, "time_ask_start": "2026-13-45T25:61:61Z", "time_ask_end": "not a time"}
+    await _event(general, butlers, "junk", 22, junk, status="tentative")
     manager = db_manager({"general": general}, modules={"general": {"calendar"}})
-    rows = (await _read(manager))[2]
+    rows, failed = (await _read(manager))[2:]
+    assert failed == []
     shown = {r.origin_ref for r in rows}
-    assert {"moved", "meeting", "confirmed", "shifted"} <= shown
+    assert {"moved", "meeting", "confirmed", "shifted", "unstamped", "junk"} <= shown
     assert "untouched" not in shown
 
 

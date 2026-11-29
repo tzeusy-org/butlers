@@ -129,14 +129,15 @@ _DEDUP_OVERRIDES_TABLE = "public.calendar_dedup_overrides"
 # that could silently drift apart.
 
 
-_ISO_STAMP = r"'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$'"
+_UTC_STAMP = r"'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\+00:00|Z)$'"
 
 
-def _stamped_time(key: str) -> str:
-    """SQL for a hold's stamped original time; NULL (never a cast error) when it is not a stamp."""
+def _matches_stamp(key: str, instant: str) -> str:
+    """SQL: the event's stamped original time equals ``instant``. Compared as text, never cast, so
+    a malformed or out-of-range stamp cannot raise: it simply does not match."""
     return (
-        f"(CASE WHEN e.metadata->>'{key}' ~ {_ISO_STAMP}"
-        f" THEN (e.metadata->>'{key}')::timestamptz END)"
+        f"(e.metadata->>'{key}' ~ {_UTC_STAMP} AND left(e.metadata->>'{key}', 19)"
+        f" = to_char({instant} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS'))"
     )
 
 
@@ -1173,14 +1174,15 @@ async def query_calendar_workspace(
         # grid block (bu-5ii4gj.8), so it is not also listed as an ordinary entry. Only a
         # tentative, attendee-free event on a Butlers-role calendar that still has the original
         # times stamped on it is hidden: a hold the owner moved, took to another calendar,
-        # confirmed or turned into a meeting is the owner's event and shows. The test reads the
-        # event alone, so every butler schema's copy of the same event is judged alike.
+        # confirmed or turned into a meeting is the owner's event and shows, and so does one with
+        # no usable stamp (the check fails open). The test reads the event alone, so every butler
+        # schema's copy of the same event is judged alike.
         "NOT (e.metadata ? 'time_ask_id' AND s.time_role = 'butler'"
         " AND COALESCE(i.status, e.status) = 'tentative'"
         " AND COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(e.metadata->'attendees') = 'array'"
         " THEN e.metadata->'attendees' END), 0) = 0"
-        f" AND i.starts_at = {_stamped_time('time_ask_start')}"
-        f" AND i.ends_at = {_stamped_time('time_ask_end')})",
+        f" AND COALESCE({_matches_stamp('time_ask_start', 'i.starts_at')}"
+        f" AND {_matches_stamp('time_ask_end', 'i.ends_at')}, false))",
     ]
     args: list[Any] = [view, end, start]
     idx = 4
