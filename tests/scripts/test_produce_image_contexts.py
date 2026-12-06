@@ -385,6 +385,7 @@ def recipe_project(project):
             "scripts/runtime_clis/fetch_system_artifacts.py",
             "scripts/runtime_clis/runtime_artifacts.py",
             "deploy/runtime-clis/runtime-inputs.json",
+            producer.ORCHESTRATOR,
             *producer.FETCHED.values(),
             *(
                 f"scripts/runtime_clis/{name}.py"
@@ -657,6 +658,8 @@ def test_plan_is_stable_and_reads_no_context(recipe_project):
             },
         ),
         ("Dockerfile.base", {"base"}),
+        # Fetch flags and the closure's component mapping live in the orchestrator.
+        ("scripts/runtime_clis/produce_image_contexts.py", {"base"}),
         ("deploy/runtime-clis/codex/compiler-inputs.json", None),
     ],
 )

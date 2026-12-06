@@ -405,6 +405,9 @@ BASE = Build(
 )
 
 
+ORCHESTRATOR = "scripts/runtime_clis/produce_image_contexts.py"
+
+
 def input_keys(identity: dict[str, dict[str, str]], source: Path) -> dict | None:
     """Input-addressed keys: every producer's and the base image's, from checkout bytes.
 
@@ -431,6 +434,9 @@ def input_keys(identity: dict[str, dict[str, str]], source: Path) -> dict | None
                 (
                     "scripts/runtime_clis/runtime_artifacts.py",
                     "deploy/runtime-clis/runtime-inputs.json",
+                    # This script's fetch flags and closure component mapping shape the
+                    # system and runtime contexts too.
+                    ORCHESTRATOR,
                 ),
             ),
             "components": {name: keys[name] for name in RUNTIME_COMPONENTS},
@@ -440,6 +446,7 @@ def input_keys(identity: dict[str, dict[str, str]], source: Path) -> dict | None
     if base is None:
         return None
     base["contexts"] = {name: keys[dependency] for name, dependency in BASE.contexts}
+    base["orchestrator"] = _entries(identity, (ORCHESTRATOR,))
     return {
         "schema": "butlers.image-context-plan/v1",
         "producers": {build.name: keys[build.name] for build in builds()},
