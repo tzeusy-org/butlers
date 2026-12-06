@@ -26,12 +26,14 @@ from butlers.capability_broker.typed import TypedSchema, parse_schema
 from butlers.conditions import (
     ConditionEvaluator,
     ConditionsUnavailable,
+    FireIntent,
     RegistrationRefused,
     Tri,
     validate,
 )
 from butlers.conditions.evaluate import combine, initial_leaves
 from butlers.conditions.predicate import digest as predicate_digest
+from butlers.conditions.predicate import leaves
 from butlers.conditions.predicate import sources as predicate_sources
 from butlers.conditions.sql import ConnectionConditionStore
 from butlers.core.decision_sets import DecisionSet, DecisionSetLedger, DecisionSetRefused
@@ -58,8 +60,10 @@ from .own_conditions import (
     OwnAttendee,
     OwnEffect,
     OwnReply,
+    armed_against,
     grant_for,
     named,
+    settles_on_accept,
     snapshot_for,
     snapshot_label,
 )
@@ -832,8 +836,13 @@ class RunnerLedger:
         return await self._wait(principal, effect_id, approval=False)
 
     async def wait_until(
-        self, principal: Principal, predicate: dict, deadline: datetime, max_wakes: int
-    ) -> tuple[list[UUID], bool] | BrokerRefused:
+        self,
+        principal: Principal,
+        predicate: dict,
+        deadline: datetime,
+        max_wakes: int,
+        settle_reply: UUID | None = None,
+    ) -> tuple[list[UUID], bool, bool] | BrokerRefused:
         """``goal.wait_until``: the lead ends and the goal waits on its own conditions (S2.2).
 
         ``predicate`` is a canonical goal-own predicate (``own_predicate``). Every decision it
@@ -854,6 +863,12 @@ class RunnerLedger:
         effects = await self._own_effect_rows(principal.goal_id)
         attendees = await self.own_attendees(principal.goal_id)
         _check_own(principal.goal_id, predicate, effects, attendees)
+        # The settle marker: a committed owner reply of this goal, and a leaf that waits on
+        # acceptance alone. Anything else is refused with nothing recorded.
+        if settle_reply is not None and not (
+            settles_on_accept(predicate) and await self._committed_owner_reply(goal, settle_reply)
+        ):
+            raise BrokerRefused(Reason.RESOURCE)
         replies = await self.own_replies(principal.goal_id)
         unread = {reply.binding for reply in replies}
         bounds = await self.connection.fetchrow(
@@ -892,6 +907,7 @@ class RunnerLedger:
             expires,
             max_wakes,
             instance,
+            settle_reply,
         )
         if opened is None:
             raise BrokerRefused(Reason.UNAVAILABLE)
@@ -906,6 +922,7 @@ class RunnerLedger:
                 predicate=predicate,
                 grant=grant_for(str(principal.goal_id), predicate, effects, attendees),
                 goal_id=str(principal.goal_id),
+                cursors=armed_against(predicate, attendees)["cursors"],
                 label=Label.from_row(
                     bounds["label_version"],
                     bounds["label_instr"],
@@ -926,11 +943,13 @@ class RunnerLedger:
             raise BrokerRefused(Reason.RESOURCE) from None
         except ConditionsUnavailable:
             raise BrokerRefused(Reason.UNAVAILABLE) from None
-        woken = False
+        woken = settled = False
         if registered.intent is not None:
+            if settled := await self.settle_invite(registered.intent):
+                return children, False, True
             wake = await WakeAdmission(self.connection).admit(registered.intent)
             woken = wake.state == "admitted"
-        return children, woken
+        return children, woken, settled
 
     async def wait_again(self, principal: Principal) -> list[UUID] | BrokerRefused:
         """``goal.wait_again``: the woken lead ends and its conditions wait re-arms (S2.2).
@@ -997,9 +1016,13 @@ class RunnerLedger:
         children = await self._end_live(principal.goal_id, "stopped", "goal_ended", depth=1)
         await self.end(principal.goal_id, principal.invocation_id, "returned", "completed")
         instance = f"goal:{principal.goal_id}:conditions:{uuid4()}"
-        # No position floor: effect positions are transaction-start times, not commit order.
+        # No position floor for effects: their positions are transaction-start times, not commit
+        # order. An invite echo's position is its change time, so this generation is armed
+        # against the echoes it already counted, and their revisions go in the registration
+        # cursor (REQ-calendar-invite-await-008).
+        armed = armed_against(predicate, attendees)
         generation = await WaitLedger(self.connection).rearm(
-            principal.goal_id, env["id"], [instance], {}
+            principal.goal_id, env["id"], [instance], {k: v for k, v in armed.items() if v}
         )
         if generation is None:
             raise BrokerRefused(Reason.RESOURCE)
@@ -1014,6 +1037,7 @@ class RunnerLedger:
                 predicate=predicate,
                 grant=grant_for(str(principal.goal_id), predicate, effects, attendees),
                 goal_id=str(principal.goal_id),
+                cursors=armed["cursors"],
                 label=Label.from_row(
                     label["label_version"],
                     label["label_instr"],
@@ -1640,6 +1664,137 @@ class RunnerLedger:
                 r["changed_at"],
             )
             for r in rows
+        ]
+
+    async def _committed_owner_reply(self, goal: Any, effect_id: UUID) -> bool:
+        """The effect is this goal's committed delivery to the live owner."""
+        return await self._owner_delivery(goal["id"], effect_id) and bool(
+            await self.connection.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM switchboard.effects WHERE goal_id = $1 "
+                "AND id = $2 AND status = 'committed')",
+                goal["id"],
+                effect_id,
+            )
+        )
+
+    async def settle_invite(self, fire: FireIntent) -> bool:
+        """Settle the goal on an accepted invite with no model launch (REQ-006), or decline to.
+
+        Only a ``conditions`` wait registered with a settle marker, whose fire has exactly one true
+        leaf, an attendee leaf whose echo is ``accepted`` now, with a still-committed owner reply
+        and no effect left to change, settles. Anything else returns False and the fire wakes a
+        lead as usual. On a settle the envelope's one wake is consumed, the fire is answered by a
+        not-admitted ``settled`` intent (no epoch, nothing to launch), the outcome is the fixed
+        ``completed`` template (ids only, bound to the registering lead, citing the reply, the
+        invite effect and the echo revision), and the ordinary settle resolution runs.
+        """
+        wake = WakeAdmission(self.connection)
+        if await wake._stored(fire.fire_key) is not None:
+            return False
+        found = await self.connection.fetchrow(
+            "SELECT goal_id, envelope_id, generation FROM switchboard.wait_generations "
+            "WHERE $1 = ANY(condition_instance_ids) ORDER BY created_at DESC LIMIT 1",
+            fire.instance_id,
+        )
+        if found is None:
+            return False
+        goal = await self.lock(found["goal_id"])
+        envelope = await self.connection.fetchrow(
+            "SELECT *, now() >= deadline AS past_deadline FROM switchboard.wait_envelopes "
+            "WHERE goal_id = $1 AND id = $2 FOR UPDATE",
+            found["goal_id"],
+            found["envelope_id"],
+        )
+        if goal is None or envelope is None or envelope["settle_reply_effect_id"] is None:
+            return False
+        if WakeAdmission._refusal(goal, envelope, found["generation"]) is not None:
+            return False  # the ordinary admission refuses it for its own reason
+        reply = envelope["settle_reply_effect_id"]
+        if not await self._committed_owner_reply(goal, reply):
+            return False
+        if await self.connection.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM switchboard.effects WHERE goal_id = $1 "
+            "AND status = ANY($2::text[]))",
+            goal["id"],
+            list(_UNSETTLED),
+        ):
+            return False
+        async with ConnectionConditionStore(self.connection).transaction() as tx:
+            instance = await tx.get_instance(fire.instance_id)
+        if instance is None:
+            return False
+        true_leaves = [
+            leaf
+            for leaf in leaves(instance.predicate)
+            if instance.leaves.get(leaf.path) is Tri.TRUE
+        ]
+        if len(true_leaves) != 1 or true_leaves[0].tag != "attendee_response":
+            return False
+        body = true_leaves[0].body
+        echo = await self.connection.fetchrow(
+            "SELECT response, revision FROM switchboard.effect_echoes "
+            "WHERE effect_id = $1 AND attendee_index = $2 AND goal_id = $3",
+            UUID(body["effect_id"]),
+            body["attendee_index"],
+            goal["id"],
+        )
+        if echo is None or echo["response"] != "accepted":
+            return False
+        invocation = await self.connection.fetchval(
+            "SELECT id FROM switchboard.invocations WHERE goal_id = $1 AND depth = 0 "
+            "AND lead_epoch = $2 ORDER BY created_at DESC LIMIT 1",
+            goal["id"],
+            envelope["original_epoch"],
+        )
+        if invocation is None:
+            return False
+        fired = await self.connection.fetchval(
+            "UPDATE switchboard.wait_envelopes SET state = 'fired', "
+            "consumed_wakes = consumed_wakes + 1, updated_at = now() "
+            "WHERE goal_id = $1 AND id = $2 AND state = 'open' AND generation = $3 "
+            "AND consumed_wakes < max_wakes RETURNING id",
+            goal["id"],
+            envelope["id"],
+            found["generation"],
+        )
+        if fired is None:
+            return False
+        await wake._refuse(fire, goal["id"], envelope["id"], found["generation"], "settled")
+        await self.connection.execute(
+            "INSERT INTO switchboard.goal_outcomes (goal_id, invocation_id, outcome, "
+            "relied_effects, reply_effect_id, relied_echo_revision, relied_echo_index) "
+            "VALUES ($1, $2, 'completed', $3::uuid[], $4, $5, $6)",
+            goal["id"],
+            invocation,
+            [UUID(body["effect_id"])],
+            reply,
+            echo["revision"],
+            body["attendee_index"],
+        )
+        if await WaitLedger(self.connection).open_settle(goal["id"], envelope["original_epoch"]):
+            await self.resolve(goal["id"])
+        return True
+
+    async def settled_flips(self, limit: int = 100) -> list[tuple[UUID, UUID, int, str, int]]:
+        """Goals settled on an accepted invite whose attendee has since stopped accepting.
+
+        ``(goal_id, effect_id, attendee_index, response, revision)``, ids and closed values only
+        (REQ-008): the answer the settle relied on is no longer the stored one. Nothing here
+        reopens the goal or sends anything; the caller decides how the owner is told.
+        """
+        rows = await self.connection.fetch(
+            "SELECT o.goal_id, o.relied_effects[1] AS effect_id, o.relied_echo_index AS idx, "
+            "c.response, c.revision FROM switchboard.goal_outcomes o "
+            "JOIN switchboard.effect_echoes c ON c.goal_id = o.goal_id "
+            "AND c.effect_id = o.relied_effects[1] AND c.attendee_index = o.relied_echo_index "
+            "WHERE o.relied_echo_revision IS NOT NULL AND o.final_status IS NOT NULL "
+            "AND c.response <> 'accepted' "
+            "AND (c.event_ends_at IS NULL OR c.event_ends_at > now()) "
+            "ORDER BY o.goal_id LIMIT $1",
+            limit,
+        )
+        return [
+            (r["goal_id"], r["effect_id"], r["idx"], r["response"], r["revision"]) for r in rows
         ]
 
     async def own_replies(self, goal_id: UUID) -> list[OwnReply]:

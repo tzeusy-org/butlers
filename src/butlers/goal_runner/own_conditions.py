@@ -167,6 +167,37 @@ def _with_cancelled(node: dict) -> dict:
     return node
 
 
+def settles_on_accept(predicate: dict) -> bool:
+    """Whether the (canonical) predicate holds an attendee leaf that waits on acceptance only.
+
+    Registration adds ``cancelled`` to every attendee leaf, so "accept-only" is the leaf whose
+    answers are exactly ``accepted`` and ``cancelled``: the lead named nothing else.
+    """
+    return any(
+        leaf.tag == "attendee_response" and set(leaf.body["response_in"]) == {"accepted", CANCELLED}
+        for leaf in ast.leaves(predicate)
+    )
+
+
+def armed_against(predicate: dict, attendees: Iterable[OwnAttendee]) -> dict:
+    """The echo state a generation is armed against, for its registration cursor (REQ-008).
+
+    ``cursors`` is the per-source floor: an echo event at or below the change position of an echo
+    the snapshot already counted never fires this generation again. ``revisions`` records the
+    revision of each named attendee's echo, so a later reading can tell a flip from a repeat.
+    Empty when no named attendee has answered.
+    """
+    keys = named(predicate).attendees
+    armed = [a for a in attendees if a.key in keys and a.response is not None and a.changed_at]
+    if not armed:
+        return {"cursors": {}, "revisions": {}}
+    position = max(int(a.changed_at.timestamp() * 1_000_000) for a in armed)  # type: ignore[union-attr]
+    return {
+        "cursors": {ast.SOURCE_INVITE: position},
+        "revisions": {a.key: a.revision for a in armed},
+    }
+
+
 def named(predicate: dict) -> Named:
     """The decision subjects, effect ids, prompt bindings and goals the predicate names."""
     leaves = list(ast.leaves(predicate))

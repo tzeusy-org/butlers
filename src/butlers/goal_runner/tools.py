@@ -198,13 +198,16 @@ _TOOLS = (
         "position in the list you sent, response_in: accepted, declined, tentative, cancelled}; "
         "a deleted event always counts), combined with all/any. "
         "The goal ends if the deadline passes first. "
-        "Returns woken when the condition already holds.",
+        "Returns woken when the condition already holds. Optional settle_reply_effect_id: the "
+        "committed owner reply of this goal; with a leaf that waits only on an attendee's "
+        "accepted, that acceptance completes the goal without waking you.",
         {
             "type": "object",
             "properties": {
                 "predicate": {"type": "object"},
                 "deadline": {"type": "string", "format": "date-time"},
                 "max_wakes": {"type": "integer", "minimum": 1, "maximum": MAX_WAKES},
+                "settle_reply_effect_id": {"type": "string"},
             },
             "required": ["predicate", "deadline", "max_wakes"],
             "additionalProperties": False,
@@ -425,9 +428,14 @@ class GoalTools:
 
     async def _wait_until(self, goal_id: UUID, token: str, arguments: Any) -> dict[str, Any]:
         keys = {"predicate", "deadline", "max_wakes"}
-        args = _closed(arguments, keys, keys)
+        args = _closed(arguments, keys | {"settle_reply_effect_id"}, keys)
         status = await self.runner.wait_until(
-            goal_id, token, args["predicate"], args["deadline"], args["max_wakes"]
+            goal_id,
+            token,
+            args["predicate"],
+            args["deadline"],
+            args["max_wakes"],
+            args.get("settle_reply_effect_id"),
         )
         return {"status": status}
 

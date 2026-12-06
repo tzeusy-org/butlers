@@ -43,6 +43,7 @@ _REFUSAL_REASONS = (
     "envelope_not_open",
     "stale_generation",
     "admit_error",
+    "settled",
 )
 _LAUNCHING_KINDS = ("conditions", "owner_answer", "approval", "decision_set")
 

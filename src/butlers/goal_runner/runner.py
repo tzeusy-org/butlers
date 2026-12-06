@@ -620,6 +620,10 @@ class GoalRunner:
         Called by whoever consumes fires, and by the sweep for any it missed.
         """
         async with self._txn() as ledger:
+            if await ledger.settle_invite(fire):
+                stored = await WakeAdmission(ledger.connection)._stored(fire.fire_key)
+                if stored is not None:
+                    return stored
             return await WakeAdmission(ledger.connection).admit(fire)
 
     async def wait_approval(self, goal_id: UUID, token: str, effect_id: Any) -> str:
@@ -631,7 +635,13 @@ class GoalRunner:
         return await self._wait_on(goal_id, token, effect_id, "wait_owner")
 
     async def wait_until(
-        self, goal_id: UUID, token: str, predicate: Any, deadline: Any, max_wakes: Any
+        self,
+        goal_id: UUID,
+        token: str,
+        predicate: Any,
+        deadline: Any,
+        max_wakes: Any,
+        settle_reply_effect_id: Any = None,
     ) -> str:
         """``goal.wait_until`` (S2.2): the lead ends; the goal waits on its own conditions.
 
@@ -646,6 +656,7 @@ class GoalRunner:
         until = _aware(deadline)
         if type(max_wakes) is not int or not 1 <= max_wakes <= MAX_WAKES:
             raise BrokerRefused(Reason.POLICY)
+        settle = None if settle_reply_effect_id is None else _uuid(settle_reply_effect_id)
         with _tracer.start_as_current_span(
             "goal.wait_until", record_exception=False, set_status_on_exception=False
         ) as span:
@@ -654,14 +665,14 @@ class GoalRunner:
                 principal = await broker_ledger.authenticate(goal_id, token)
                 span.set_attribute("invocation_id", str(principal.invocation_id))
                 ledger = RunnerLedger(broker_ledger.connection)
-                waited = await ledger.wait_until(principal, canonical, until, max_wakes)
+                waited = await ledger.wait_until(principal, canonical, until, max_wakes, settle)
             if isinstance(waited, BrokerRefused):
                 raise waited
-            children, woken = waited
+            children, woken, settled = waited
             span.set_attribute("woken", woken)
         await self._terminate_all(children)
         self._terminate_later(principal.invocation_id)
-        return "woken" if woken else "waiting"
+        return "settled" if settled else "woken" if woken else "waiting"
 
     async def wait_again(self, goal_id: UUID, token: str) -> str:
         """``goal.wait_again`` (S2.2): the woken lead ends; its conditions wait re-arms.

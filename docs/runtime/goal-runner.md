@@ -568,6 +568,22 @@ approval:
   version) is `unknown` and reports `system.dep.conditions`, never "no answer". Dark with the rest
   of `goal__wait_until`.
 
+`goal__wait_until` also takes an optional `settle_reply_effect_id` (bu-5ii4gj.8.1). It names a
+committed owner delivery of this goal and is allowed only with a leaf that waits on `accepted`
+alone; anything else is refused `resource` with nothing recorded. It is stored as an envelope flag
+beside the predicate (`wait_envelopes.settle_reply_effect_id`, sw_090), so it carries across
+`goal__wait_again`. When the fire has exactly one true leaf, that leaf's echo is `accepted` now,
+the reply is still committed and no effect is left to change, the goal settles with no lead
+launched: the fire is answered by a not-admitted `settled` intent and the goal completes through
+the ordinary settle resolution, with the registering lead's invocation, the reply effect, the
+invite effect and the echo revision recorded in `goal_outcomes`. Any other fire (a decline, a
+deleted event, a second true leaf, an effect still to settle) wakes one lead exposed to "attendee
+#n of effect X". Each generation is armed against the echoes its snapshot already counted: their
+change position is the registration floor and their revisions are kept in the generation's
+registration cursor, so an old answer fed again never wakes a later generation. A settled goal
+whose accept later stops being `accepted` is a flip (`RunnerLedger.settled_flips`, ids and closed
+values only); nothing reopens the goal.
+
 `at` and `transition` (clock and perception, third-party evidence) are refused `policy`. So are
 free text, a `deadline` that is not an ISO 8601 timestamp with an offset, one later than 45 days
 after the goal's admission or not in the future, and `max_wakes` outside 1-6. A decision, effect or

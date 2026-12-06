@@ -49,6 +49,8 @@ class EnvelopeSpec:
     approval_digest: str | None = None
     decision_set_id: UUID | None = None
     decision_set_version: int | None = None
+    # sw_090: the committed owner reply a ``conditions`` wait settles the goal on accept with.
+    settle_reply_effect_id: UUID | None = None
 
 
 def plan_digest(
@@ -201,14 +203,19 @@ class WaitLedger:
         # The decision-set binding columns exist from sw_074 on; only that kind names them, so
         # every other kind keeps the sw_063 statement.
         bound = spec.decision_set_id is not None
+        settles = spec.settle_reply_effect_id is not None  # the sw_090 column, likewise
         await self.connection.execute(
             "INSERT INTO switchboard.wait_envelopes (id, goal_id, kind, original_epoch, "
             "plan_version, plan_digest, predicate, predicate_digest, source_set, "
             "permitted_sources, grant_snapshot, grant_digest, label_version, label_instr, "
             "label_data, label_sens, deadline, max_wakes, approval_effect_id, approval_digest"
             + (", decision_set_id, decision_set_version" if bound else "")
+            + (", settle_reply_effect_id" if settles else "")
             + ") VALUES ($1, $2, $3, $4, $5, $6, $7::text::jsonb, $8, $9, $10, $11::text::jsonb, "
-            "$12, 1, $13, $14, $15, $16, $17, $18, $19" + (", $20, $21" if bound else "") + ")",
+            "$12, 1, $13, $14, $15, $16, $17, $18, $19"
+            + (", $20, $21" if bound else "")
+            + (", $22" if settles and bound else ", $20" if settles else "")
+            + ")",
             envelope_id,
             spec.goal_id,
             spec.kind,
@@ -229,6 +236,7 @@ class WaitLedger:
             spec.approval_effect_id,
             spec.approval_digest,
             *((spec.decision_set_id, spec.decision_set_version) if bound else ()),
+            *((spec.settle_reply_effect_id,) if settles else ()),
         )
         await self.connection.execute(
             "INSERT INTO switchboard.wait_generations (goal_id, envelope_id, generation, "
@@ -424,6 +432,7 @@ class WaitLedger:
         deadline: Any,
         max_wakes: int,
         instance_id: str,
+        settle_reply_effect_id: UUID | None = None,
     ) -> UUID | None:
         """Wait on a closed predicate over the goal's own ledger (``goal.wait_until``, S2.2).
 
@@ -442,6 +451,7 @@ class WaitLedger:
             latest=deadline,
             max_wakes=max_wakes,
             predicate_digest=predicate_digest,
+            settle_reply_effect_id=settle_reply_effect_id,
         )
 
     async def _waiting_grants(self, goal_id: UUID, epoch: int) -> list[dict]:
@@ -481,6 +491,7 @@ class WaitLedger:
         max_wakes: int = 1,
         predicate_digest: str | None = None,
         decision_set: tuple[UUID, int] | None = None,
+        settle_reply_effect_id: UUID | None = None,
     ) -> UUID | None:
         goal = await self.connection.fetchrow(
             "SELECT plan_version, label_version, label_instr, label_data, label_sens "
@@ -534,6 +545,7 @@ class WaitLedger:
                 approval_digest=approval_digest,
                 decision_set_id=None if decision_set is None else decision_set[0],
                 decision_set_version=None if decision_set is None else decision_set[1],
+                settle_reply_effect_id=settle_reply_effect_id,
             )
         )
 
