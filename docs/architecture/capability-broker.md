@@ -831,9 +831,10 @@ replaces the spawner-derived context:
   wire digest (`goal_stored_args_match`), never by its own default-filled
   arguments. A goal-approved calendar mutation runs once when the stored action is
   `approved`, for that tool, and digests to the wire digest, and the owner's
-  approval covers every party the call reaches: owner parties, or non-owner
-  attendees the approved arguments name (so the committed invite records exactly
-  those attendees). A non-owner the call would reach without the arguments
+  approval or a matching owner-created standing rule covers every party the call
+  reaches: owner parties, or non-owner attendees the approved arguments name (so
+  the committed invite records exactly those attendees; RFC 0038 allows a
+  standing-rule approval of non-owner communication). A non-owner the call would reach without the arguments
   naming it, such as an existing attendee of an updated event, is refused. The
   calendar claims the approved action with the gate's atomic UPDATE
   (`goal_claim`), so a duplicate dispatch is refused without touching the first

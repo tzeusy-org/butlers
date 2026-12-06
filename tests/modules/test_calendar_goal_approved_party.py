@@ -168,6 +168,19 @@ async def test_a_changed_unapproved_or_other_tool_goal_approval_is_refused_as_an
 
     assert actions.execution_result is None
     module._approval_enqueuer.assert_not_awaited()
+    # The calendar's own judgement refused it (a claim failure would not settle the key).
+    module._finalize_workspace_mutation.assert_awaited_once()
+
+
+async def test_a_named_attendee_matches_an_existing_one_regardless_of_case_and_spacing():
+    actions = _Actions({**WIRE, "attendees": [" Guest@Example.test "]})
+    module = _module(actions)
+    wire = {**WIRE, "attendees": [" Guest@Example.test "]}
+
+    # The update reaches the same address as the existing attendee, spelled in lower case.
+    assert await _gate(module, uuid.uuid4(), uuid.uuid4(), attendees=(GUEST,), wire=wire) is None
+
+    assert actions.claims == 1
 
 
 async def test_a_duplicate_dispatch_runs_the_mutation_exactly_once():

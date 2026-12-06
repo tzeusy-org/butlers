@@ -24,6 +24,7 @@ from tests.capability_broker.test_domain_gate_claim import (
 )
 from tests.capability_broker.test_domain_gate_claim import (
     _approved,
+    _BothReadFirst,
     _lineage,
     _pool,
 )
@@ -42,6 +43,7 @@ COERCED = {"event_id": "e1", "start_at": datetime(2026, 3, 1, 9, tzinfo=UTC), "a
 
 async def _dispatch(pool, goal_id, action_id):
     module = SimpleNamespace(
+        # Every dispatch reads the open action before any of them claims it.
         _db=SimpleNamespace(pool=pool),
         _finalize_workspace_mutation=AsyncMock(),
         _approval_enqueuer=AsyncMock(),
@@ -78,8 +80,9 @@ async def test_duplicate_dispatch_runs_once_and_the_write_back_settles_the_actio
         goal_id = uuid.uuid4()
         action_id = await _approved(pool, goal_id, WIRE, tool=CAL_TOOL)
 
+        racing = _BothReadFirst(pool, 3)  # one barrier: all three read before any claims
         results = await asyncio.gather(
-            *(_dispatch(pool, goal_id, action_id) for _ in range(3)), return_exceptions=True
+            *(_dispatch(racing, goal_id, action_id) for _ in range(3)), return_exceptions=True
         )
 
         assert results.count(None) == 1
