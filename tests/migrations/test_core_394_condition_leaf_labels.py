@@ -125,6 +125,9 @@ def test_recorded_provenance_only_widens(db) -> None:
         '{"0": {"v": 1, "i": ["b"], "d": ["a"], "c": ["x", "y"]}, "1": {"v": 1, "i": [], "d": [], "c": []}}',
         '{"0": {"v": 1, "i": ["a", "b"], "d": ["a"], "c": ["x"]}, "1": {"v": 1, "i": [], "d": [], "c": []}}',
         '{"1": {"v": 1, "i": [], "d": [], "c": []}}',  # a dropped path
+        # a changed version, even with wider sets
+        '{"0": {"v": 2, "i": ["a", "b"], "d": ["a"], "c": ["x", "y"]}, '
+        '"1": {"v": 1, "i": [], "d": [], "c": []}}',
         "{}",
     ):
         with engine.connect() as conn, pytest.raises(DBAPIError, match="only widen"):
