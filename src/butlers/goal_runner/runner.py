@@ -43,6 +43,7 @@ from butlers.core.goal_wake import WakeAdmission, WakeResult
 from butlers.core.model_call import AttemptOutcome, AttemptSink, CallSpec, Candidate, call_model
 from butlers.core.spend_pools import SpendPools
 
+from .answer_changes import raise_answer_changes
 from .contracts import (
     Brief,
     GoalEnded,
@@ -1061,6 +1062,32 @@ class GoalRunner:
             except Exception:
                 # One goal's fault never stops the feed for the rest; the next sweep retries it.
                 logger.warning("goal runner conditions feed failed goal=%s", goal_id)
+
+    async def raise_answer_changes(self, limit: int = 100) -> int:
+        """After a settle: keep invite echoes current and tell the owner of a flip.
+
+        bu-5ii4gj.8.1, REQ-calendar-invite-await-008. Reads each settled goal's echoes until its
+        event ends, raising one ``calendar:invite_answer_changed`` owner condition per flip.
+        The goal stays completed and nothing is sent. An unavailable read raises and resolves
+        nothing. Returns how many conditions opened.
+
+        Dark: ``supervise_once`` does not call this; the sweep hook is PR5 (tasks 2.5).
+        """
+        async with self._txn() as ledger:
+            goals = await ledger.settled_watch(limit)
+        complete = len(goals) < limit
+        for goal_id in goals:
+            try:
+                echoes = await self.broker.sync_echoes(goal_id)
+            except BrokerRefused:
+                complete = False
+                continue
+            if echoes.unavailable:
+                complete = False
+        async with self._txn() as ledger:
+            flips = await ledger.settled_flips(limit)
+        complete = complete and len(flips) < limit
+        return await raise_answer_changes(self.broker.pool, flips, complete=complete)
 
     async def _feed_one(
         self,

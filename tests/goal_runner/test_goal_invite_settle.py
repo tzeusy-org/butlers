@@ -292,3 +292,136 @@ def test_the_armed_echoes_are_the_named_attendees_that_have_answered() -> None:
         "revisions": {f"{effect}:0": 3},
     }
     assert armed_against(accepted(UUID(effect), 1), attendees) == {"cursors": {}, "revisions": {}}
+
+
+# --- the owner is told of a flip after a settle (REQ-calendar-invite-await-008) ---
+
+SOURCE = "calendar:invite_answer_changed"
+
+
+async def settled_goal(h):
+    """A goal settled on attendee 0's accept, with the owner-conditions table to hand."""
+    from butlers.core.owner_conditions import create_owner_conditions_table
+
+    await create_owner_conditions_table(h.w.owner)
+    await h.w.owner.execute("TRUNCATE public.owner_conditions")
+    role = await h.w.broker.pool.fetchval("SELECT current_user")
+    await h.w.owner.execute(f'GRANT ALL ON public.owner_conditions TO "{role}"')
+    goal, lead, effect = await invited(h)
+    reply = await reply_effect(h, goal, lead)
+    assert await wait(h, goal, lead, accepted(effect), reply) == "waiting"
+    echoes = serve(h, {(str(effect), 0): "accepted"})
+    await h.runner.feed_conditions()
+    assert await h.goal_status(goal) == "completed"
+    return goal, effect, echoes
+
+
+async def conditions(h, state=None):
+    rows = await h.w.broker.pool.fetch(
+        "SELECT state, metadata, fingerprint FROM public.owner_conditions WHERE source = $1"
+        " AND ($2::text IS NULL OR state = $2) ORDER BY episode",
+        SOURCE,
+        state,
+    )
+    return rows
+
+
+async def test_a_flip_after_a_settle_raises_exactly_one_condition_with_ids_only(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, effect, echoes = await settled_goal(h)
+        assert await h.runner.raise_answer_changes() == 0  # still accepted: nothing to say
+        echoes.answers[(str(effect), 0)] = "declined"
+
+        assert await h.runner.raise_answer_changes() == 1
+
+        (row,) = await conditions(h)
+        meta = {k: v for k, v in row["metadata"].items() if k != "identity_payload"}
+        assert meta == {
+            "goal_id": str(goal),
+            "effect_id": str(effect),
+            "attendee_index": 0,
+            "response": "declined",
+            "echo_revision": 2,
+        }
+        assert await h.goal_status(goal) == "completed"  # shown, never reopened
+        assert len(await wake_epochs(h, goal)) == 1  # nothing woke or was sent
+
+
+async def test_a_repeat_pass_does_not_duplicate_the_condition(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, effect, echoes = await settled_goal(h)
+        echoes.answers[(str(effect), 0)] = "declined"
+        assert await h.runner.raise_answer_changes() == 1
+        assert await h.runner.raise_answer_changes() == 0
+        assert await h.runner.raise_answer_changes() == 0
+        assert len(await conditions(h)) == 1
+        # A later change is a new flip: one more condition, the first still its own episode.
+        echoes.answers[(str(effect), 0)] = "tentative"
+        assert await h.runner.raise_answer_changes() == 1
+        assert len(await conditions(h)) == 2
+
+
+async def test_the_condition_resolves_at_event_end_and_the_goal_stays_completed(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, effect, echoes = await settled_goal(h)
+        echoes.answers[(str(effect), 0)] = "declined"
+        assert await h.runner.raise_answer_changes() == 1
+        assert [r["state"] for r in await conditions(h, "resolved")] == []
+        await h.w.owner.execute(
+            "UPDATE switchboard.effect_echoes SET event_ends_at = now() - interval '1 minute' "
+            "WHERE goal_id = $1",
+            goal,
+        )
+
+        assert await h.runner.raise_answer_changes() == 0
+
+        assert [r["state"] for r in await conditions(h)] == ["resolved"]
+        assert await h.goal_status(goal) == "completed"
+        # An ended event is never read or raised again.
+        assert await h.runner.raise_answer_changes() == 0
+        assert len(await conditions(h)) == 1
+
+
+async def test_an_owner_acknowledgement_resolves_it_and_it_is_not_raised_again(broker_db_url):
+    from butlers.core.owner_conditions import resolve_condition
+
+    async with harness(broker_db_url) as h:
+        goal, effect, echoes = await settled_goal(h)
+        echoes.answers[(str(effect), 0)] = "declined"
+        assert await h.runner.raise_answer_changes() == 1
+        (row,) = await conditions(h)
+        await resolve_condition(h.w.broker.pool, source=SOURCE, fingerprint=row["fingerprint"])
+
+        assert await h.runner.raise_answer_changes() == 0
+
+        assert [r["state"] for r in await conditions(h)] == ["resolved"]
+
+
+async def test_an_unavailable_read_raises_nothing_and_resolves_nothing(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, effect, echoes = await settled_goal(h)
+        echoes.answers[(str(effect), 0)] = "declined"
+        assert await h.runner.raise_answer_changes() == 1
+        echoes.fail = True
+        # The stored echo reads accepted again, so the flip is gone from the store; with the read
+        # down that cannot be told from a stale store, so the open condition must stay open.
+        await h.w.owner.execute(
+            "UPDATE switchboard.effect_echoes SET response = 'accepted', revision = revision + 1 "
+            "WHERE goal_id = $1",
+            goal,
+        )
+
+        assert await h.runner.raise_answer_changes() == 0
+
+        assert [r["state"] for r in await conditions(h)] in (["open"], ["aging"])
+        assert await h.goal_status(goal) == "completed"
+
+
+async def test_an_unavailable_read_alone_opens_no_condition(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, effect, echoes = await settled_goal(h)
+        echoes.fail = True
+
+        assert await h.runner.raise_answer_changes() == 0
+
+        assert await conditions(h) == []

@@ -582,7 +582,11 @@ deleted event, a second true leaf, an effect still to settle) wakes one lead exp
 change position is the registration floor and their revisions are kept in the generation's
 registration cursor, so an old answer fed again never wakes a later generation. A settled goal
 whose accept later stops being `accepted` is a flip (`RunnerLedger.settled_flips`, ids and closed
-values only); nothing reopens the goal.
+values only); nothing reopens the goal. `GoalRunner.raise_answer_changes` (dark, called by the
+sweep at PR5) keeps those goals' echoes read until the event ends and raises one owner condition
+`calendar:invite_answer_changed` per flip (goal, effect, attendee position, echo revision). It
+resolves at event end, when the answer is accepted again, or when the owner resolves it, and an
+unavailable read raises and resolves nothing. Nothing is sent.
 
 `at` and `transition` (clock and perception, third-party evidence) are refused `policy`. So are
 free text, a `deadline` that is not an ISO 8601 timestamp with an offset, one later than 45 days

@@ -1775,6 +1775,23 @@ class RunnerLedger:
             await self.resolve(goal["id"])
         return True
 
+    async def settled_watch(self, limit: int = 100) -> list[UUID]:
+        """Settled goals whose relied-on invite has not yet ended: the post-settle read set.
+
+        The echo store is kept current for them until ``event_ends_at`` (REQ-008); a goal whose
+        echo carries no end instant stays watched.
+        """
+        rows = await self.connection.fetch(
+            "SELECT o.goal_id FROM switchboard.goal_outcomes o "
+            "JOIN switchboard.effect_echoes c ON c.goal_id = o.goal_id "
+            "AND c.effect_id = o.relied_effects[1] AND c.attendee_index = o.relied_echo_index "
+            "WHERE o.relied_echo_revision IS NOT NULL AND o.final_status IS NOT NULL "
+            "AND (c.event_ends_at IS NULL OR c.event_ends_at > now()) "
+            "ORDER BY o.goal_id LIMIT $1",
+            limit,
+        )
+        return [r["goal_id"] for r in rows]
+
     async def settled_flips(self, limit: int = 100) -> list[tuple[UUID, UUID, int, str, int]]:
         """Goals settled on an accepted invite whose attendee has since stopped accepting.
 
