@@ -81,8 +81,17 @@ JID matching were already exact. The owner's other spelling of the same number n
 the international-format spelling (a number stored only in a local or `00` spelling stops resolving as
 the owner). The contact resolver (`resolve_contact_by_channel`, used by Switchboard ingress, break-through
 and discretion) keeps its local-number tolerance for everyone else but never fuzzy-matches an entity
-holding the `owner` role: the owner matches on equal digits only. The hold equivalence below is
-separate and stays wider.
+holding the `owner` role: the owner matches on equal digits only.
+
+Do the spelling check before upgrading. If the owner's `has-phone` facts exist only in a local or `00`
+spelling, then after deploy the owner's own WhatsApp ingress resolves to nobody: ingress mints a
+temporary entity and asserts the exact JID handle on it, or, if a non-owner contact's fuzzy spelling
+matches, attributes the message to that person. Once the temporary entity holds `has-handle:<JID>`,
+the definer's ambiguity check refuses the owner on that JID until the temporary entity is merged,
+even after an E.164 `has-phone` fact is added. A miss therefore needs the minted temporary entity
+merged, not only the missing fact added.
+
+The hold equivalence below is separate and stays wider.
 
 Phone spellings do not share one normalized form (`+65 8765 0123` and `87650123` digest
 differently), so a hold on one owner phone fact also demotes every phone fact of the same entity
