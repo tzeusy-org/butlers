@@ -1118,9 +1118,9 @@ class GoalRunner:
     ) -> list[ConditionEvent]:
         """The perception transitions a predicate's ``transition`` leaves wait on, as events.
 
-        No reader, a failed read or a stream the reader could not finish is an unmeasurable
-        event for that stream (its leaf unknown, never false), and the failure is reported as the
-        conditions dependency ``perception_timeline``.
+        The reader appends its own unmeasurable event for a stream it could not finish. With no
+        reader, or a failed read, every stream is unmeasurable here (its leaf unknown, never
+        false). Either way the failure is reported as the dependency ``perception_timeline``.
         """
         streams = transition_streams(predicate)
         if not streams:
@@ -1130,22 +1130,17 @@ class GoalRunner:
             if self.timeline is None:
                 raise RuntimeError("no perception timeline reader")
             read = await self.timeline.read(streams, now=now)
-            events, incomplete = (
-                list(read.events),
-                sorted(read.incomplete, key=lambda stream: (stream[0], str(stream[1]))),
-            )
+            events, unread, down = list(read.events), [], len(read.incomplete)
         except Exception:
-            events, incomplete = [], ordered
-        if incomplete:
-            logger.warning(
-                "goal runner perception timeline unavailable streams=%d", len(incomplete)
-            )
+            events, unread, down = [], ordered, len(ordered)
+        if down:
+            logger.warning("goal runner perception timeline unavailable streams=%d", down)
             if evaluator.reporter is not None:
                 try:
                     await evaluator.reporter.report(DEPENDENCY, "down", "perception_timeline")
                 except Exception:
                     logger.warning("goal runner could not report the timeline dependency")
-        return [*events, *(unmeasurable_event(stream, now) for stream in incomplete)]
+        return [*events, *(unmeasurable_event(stream, now) for stream in unread)]
 
     async def _feed_one(
         self,

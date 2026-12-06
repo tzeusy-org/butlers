@@ -566,3 +566,33 @@ async def test_an_unreadable_timeline_feeds_unmeasurable_events_and_reports_the_
     assert evaluator.reporter.report.await_count == 2
     runner = GoalRunner(MagicMock(), MagicMock(), catalog_pool=MagicMock())
     assert await runner._read_transitions(decision(), evaluator, now) == []
+
+
+async def test_a_stream_the_reader_could_not_finish_is_reported_and_not_fed_twice():
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock, MagicMock
+
+    from butlers.conditions.timeline_reader import unmeasurable_event
+    from butlers.goal_runner.runner import GoalRunner
+
+    owner = uuid4()
+    leaf = {
+        "tag": "transition",
+        "kind": "owner.place",
+        "subject": str(owner),
+        "from": "unknown",
+        "to": "known",
+    }
+    now = datetime.now(UTC)
+    stream = ("owner.place", owner)
+    marker = unmeasurable_event(stream, now, 5)
+
+    class Partial:
+        async def read(self, streams, *, now):
+            return type("R", (), {"events": [marker], "incomplete": frozenset({stream})})()
+
+    evaluator = MagicMock()
+    evaluator.reporter.report = AsyncMock()
+    runner = GoalRunner(MagicMock(), MagicMock(), catalog_pool=MagicMock(), timeline=Partial())
+    assert await runner._read_transitions(leaf, evaluator, now) == [marker]
+    assert evaluator.reporter.report.await_count == 1
