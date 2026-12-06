@@ -99,11 +99,13 @@ def _check_own(
     predicate: dict,
     effects: list[OwnEffect],
     attendees: list[OwnAttendee] | None = None,
+    owner: UUID | None = None,
 ) -> None:
     """RESOURCE unless every row the predicate names is this goal's: a decision on one of its
     approval effects, a settlement of one of its effects, input on one of its live prompts, an
     answer of one of the attendees recorded for its committed invites (a room, the owner and an
-    unrecorded position are not among them)."""
+    unrecorded position are not among them), and a perception transition of the live owner
+    alone (never another person, and never "any subject")."""
     refs = named(predicate)
     if (
         not refs.decisions <= {e.id for e in effects if e.approval}
@@ -111,6 +113,7 @@ def _check_own(
         or not refs.inputs <= {e.id for e in effects if e.prompt}
         or not refs.goals <= {str(goal_id)}
         or not refs.attendees <= {a.key for a in attendees or ()}
+        or not refs.subjects <= ({str(owner)} if owner is not None else set())
     ):
         raise BrokerRefused(Reason.RESOURCE)
 
@@ -863,7 +866,8 @@ class RunnerLedger:
             raise BrokerRefused(Reason.CAPABILITY)
         effects = await self._own_effect_rows(principal.goal_id)
         attendees = await self.own_attendees(principal.goal_id)
-        _check_own(principal.goal_id, predicate, effects, attendees)
+        owner = await live_owner(self.connection) if named(predicate).subjects else None
+        _check_own(principal.goal_id, predicate, effects, attendees, owner)
         # The settle marker: a committed owner reply of this goal, and a leaf that waits on
         # acceptance alone. Anything else is refused with nothing recorded.
         if settle_reply is not None and not (
@@ -999,7 +1003,8 @@ class RunnerLedger:
         predicate = validate(json.loads(env["predicate"]))
         effects = await self._own_effect_rows(principal.goal_id)
         attendees = await self.own_attendees(principal.goal_id)
-        _check_own(principal.goal_id, predicate, effects, attendees)
+        owner = await live_owner(self.connection) if named(predicate).subjects else None
+        _check_own(principal.goal_id, predicate, effects, attendees, owner)
         snapshot = snapshot_for(
             env["now"],
             effects,

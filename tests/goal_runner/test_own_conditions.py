@@ -16,7 +16,7 @@ import asyncpg
 import pytest
 
 from butlers.capability_broker.contracts import BrokerRefused, Reason
-from butlers.conditions import ConditionEvaluator, PredicateError, validate
+from butlers.conditions import ConditionEvaluator, PredicateError
 from butlers.conditions.memory import InMemoryConditionStore
 from butlers.conditions.service import StoreConflict
 from butlers.conditions.sql import ConnectionConditionStore
@@ -67,10 +67,11 @@ def owner_input(goal: str, binding: str) -> dict:
         },
     ],
 )
-def test_clock_and_perception_leaves_are_not_goal_own(leaf):
-    validate({"tag": "any", "children": [decision(), leaf]})  # valid S4, just not goal-own
-    with pytest.raises(PredicateError, match="goal-own"):
-        own_predicate({"tag": "any", "children": [decision(), leaf]})
+def test_clock_and_perception_leaves_are_goal_own_once_the_reader_gates_hold(leaf):
+    """bu-dhloi1.305 PR5c: taint sticks (T), the reader has no floor (H3), the clock fire joins
+    its data leaves (N1), so ``at`` and ``transition`` are goal-own; whose subject may be named
+    is the ledger's check, not the language's."""
+    assert own_predicate({"tag": "any", "children": [decision(), leaf]})["tag"] == "any"
 
 
 def test_a_goal_own_predicate_is_returned_canonical():
@@ -533,3 +534,37 @@ async def test_a_registration_fire_on_a_forwarded_reply_is_exposed():
     )
     assert registered.intent is not None
     assert registered.intent.label.covers(FORWARDED) and registered.intent.label.exposed
+
+
+async def test_an_unreadable_timeline_feeds_unmeasurable_events_and_reports_the_dependency():
+    """A missing, failing or unfinished reader makes the transition leaf unknown, never false."""
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock, MagicMock
+
+    from butlers.goal_runner.runner import GoalRunner
+
+    owner = uuid4()
+    leaf = {
+        "tag": "transition",
+        "kind": "owner.place",
+        "subject": str(owner),
+        "from": "unknown",
+        "to": "known",
+    }
+    evaluator = MagicMock()
+    evaluator.reporter.report = AsyncMock()
+    now = datetime.now(UTC)
+
+    class Failing:
+        async def read(self, streams, *, now):
+            raise RuntimeError("history unreadable")
+
+    for timeline in (None, Failing()):
+        runner = GoalRunner(MagicMock(), MagicMock(), catalog_pool=MagicMock(), timeline=timeline)
+        events = await runner._read_transitions(leaf, evaluator, now)
+        assert [(e.measurable, e.source) for e in events] == [
+            (False, "perception:owner.place")
+        ]
+    assert evaluator.reporter.report.await_count == 2
+    runner = GoalRunner(MagicMock(), MagicMock(), catalog_pool=MagicMock())
+    assert await runner._read_transitions(decision(), evaluator, now) == []

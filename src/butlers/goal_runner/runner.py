@@ -31,12 +31,14 @@ from butlers.capability_broker.owner_decisions import OwnerDecisions
 from butlers.capability_broker.service import Broker
 from butlers.conditions import (
     ConditionEvaluator,
+    ConditionEvent,
     ConditionsUnavailable,
     FireIntent,
     PredicateError,
 )
 from butlers.conditions.service import DEPENDENCY
 from butlers.conditions.sql import PostgresConditionStore
+from butlers.conditions.timeline_reader import unmeasurable_event
 from butlers.core.decision_sets import DecisionSet
 from butlers.core.goal_labels import Label
 from butlers.core.goal_wake import WakeAdmission, WakeResult
@@ -59,7 +61,7 @@ from .contracts import (
 from .delegation import DelegationRequest, parse_delegation
 from .ledger import Leaderless, RunnerLedger, Started, WakeClaim, plan_refs
 from .models import ModelLadders, next_tier
-from .own_conditions import MAX_WAKES, events_for, own_predicate
+from .own_conditions import MAX_WAKES, events_for, own_predicate, transition_streams
 from .packet import PacketComposer
 
 _ADMIT_ATTEMPTS = 3  # sweeps a fire may fail admission before it is closed as admit_error
@@ -143,6 +145,18 @@ class DecisionSetCardSweep(Protocol):
     async def sweep(self) -> int: ...
 
 
+class TimelineSource(Protocol):
+    """The perception transition reader a goal's ``transition`` leaves are fed from (dark).
+
+    ``read`` returns the transition events of the real-time window for each ``(kind, subject)``
+    stream, and which streams it could not read completely (``timeline_reader.read_window``).
+    The implementation owns the connection and the ``perception_owner_reader`` role; it raises
+    when the history is unreadable, which the feed treats as every stream unknown, never false.
+    """
+
+    async def read(self, streams: frozenset[tuple[str, UUID | None]], *, now: datetime) -> Any: ...
+
+
 class GoalRunner:
     def __init__(
         self,
@@ -157,6 +171,7 @@ class GoalRunner:
         kernel: Kernel = call_model,
         owner_failures: OwnerFailures | None = None,
         decision_set_cards: DecisionSetCardSweep | None = None,
+        timeline: TimelineSource | None = None,
     ):
         self.broker = broker
         self.host = host
@@ -168,6 +183,7 @@ class GoalRunner:
         self.kernel = kernel
         self.owner_failures = owner_failures
         self.decision_set_cards = decision_set_cards
+        self.timeline = timeline
         self._tasks: set[asyncio.Task] = set()
         self._admit_failures: dict[UUID, int] = {}
 
@@ -654,6 +670,8 @@ class GoalRunner:
             canonical = own_predicate(predicate)
         except PredicateError:
             raise BrokerRefused(Reason.POLICY) from None
+        if transition_streams(canonical) and self.timeline is None:
+            raise BrokerRefused(Reason.POLICY)  # nothing could ever read the transition
         until = _aware(deadline)
         if type(max_wakes) is not int or not 1 <= max_wakes <= MAX_WAKES:
             raise BrokerRefused(Reason.POLICY)
@@ -1091,6 +1109,40 @@ class GoalRunner:
         flips = [flip for flip in flips if flip[0] not in unread]
         return await raise_answer_changes(self.broker.pool, flips, complete=complete)
 
+    async def _read_transitions(
+        self, predicate: dict, evaluator: ConditionEvaluator, now: datetime
+    ) -> list[ConditionEvent]:
+        """The perception transitions a predicate's ``transition`` leaves wait on, as events.
+
+        No reader, a failed read or a stream the reader could not finish is an unmeasurable
+        event for that stream (its leaf unknown, never false), and the failure is reported as the
+        conditions dependency ``perception_timeline``.
+        """
+        streams = transition_streams(predicate)
+        if not streams:
+            return []
+        ordered = sorted(streams, key=lambda stream: (stream[0], str(stream[1])))
+        try:
+            if self.timeline is None:
+                raise RuntimeError("no perception timeline reader")
+            read = await self.timeline.read(streams, now=now)
+            events, incomplete = (
+                list(read.events),
+                sorted(read.incomplete, key=lambda stream: (stream[0], str(stream[1]))),
+            )
+        except Exception:
+            events, incomplete = [], ordered
+        if incomplete:
+            logger.warning(
+                "goal runner perception timeline unavailable streams=%d", len(incomplete)
+            )
+            if evaluator.reporter is not None:
+                try:
+                    await evaluator.reporter.report(DEPENDENCY, "down", "perception_timeline")
+                except Exception:
+                    logger.warning("goal runner could not report the timeline dependency")
+        return [*events, *(unmeasurable_event(stream, now) for stream in incomplete)]
+
     async def _feed_one(
         self,
         store: PostgresConditionStore,
@@ -1120,6 +1172,8 @@ class GoalRunner:
             effects = await ledger.own_effects(goal_id)
             replies = await ledger.own_replies(goal_id)
             attendees = await ledger.own_attendees(goal_id)
+        now = datetime.now(UTC)
+        transitions = await self._read_transitions(stored.predicate, evaluator, now)
         # A stored echo is only as good as the read that kept it current: while the read is down
         # every attendee is unmeasurable, so a stored `accepted` never fires and a stored
         # `declined` never holds a leaf at a definite false.
@@ -1138,9 +1192,7 @@ class GoalRunner:
                     logger.warning("goal runner could not report the echo dependency")
         try:
             outcome = await evaluator.evaluate(
-                instance_id,
-                events_for(effects, replies, attendees),
-                now=datetime.now(UTC),
+                instance_id, [*events_for(effects, replies, attendees), *transitions], now=now
             )
         except ConditionsUnavailable:
             logger.warning("goal runner conditions feed unavailable goal=%s", goal_id)

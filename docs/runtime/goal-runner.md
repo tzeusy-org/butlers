@@ -588,9 +588,17 @@ sweep at PR5) keeps those goals' echoes read until the event ends and raises one
 resolves at event end, when the answer is accepted again, or when the owner resolves it, and an
 unavailable read raises and resolves nothing. Nothing is sent.
 
-`at` and `transition` (clock and perception, third-party evidence) are refused `policy`. So are
-free text, a `deadline` that is not an ISO 8601 timestamp with an offset, one later than 45 days
-after the goal's admission or not in the future, and `max_wakes` outside 1-6. A decision, effect or
+`at` (a clock instant) is goal-own: it needs no reader and its fire label joins the evidence of
+its data leaves. `transition` (a perception state change) is goal-own for the live owner's subject
+alone; "any subject" or another entity is refused `resource`. It is read from the perception
+timeline through an injected `GoalRunner(timeline=...)` source (`conditions.timeline_reader`, no
+floor, so a late commit counts); with no source it is refused `policy`, and a source that fails
+or cannot finish a stream feeds that leaf as unknown (never false) and reports the
+`perception_timeline` dependency. A leaf's taint is recorded when it latches and joins every
+later fire (`conditions.md`). All of this is dark until `WAIT_UNTIL_LIVE`.
+
+Also refused `policy`: free text, a `deadline` that is not an ISO 8601 timestamp with an offset,
+one later than 45 days after the goal's admission or not in the future, and `max_wakes` outside 1-6. A decision, effect or
 prompt that is not this goal's (or a decision on an effect that never parked, an input on an effect
 that is not a live owner prompt, an `owner_input` naming another goal) is refused `resource`.
 Nothing is recorded on a refusal; a child is refused `capability`.

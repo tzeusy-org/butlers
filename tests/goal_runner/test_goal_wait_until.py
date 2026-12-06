@@ -221,7 +221,6 @@ async def test_an_unbounded_or_foreign_shaped_wait_is_refused_as_policy(broker_d
         goal, lead, effect = await parked(h)
         naive = (datetime.now() + timedelta(minutes=30)).isoformat()
         cases = [
-            wait_args({"tag": "at", "instant": "2026-11-12T09:00:00Z", "zone": "UTC"}),
             wait_args("when the owner approves"),
             wait_args(decision(effect), max_wakes=7),
             wait_args(decision(effect), max_wakes=0),
@@ -318,3 +317,50 @@ async def test_the_tool_is_dark_to_leads_until_goal_events_feed_the_evaluator(br
 
         assert reason is Reason.CAPABILITY
         await nothing_recorded(h, goal, lead)
+
+
+def transition(subject) -> dict:
+    return {
+        "tag": "transition",
+        "kind": "owner.place",
+        "subject": None if subject is None else str(subject),
+        "from": "unknown",
+        "to": "known",
+    }
+
+
+class NoRows:
+    """A timeline reader that reads nothing and finishes every stream."""
+
+    async def read(self, streams, *, now):
+        return type("Read", (), {"events": [], "incomplete": frozenset()})()
+
+
+async def test_an_at_leaf_is_goal_own_and_waits(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, _ = await parked(h)
+        at = {"tag": "at", "instant": (datetime.now(UTC) + timedelta(minutes=10)).isoformat()}
+        at["zone"] = "UTC"
+        assert (await wait_until(h, goal, lead.token, wait_args(at)))["status"] == "waiting"
+
+
+async def test_a_transition_with_no_timeline_reader_is_refused_as_policy(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, _ = await parked(h)
+        owner = await h.w.owner.fetchval("SELECT id FROM public.entities WHERE 'owner'=ANY(roles)")
+        reason = await refused(wait_until(h, goal, lead.token, wait_args(transition(owner))))
+        assert reason is Reason.POLICY
+        await nothing_recorded(h, goal, lead)
+
+
+async def test_a_transition_may_name_only_the_live_owner(broker_db_url):
+    async with harness(broker_db_url) as h:
+        h.runner.timeline = NoRows()
+        goal, lead, _ = await parked(h)
+        owner = await h.w.owner.fetchval("SELECT id FROM public.entities WHERE 'owner'=ANY(roles)")
+        for subject in (None, uuid4()):  # any subject, and another person
+            reason = await refused(wait_until(h, goal, lead.token, wait_args(transition(subject))))
+            assert reason is Reason.RESOURCE, subject
+        await nothing_recorded(h, goal, lead)
+        waiting = await wait_until(h, goal, lead.token, wait_args(transition(owner)))
+        assert waiting["status"] == "waiting"
