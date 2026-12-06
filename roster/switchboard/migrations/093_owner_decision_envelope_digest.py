@@ -14,6 +14,9 @@ timer wait can wake before then.
 ``at`` or ``transition`` leaf must name its approval effect and carry its approval digest, so the
 tap is enforced from the stored predicate and not from whether the writer remembered to set it.
 
+``wake_intents.cancelled_reason`` also admits ``rejected``: an owner rejection of the effect a timer
+wait rode on cancels that wait's unlaunched intents with it, distinct from a stop.
+
 The receipt tables stay append-only (their existing triggers are untouched). The downgrade refuses
 while any receipt holds a digest.
 """
@@ -41,6 +44,17 @@ def upgrade() -> None:
             OR NOT jsonb_path_exists(
                 predicate, '$.** ? (@.tag == "at" || @.tag == "transition")')
             OR (approval_effect_id IS NOT NULL AND approval_digest IS NOT NULL));
+        DO $$ DECLARE c TEXT; BEGIN
+            FOR c IN SELECT conname FROM pg_constraint
+                     WHERE conrelid = 'switchboard.wake_intents'::regclass AND contype = 'c'
+                       AND pg_get_constraintdef(oid) LIKE '%cancelled_reason = ANY%' LOOP
+                EXECUTE format('ALTER TABLE switchboard.wake_intents DROP CONSTRAINT %I', c);
+            END LOOP;
+        END $$;
+        ALTER TABLE switchboard.wake_intents
+            DROP CONSTRAINT IF EXISTS wake_intents_cancelled_reason_check;
+        ALTER TABLE switchboard.wake_intents ADD CONSTRAINT wake_intents_cancelled_reason_check
+            CHECK (cancelled_reason IN ('stopped','expired','superseded','rejected'));
     """)
 
 
@@ -55,6 +69,15 @@ def downgrade() -> None:
                 RAISE EXCEPTION 'Cannot discard the envelope digests owner approvals recorded';
             END IF;
         END $$;
+        DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM switchboard.wake_intents
+                       WHERE cancelled_reason = 'rejected') THEN
+                RAISE EXCEPTION 'Cannot discard wake intents cancelled as rejected';
+            END IF;
+        END $$;
+        ALTER TABLE switchboard.wake_intents DROP CONSTRAINT IF EXISTS wake_intents_cancelled_reason_check;
+        ALTER TABLE switchboard.wake_intents ADD CONSTRAINT wake_intents_cancelled_reason_check
+            CHECK (cancelled_reason IN ('stopped','expired','superseded'));
         ALTER TABLE switchboard.wait_envelopes DROP CONSTRAINT IF EXISTS ck_envelope_timer_tap;
         ALTER TABLE switchboard.owner_decision_items
             DROP CONSTRAINT IF EXISTS ck_owner_decision_envelope_digest;

@@ -62,6 +62,37 @@ def _db(postgres_container):
     )
 
 
+async def _cancel_reasons(url) -> list[str]:
+    connection = await asyncpg.connect(url)
+    try:
+        return [
+            row["def"]
+            for row in await connection.fetch(
+                "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint "
+                "WHERE conrelid = 'switchboard.wake_intents'::regclass AND contype = 'c' "
+                "AND pg_get_constraintdef(oid) LIKE '%cancelled_reason = ANY%'"
+            )
+        ]
+    finally:
+        await connection.close()
+
+
+def test_the_cancel_reason_vocabulary_gains_rejected_and_the_downgrade_restores_it(
+    postgres_container,
+):
+    url = _db(postgres_container)
+    (widened,) = asyncio.run(_cancel_reasons(url))
+    assert "'rejected'" in widened
+    config = _build_alembic_config(url, ["switchboard"], target_schema="switchboard")
+    command.downgrade(config, "switchboard@sw_092")  # pinned-revision: sw_093 rollback
+    (restored,) = asyncio.run(_cancel_reasons(url))
+    assert "'rejected'" not in restored
+    assert "'superseded'" in restored
+    command.upgrade(config, "switchboard@sw_093")  # pinned-revision: re-apply
+    (again,) = asyncio.run(_cancel_reasons(url))
+    assert "'rejected'" in again
+
+
 def test_the_column_is_additive_and_the_downgrade_and_upgrade_are_clean(postgres_container):
     url = _db(postgres_container)
     assert asyncio.run(_has_column(url))
