@@ -11,7 +11,6 @@ import importlib.util
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import asyncpg
 import pytest
 
 from butlers.identity import resolve_owner_channel_via_definer
@@ -48,13 +47,9 @@ def test_downgrade_restores_the_core_296_resolver() -> None:
 
 
 @pytest.fixture
-def owner_db_url(fresh_db) -> str:
-    return fresh_db("core", "relationship")
-
-
-@pytest.fixture
-async def pool(owner_db_url: str):
-    pool = await asyncpg.create_pool(owner_db_url, min_size=1, max_size=2)
+async def owned(db):
+    """A migrated pool (core and relationship) with an owner holding one phone and a chat id."""
+    pool = await db("core", "relationship", schemas={"relationship": "relationship"})
     owner_id = await pool.fetchval(
         "INSERT INTO public.entities (canonical_name, roles) VALUES ('Test Owner', '{owner}') "
         "RETURNING id"
@@ -69,8 +64,7 @@ async def pool(owner_db_url: str):
         owner_id,
         _OWNER_PHONE,
     )
-    yield pool, owner_id
-    await pool.close()
+    return pool, owner_id
 
 
 @pytest.mark.db
@@ -81,8 +75,8 @@ class TestExactOwnerChannel:
         result = await resolve_owner_channel_via_definer(pool, channel, value)
         return result is not None and result[0].entity_id == owner_id
 
-    async def test_exact_jid_resolves_owner(self, pool) -> None:
-        assert await self._owner(pool, "whatsapp", f"{_OWNER_DIGITS}@s.whatsapp.net")
+    async def test_exact_jid_resolves_owner(self, owned) -> None:
+        assert await self._owner(owned, "whatsapp", f"{_OWNER_DIGITS}@s.whatsapp.net")
 
     @pytest.mark.parametrize(
         "digits",
@@ -93,9 +87,9 @@ class TestExactOwnerChannel:
             _OWNER_DIGITS[1:],  # one digit short
         ],
     )
-    async def test_lookalike_and_off_by_two_jids_are_not_owner(self, pool, digits) -> None:
-        assert not await self._owner(pool, "whatsapp", f"{digits}@s.whatsapp.net")
+    async def test_lookalike_and_off_by_two_jids_are_not_owner(self, owned, digits) -> None:
+        assert not await self._owner(owned, "whatsapp", f"{digits}@s.whatsapp.net")
 
-    async def test_exact_chat_id_resolves_owner(self, pool) -> None:
-        assert await self._owner(pool, "telegram", "123456789")
-        assert not await self._owner(pool, "telegram", "1234567890")
+    async def test_exact_chat_id_resolves_owner(self, owned) -> None:
+        assert await self._owner(owned, "telegram", "123456789")
+        assert not await self._owner(owned, "telegram", "1234567890")
