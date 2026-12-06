@@ -385,9 +385,7 @@ async def test_all_rosters_have_complete_post_approval_authorization_catalogs(
         assert not union[name].llm_presentable
     assert union["correct"].owner_authority
     assert union["relationship_assert_fact"].owner_authority
-    # Actuates the owner's own home and names no party (RFC 0038 D4; bu-m1u7zy.13).
-    assert union["ha_call_service"].recipient_params.argument_names == ()
-    assert not union["ha_call_service"].recipient_params.undeterminable
+    assert union["ha_call_service"].recipient_params.argument_names == ("target", "data")
     assert union["ha_call_service"].resource_params == ("target",)
     assert union["ha_call_service"].safety_args == ("target", "data")
     assert union["attachment_view"].output_trust == "untrusted"

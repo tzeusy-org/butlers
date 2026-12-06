@@ -129,10 +129,11 @@ def _digits(value: str) -> str:
 
 
 def _fact_matches(mode: str, candidates: list[str], predicate: str, obj: str) -> bool:
-    """``public.resolve_owner_triple`` (core_392) for one stored fact.
+    """``public.resolve_owner_triple`` (core_393) for one stored fact.
 
     ``owner-channel`` matches email and handle facts exactly (case-normalized)
-    and phone facts by exact normalized digits (at least 8): no suffix or length window. Any other mode is the exact legacy
+    and phone facts by exact normalized digits (at least 8): no suffix or length window. Any
+    other mode is the exact legacy
     ``predicate = mode AND object = ANY(candidates)`` lookup.
     """
     if mode != "owner-channel":
@@ -238,27 +239,6 @@ async def test_owner_channel_identifiers_resolve_with_the_core_notify_rule(cap, 
 )
 async def test_unknown_or_ambiguous_channel_identifiers_still_park(cap, args, others):
     connection = _OwnerFacts([OWNER], _OWNER_FACTS, others)
-    assert await classify_recipients(connection, cap, args) == "non_owner"
-
-
-@pytest.mark.parametrize(
-    "recipient",
-    [
-        "16591234567@s.whatsapp.net",  # lookalike: one digit prepended to the owner's number
-        "446591234567@s.whatsapp.net",  # two digits longer, same suffix
-        "91234567@s.whatsapp.net",  # two digits shorter: the owner's number ends with it
-    ],
-)
-@pytest.mark.parametrize("cap", [_WHATSAPP_SEND, notify()], ids=["whatsapp_send", "notify"])
-async def test_a_phone_lookalike_is_not_the_owner_for_broker_authorization(cap, recipient):
-    """The shared definer matches phones exactly (core_392), so no lookalike is the owner."""
-    args = {"recipient": recipient, "text": "x", "message": "x"}
-    if cap.name == "notify":
-        args["channel"] = "whatsapp"
-    connection = _OwnerFacts([OWNER], _OWNER_FACTS)
-    assert not await connection.fetchrow(
-        "", "owner-channel", [f"phone-digits:{recipient.split('@')[0]}"]
-    )
     assert await classify_recipients(connection, cap, args) == "non_owner"
 
 

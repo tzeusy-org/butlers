@@ -1,7 +1,7 @@
 """Owner-channel phone match is exact: no suffix or length-window lookalikes (bu-m1u7zy.14).
 
-Revision ID: core_392
-Revises: core_391
+Revision ID: core_393
+Revises: core_392
 Create Date: 2026-12-06 00:00:00.000000
 
 ``public.resolve_owner_triple('owner-channel', ...)`` matched a ``phone-digits:`` candidate to a
@@ -22,7 +22,9 @@ needs its own ``has-phone`` fact to be recognized; that is the intended cost of 
 
 The resolver is a single shared ``public`` function, so upgrade and downgrade take core_293's
 advisory lock and replace it as its owner (core_296's mechanism), and re-running either is
-idempotent (``CREATE OR REPLACE``). Downgrade restores core_296's body exactly.
+idempotent (``CREATE OR REPLACE``). The core chain runs once per butler schema over this shared
+function, so downgrade restores core_296's body exactly, and only when the last schema still at
+core_393 or later leaves (core_335's installation count); a peer schema keeps the exact rule.
 """
 
 from __future__ import annotations
@@ -32,8 +34,8 @@ from pathlib import Path
 
 from alembic import op
 
-revision = "core_392"
-down_revision = "core_391"
+revision = "core_393"
+down_revision = "core_392"
 branch_labels = None
 depends_on = None
 
@@ -81,6 +83,37 @@ def _replace_resolver(core_296, definition: str) -> None:
     op.execute("RESET ROLE")
 
 
+def _installation_count() -> int:
+    """Count schema-local core chains at core_393 or later that depend on the exact rule."""
+    bind = op.get_bind()
+    schemas = bind.exec_driver_sql(
+        """
+        SELECT namespace.nspname
+        FROM pg_class version_table
+        JOIN pg_namespace namespace ON namespace.oid = version_table.relnamespace
+        WHERE version_table.relname = 'alembic_version'
+          AND version_table.relkind IN ('r', 'p')
+          AND left(namespace.nspname, 3) <> 'pg_'
+          AND namespace.nspname <> 'information_schema'
+        """
+    ).scalars()
+    quote = bind.dialect.identifier_preparer.quote
+    count = 0
+    for schema in schemas:
+        installed = bind.exec_driver_sql(
+            f"""
+            SELECT EXISTS (
+                SELECT 1 FROM {quote(schema)}.alembic_version
+                WHERE CASE WHEN version_num ~ '^core_[0-9]+$'
+                    THEN substring(version_num FROM 6)::integer >= 393
+                    ELSE false END
+            )
+            """
+        ).scalar()
+        count += int(bool(installed))
+    return count
+
+
 def upgrade() -> None:
     core_296 = _core_296()
     _replace_resolver(core_296, _exact_resolver(core_296._TRANSITIVE_RESOLVE))
@@ -88,4 +121,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     core_296 = _core_296()
+    op.execute(core_296._LOCK)
+    if _installation_count() > 1:
+        return  # A peer schema is still at core_393 or later and keeps the exact rule.
     _replace_resolver(core_296, core_296._TRANSITIVE_RESOLVE)

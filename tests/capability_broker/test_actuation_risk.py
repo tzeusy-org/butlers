@@ -5,7 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from butlers.capability_broker.actuation import critical_actuation_risk, rfc0028_actuation_risk
+from butlers.capability_broker.actuation import (
+    _risk_map,
+    critical_actuation_risk,
+    rfc0028_actuation_risk,
+)
 from butlers.capability_broker.contracts import Capability, Decision, Disposition
 from butlers.capability_broker.policy import decide
 from butlers.capability_broker.recipients import classify_recipients
@@ -84,17 +88,26 @@ def _catalog_capability(name: str, **overrides) -> Capability:
     return replace(Capability.from_descriptor("home", descriptor, {"type": "object"}), **overrides)
 
 
-@pytest.mark.parametrize("name", ["ha_call_service", "ha_activate_scene"])
-async def test_catalog_home_actuation_names_no_party(name):
-    """HA actuation is the owner's own home (RFC 0038 D4, RFC 0028): no recipient to rule out.
+async def test_catalog_ha_call_keeps_its_declaration_but_a_device_service_names_no_party():
+    """RFC 0038 D4: ``ha_call_service`` can message (notify, tts), so it stays declared.
 
-    A service that could message a person is absent from the RFC 0028 map, so it is
-    protected and parks per event whatever the recipient.
+    A service the home module does not class as communicating names no party.
     """
-    cap = _catalog_capability(name)
-    assert (cap.effect_class, cap.recipient_params.undeterminable) == ("actuate", False)
-    assert cap.recipient_params.argument_names == ()
+    cap = _catalog_capability("ha_call_service")
+    assert cap.recipient_params.argument_names == ("target", "data")
+    assert cap.recipient_params.undeterminable
     assert await classify_recipients(None, cap, LIGHT_ON) == "none"
+    scene = _catalog_capability("ha_activate_scene")
+    assert scene.recipient_params.argument_names == ()
+    assert await classify_recipients(None, scene, {"entity_id": "scene.x"}) == "none"
+
+
+def test_no_communicating_service_in_the_risk_map_is_safe_or_reversible():
+    """A device service that is safe must never be one that can message a person."""
+    actuation = _risk_map()
+    for (domain, service), tier in actuation._RISK_MAP.items():
+        communicates, _ = actuation.communication_parties(domain, service, None, None)
+        assert not (communicates and tier.value in {"safe", "reversible"}), (domain, service)
 
 
 async def _catalog_decision(cap, args):
@@ -112,6 +125,25 @@ async def test_a_safe_catalog_ha_call_dispatches_under_its_approval_policy():
     assert await _catalog_decision(gated, LIGHT_ON) == Decision(
         Disposition.PARK, allow_standing_rule=True
     )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"domain": "notify", "service": "mobile_app_phone", "data": {"message": "x"}},
+        {"domain": "tts", "service": "speak", "target": {"entity_id": "tts.cloud"}},
+        {
+            "domain": "media_player",
+            "service": "announce",
+            "target": {"entity_id": "media_player.a"},
+        },
+        {"domain": "light", "service": "send_message"},  # a communicating service name
+    ],
+)
+async def test_a_communicating_ha_call_is_non_owner_and_parks(args):
+    cap = _catalog_capability("ha_call_service", approval_gate=False)
+    assert await classify_recipients(None, cap, args) == "non_owner"
+    assert await _catalog_decision(cap, args) != Decision(Disposition.DISPATCH)
 
 
 @pytest.mark.parametrize("gate", [False, True])

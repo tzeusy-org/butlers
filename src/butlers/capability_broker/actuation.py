@@ -61,6 +61,30 @@ def _home_call(capability: Capability, args: dict[str, Any]) -> tuple[Any, ...] 
     return None
 
 
+def names_no_party(capability: Capability, args: dict[str, Any]) -> bool:
+    """Whether a Home Assistant call is a device service that cannot message anyone.
+
+    RFC 0038 D4 requires a capability that can deliver content to another party to declare
+    its parties; ``ha_call_service`` can, through ``notify.*``, ``tts`` and announcements,
+    so it stays declared undeterminable. A call whose service the home module does not
+    class as communicating (``communication_parties``) actuates the owner's own home and
+    names no party. An unreadable call is not shown to be one.
+    """
+    if capability.name != "ha_call_service":
+        return False
+    call = _home_call(capability, args)
+    if call is None:
+        return False
+    domain, service, target, data = call
+    try:
+        actuation = _risk_map()
+        target, data = actuation.snapshot_actuation_arguments(target, data)
+        communicates, _ = actuation.communication_parties(domain, service, target, data)
+    except Exception:  # noqa: BLE001 - an unreadable call is treated as communicating.
+        return False
+    return communicates is False
+
+
 #: Reads the owner's critical entity ids now; ``None`` when they cannot be read.
 CriticalRegistryReader = Callable[[], Awaitable[frozenset[str] | None]]
 _REGISTRY_TIMEOUT = 2.0

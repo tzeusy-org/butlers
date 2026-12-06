@@ -8320,11 +8320,14 @@ TOOL_PRESENTATION_INVENTORY = (
             "switchboard.butler_registry_eligibility_log",
             "switchboard.routing_log",
         ),
-        # Names no party (RFC 0038 D4 owner rule 2; REQ-capability-authorization-006): the call
-        # actuates the owner's own home. Only allowlisted device services carry a safe tier
-        # (RFC 0028 map); a service that could message a person (notify, tts, ...) is unmapped,
-        # so protected and parked per event whatever the recipient. Same as ha_activate_scene.
-        recipient_params=RecipientParameters(),
+        recipient_params=RecipientParameters(
+            argument_names=("target", "data"),
+            undeterminable=True,
+            undeterminable_condition=(
+                "only for a communicating service (notify, tts, persistent_notification, "
+                "send_message, announce, speak); a device service names no party"
+            ),
+        ),
         categories=ALL_CATEGORIES,
     ),
     *_declare(

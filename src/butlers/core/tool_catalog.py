@@ -562,7 +562,8 @@ def _authorization_problems(descriptor: ToolDescriptor) -> list[str]:
         {"to", "recipient", "recipients", "chat_id", "chat_jid", "attendees"}.intersection(
             properties
         )
-        or descriptor.canonical_name in {"remind", "delegate_answer", "calendar_respond"}
+        or descriptor.canonical_name
+        in {"ha_call_service", "remind", "delegate_answer", "calendar_respond"}
     ) and not (
         recipients.argument_names or recipients.undeterminable or recipients.default_owner_condition
     ):

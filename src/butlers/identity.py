@@ -336,7 +336,7 @@ def owner_channel_authorization_candidates(
     """The typed candidates :func:`resolve_owner_channel_via_definer` sends.
 
     Every entry is an exact (case-normalized) fact match; a ``phone-digits:`` entry
-    matches a stored phone whose digits are equal (core_392).
+    matches a stored phone whose digits are equal (core_393).
     """
     return _owner_channel_authorization_candidates(channel_type, channel_value)
 
@@ -512,6 +512,12 @@ async def _resolve_entity_by_phone_digits(
     (``"91153887"`` for ``"6591153887"``), hence the suffix match — bounded by
     :data:`_PHONE_SUFFIX_MIN_DIGITS` so short fragments cannot alias two people.
 
+    The fuzzy match never reaches the owner: an entity holding the ``owner`` role matches
+    only on equal digits, as the owner-only definer does (core_393). A lookalike number
+    (one digit prepended, or two off) therefore resolves to no owner on every ingress,
+    quiet-hours and discretion path that reads this resolver, while contact matching for
+    everyone else keeps the local-number tolerance.
+
     Returns ``None`` when not found or ambiguous. Query failures propagate to
     the caller so single and bulk resolution can apply their own error policy.
     """
@@ -538,10 +544,16 @@ async def _resolve_entity_by_phone_digits(
             WHERE  length(stored.digits) >= $2
               AND  e.metadata ->> 'merged_into' IS NULL
               AND  e.metadata ->> 'deleted_at' IS NULL
-              AND  abs(length(stored.digits) - length($1)) <= $3
               AND  (
-                     stored.digits LIKE '%' || $1
-                  OR $1 LIKE '%' || stored.digits
+                     stored.digits = $1
+                  OR (
+                         NOT ('owner' = ANY(COALESCE(e.roles, '{}')))
+                     AND abs(length(stored.digits) - length($1)) <= $3
+                     AND (
+                            stored.digits LIKE '%' || $1
+                         OR $1 LIKE '%' || stored.digits
+                         )
+                      )
                    )
             LIMIT  2
         """,

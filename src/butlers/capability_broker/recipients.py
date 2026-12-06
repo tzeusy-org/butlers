@@ -23,6 +23,7 @@ from butlers.identity import (
     resolve_owner_channel_via_definer,
 )
 
+from .actuation import names_no_party
 from .contracts import Capability, Recipient
 
 _LIVE_OWNERS_SQL = (
@@ -109,7 +110,7 @@ async def _is_owner(connection, value: Any, owner: UUID | None, channel: str | N
             resolved = await resolve_owner_channel_via_definer(
                 connection, channel_type, value, raise_on_error=True
             )
-        # The shared definer matches exact normalized identifiers only (core_392), so a
+        # The shared definer matches exact normalized identifiers only (core_393), so a
         # lookalike or off-by-two number is not the owner here or in core notify.
         return owner is not None and resolved is not None and resolved[0].entity_id == owner
     except Exception:
@@ -120,6 +121,8 @@ async def classify_recipients(
     connection, capability: Capability, args: dict[str, Any]
 ) -> Recipient:
     params = capability.recipient_params
+    if names_no_party(capability, args):
+        return "none"
     if not (params.argument_names or params.undeterminable or params.default_owner_condition):
         # A communication with no declared party cannot be shown to reach the owner.
         return "non_owner" if capability.effect_class == "communicate" else "none"

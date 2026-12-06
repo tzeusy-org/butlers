@@ -1016,7 +1016,7 @@ class TestEndpointCustodyHolds:
         """A held phone also demotes the owner's other spellings of that number (core_295).
 
         '+65 8765 0123' and '87650123' digest differently, and the candidate
-        '87650123' matches (exactly, core_392) only the unheld local spelling. The
+        '87650123' matches (exactly, core_393) only the unheld local spelling. The
         hold must still refuse owner, even after the held spelling stops being active.
         """
         owner_id = seeded_data["owner_id"]
