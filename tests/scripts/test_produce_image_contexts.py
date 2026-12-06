@@ -173,7 +173,10 @@ def test_whole_context_publication_waits_for_every_producer_and_exact_runtime_ma
     ).read_bytes()
     docker = [(argv, timeout) for argv, _cwd, timeout in commands.calls if argv[0] == "docker"]
     assert len(docker) == 10
-    assert all(argv[1:3] == ["buildx", "build"] and timeout == 10800 for argv, timeout in docker)
+    assert all(argv[1:3] == ["buildx", "build"] for argv, _ in docker)
+    deadlines = {Path(argv[argv.index("--file") + 1]).name: timeout for argv, timeout in docker}
+    for build in producer.builds():
+        assert deadlines[build.dockerfile] == producer.build_timeout(build)
     assert {argv[argv.index("--build-arg") + 1] for argv, _ in docker if "--build-arg" in argv} == {
         "VENDOR=google-auth-library",
         "VENDOR=js-genai",
@@ -573,6 +576,62 @@ def test_commands_report_wall_time_and_stream_child_output(tmp_path, capfd):
     finished = [json.loads(line) for line in out.splitlines() if line.startswith("{")][-1]
     assert finished["command"] == 1 and finished["exit_code"] == 0
     assert finished["seconds"] >= 0
+
+
+def test_a_streamed_command_logs_to_its_work_file_as_it_runs(tmp_path, capfd):
+    work = tmp_path / "work"
+    work.mkdir()
+    commands = producer.Commands(ROOT, work)
+    code = "print('streamed child line', flush=True)"
+    assert commands.run([sys.executable, "-I", "-c", code], cwd=tmp_path, stream=True) == ""
+    assert (work / "command-01.log").read_text() == "streamed child line\n"
+    assert json.loads((work / "command-01.json").read_text())["completed"] is True
+    assert "streamed child line" in capfd.readouterr().out
+
+
+def test_a_build_killed_at_its_deadline_still_leaves_its_log(tmp_path, capfd):
+    # bu-kiuh8v.25: a captured build lost all output when its deadline SIGKILLed it.
+    work = tmp_path / "work"
+    work.mkdir()
+    commands = producer.Commands(ROOT, work)
+    code = "import time; print('step 3/9 still downloading', flush=True); time.sleep(60)"
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        commands.run([sys.executable, "-I", "-c", code], cwd=tmp_path, timeout=2, stream=True)
+    assert time.monotonic() - started < 30
+    assert "step 3/9 still downloading" in (work / "command-01.log").read_text()
+    receipt = json.loads((work / "command-01.json").read_text())
+    assert receipt["completed"] is False and receipt["timed_out"] == 2
+    out = capfd.readouterr().out
+    assert "step 3/9 still downloading" in out
+    assert json.loads(out.splitlines()[-1])["timed_out"] == 2
+
+
+def test_the_python_build_deadline_covers_the_python_producers_own_bounds():
+    # bu-kiuh8v.25: the flat 10800s cap sat below the producer's 4 x 1800s profiles plus
+    # its seed. The deadline is derived from the bounds the producer itself declares.
+    path = ROOT / "scripts/runtime_clis/produce_python_artifacts.py"
+    spec = importlib.util.spec_from_file_location("_test_python_bounds", path)
+    assert spec is not None and spec.loader is not None
+    python_producer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(python_producer)
+    bounds = python_producer.command_bounds()
+    assert bounds["offline-verify"] >= len(python_producer.PROFILES) * 1800
+    python = next(build for build in producer.builds() if build.name == "python")
+    deadline = producer.build_timeout(python)
+    assert deadline >= sum(bounds.values()) + producer.PYTHON_UNBOUNDED_ALLOWANCE
+    assert deadline > producer.BUILD_SECONDS
+    others = [build for build in producer.builds() if build.name != "python"]
+    assert {producer.build_timeout(build) for build in others} == {producer.BUILD_SECONDS}
+
+
+def test_the_python_build_deadline_follows_a_raised_producer_bound(monkeypatch):
+    python = next(build for build in producer.builds() if build.name == "python")
+    before = producer.build_timeout(python)
+    raised = {"public-seed": 9000, "offline-verify": 20000}
+    monkeypatch.setattr(producer, "python_command_bounds", lambda: raised)
+    assert producer.build_timeout(python) == 29000 + producer.PYTHON_UNBOUNDED_ALLOWANCE
+    assert producer.build_timeout(python) > before
 
 
 def test_the_command_line_passes_the_cache_directory(monkeypatch, tmp_path):

@@ -40,9 +40,29 @@ PROFILES = (
     ("live-listener", "production"),
     ("live-listener", "development"),
 )
+# Per-command bounds inside the image build. produce_image_contexts derives the python
+# build's own deadline from command_bounds(), so a slow but progressing build is not
+# killed by a parent cap below what this producer itself allows (bu-kiuh8v.25).
+PROBE_SECONDS = 15
+COMMAND_SECONDS = 900
+PROFILE_SECONDS = 1800
+TRANSFER_SECONDS = 600
 PUBLIC_HOSTS = {"files.pythonhosted.org", "download.pytorch.org", "download-r2.pytorch.org"}
 SOURCE_SCHEMA = "butlers.python-source/v1"
 SEED_SCHEMA = "butlers.python-seed/v1"
+
+
+def command_bounds() -> dict[str, int]:
+    """Summed command deadlines of each in-build phase, in seconds.
+
+    ``public-seed``: the uv probe, one export per profile and the cache-priming sync.
+    ``offline-verify``: the uv probe and one offline child per profile. Artifact
+    downloads are bounded per transfer (``TRANSFER_SECONDS``), not in aggregate.
+    """
+    return {
+        "public-seed": PROBE_SECONDS + len(PROFILES) * COMMAND_SECONDS + COMMAND_SECONDS,
+        "offline-verify": PROBE_SECONDS + len(PROFILES) * PROFILE_SECONDS,
+    }
 
 
 def digest(path: Path) -> str:
@@ -293,7 +313,10 @@ def download(item: dict, destination: Path) -> Path:
                     raise ValueError("artifact response identity mismatch")
                 while block := response.read(1024 * 1024):
                     total += len(block)
-                    if total > (expected_size or 4 * 1024**3) or time.monotonic() - started > 600:
+                    if (
+                        total > (expected_size or 4 * 1024**3)
+                        or time.monotonic() - started > TRANSFER_SECONDS
+                    ):
                         raise ValueError("artifact transfer bound exceeded")
                     temporary.write(block)
             temporary.flush()
@@ -578,7 +601,9 @@ class Operations:
         self.environment = isolated_environment(self.home)
         self.uv = (uv or Path(shutil.which("uv") or "/missing-uv")).resolve(strict=True)
 
-    def run(self, argv: list[str], project: Path, *, environment=None, timeout=900) -> str:
+    def run(
+        self, argv: list[str], project: Path, *, environment=None, timeout=COMMAND_SECONDS
+    ) -> str:
         with command_termination() as (arm, disarm):
             self.sequence += 1
             log = self.work / f"command-{self.sequence:02d}.log"
@@ -647,7 +672,7 @@ class Operations:
             or platform.libc_ver() != ("glibc", "2.41")
         ):
             raise ValueError("producer target runtime mismatch")
-        if self.run([str(self.uv), "--version"], self.work, timeout=15).strip() not in {
+        if self.run([str(self.uv), "--version"], self.work, timeout=PROBE_SECONDS).strip() not in {
             "uv 0.12.22",
             "uv 0.12.22 (x86_64-unknown-linux-gnu)",
         }:
@@ -688,7 +713,7 @@ class Operations:
                 str(request_path),
             ],
             self.work,
-            timeout=1800,
+            timeout=PROFILE_SECONDS,
         )
         return json.loads(Path(request["receipt"]).read_text())
 

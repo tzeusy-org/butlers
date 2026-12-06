@@ -9,6 +9,8 @@ and real networkless final phase; a missing or mismatched output refuses closure
 from __future__ import annotations
 
 import argparse
+import codecs
+import contextlib
 import hashlib
 import json
 import os
@@ -19,6 +21,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 from concurrent.futures import ThreadPoolExecutor
@@ -58,38 +61,86 @@ class Commands:
         }
 
     def run(self, argv: list[str], *, cwd: Path, timeout: int = 1800, stream: bool = False) -> str:
-        """Run one command; ``stream`` sends its output to this process's stdout live.
+        """Run one command, logging its output to ``command-NN.log`` in the work dir.
 
-        Streamed output (the long buildx runs) lands in the caller's log as it happens,
-        so a slow or stalled producer is visible; captured output stays in the work dir.
+        A ``stream`` command (the long buildx runs) writes straight to that log as it
+        runs, and the log is echoed to this process's stdout live, so a slow or stalled
+        producer is visible and a build killed at its deadline still leaves its log.
+        Other commands are captured and their log is written once they succeed.
         """
         self.sequence += 1
+        log = self.work / f"command-{self.sequence:02d}.log"
+        receipt = self.work / f"command-{self.sequence:02d}.json"
         print(json.dumps({"command": self.sequence, "argv": argv}), flush=True)
         started = time.monotonic()
 
-        def finished(exit_code: int) -> None:
+        def finished(exit_code: int | None, **extra: object) -> None:
             seconds = round(time.monotonic() - started, 1)
             line = {"command": self.sequence, "exit_code": exit_code, "seconds": seconds}
-            print(json.dumps(line), flush=True)
+            print(json.dumps({**line, **extra}), flush=True)
 
         try:
-            result = self.operations.run(
-                argv, cwd=cwd, env=self.environment, capture=not stream, timeout=timeout
-            )
+            if stream:
+                # The shared settlement boundary only captures or inherits output, so the
+                # command itself is exec'd with its output on the log file: same process,
+                # same owned group, and every byte is on disk the moment it is written.
+                log.touch()
+                with _echo(log):
+                    result = self.operations.run(
+                        [*_TO_LOG, str(log), *argv], cwd=cwd, env=self.environment, timeout=timeout
+                    )
+            else:
+                result = self.operations.run(
+                    argv, cwd=cwd, env=self.environment, capture=True, timeout=timeout
+                )
         except subprocess.CalledProcessError as error:
             finished(error.returncode)
+            write_json(receipt, {"argv": argv, "exit_code": error.returncode, "completed": False})
+            raise
+        except subprocess.TimeoutExpired:
+            finished(None, timed_out=timeout)
             write_json(
-                self.work / f"command-{self.sequence:02d}.json",
-                {"argv": argv, "exit_code": error.returncode, "completed": False},
+                receipt,
+                {"argv": argv, "exit_code": None, "completed": False, "timed_out": timeout},
             )
             raise
         finished(0)
-        (self.work / f"command-{self.sequence:02d}.log").write_text(result)
-        write_json(
-            self.work / f"command-{self.sequence:02d}.json",
-            {"argv": argv, "exit_code": 0, "completed": True},
-        )
+        if not stream:
+            log.write_text(result)
+        write_json(receipt, {"argv": argv, "exit_code": 0, "completed": True})
         return result
+
+
+_TO_LOG = ("/bin/sh", "-c", 'log=$1; shift; exec "$@" >"$log" 2>&1', "command-log")
+
+
+@contextlib.contextmanager
+def _echo(log: Path, interval: float = 0.2):
+    """Copy ``log`` to stdout as it grows, until the block exits and the tail is drained."""
+    done = threading.Event()
+
+    def follow() -> None:
+        text = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        with log.open("rb") as source:
+            while True:
+                last = done.is_set()
+                chunk = source.read(65536)
+                if chunk or last:
+                    sys.stdout.write(text.decode(chunk, final=last and not chunk))
+                    sys.stdout.flush()
+                if chunk:
+                    continue
+                if last:
+                    return
+                time.sleep(interval)
+
+    follower = threading.Thread(target=follow, name="command-log-echo", daemon=True)
+    follower.start()
+    try:
+        yield
+    finally:
+        done.set()
+        follower.join()
 
 
 def digest(path: Path) -> str:
@@ -228,6 +279,31 @@ class Build:
     dockerfile: str
     contexts: tuple[tuple[str, str], ...] = ()
     arguments: tuple[str, ...] = ()
+
+
+# Deadline of one producer build. The python producer gets its own, derived from the
+# command bounds it declares, so this cap can never sit below what the producer allows.
+BUILD_SECONDS = 10800
+# Python build time no command bound covers: the uv toolchain and every wheel download
+# (each bounded per transfer, not in aggregate), layer setup and the tar export.
+PYTHON_UNBOUNDED_ALLOWANCE = 3600
+
+
+def python_command_bounds() -> dict[str, int]:
+    """The python producer's own per-phase command bounds, from its reviewed source."""
+    path = Path(__file__).with_name("produce_python_artifacts.py")
+    module = types.ModuleType("_image_context_python_bounds")
+    module.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), module.__dict__)
+    return module.command_bounds()
+
+
+def build_timeout(build: Build) -> int:
+    """Seconds one producer build may run before it is killed."""
+    if build.name != "python":
+        return BUILD_SECONDS
+    needed = sum(python_command_bounds().values()) + PYTHON_UNBOUNDED_ALLOWANCE
+    return max(BUILD_SECONDS, needed)
 
 
 def builds() -> tuple[Build, ...]:
@@ -775,7 +851,7 @@ def _build(
         argv += ["--build-context", name + "=" + str(stage / dependency)]
     for argument in build.arguments:
         argv += ["--build-arg", argument]
-    commands.run(argv + [str(source)], cwd=source, timeout=10800, stream=True)
+    commands.run(argv + [str(source)], cwd=source, timeout=build_timeout(build), stream=True)
     if not tarball.is_file() or tarball.is_symlink():
         raise ValueError("producer did not export its complete context")
     (stage / build.name).mkdir(mode=0o755)

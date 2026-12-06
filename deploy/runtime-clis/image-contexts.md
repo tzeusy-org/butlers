@@ -49,9 +49,16 @@ Go context; the base consumes system and runtime contexts.
 
 Commands are bounded and use the existing producer owner-signal/process-group
 settlement implementation. Each command prints its argv before it starts and its
-exit code and wall-clock seconds after it ends. Buildx output streams to the
-caller's stdout as it happens; other command logs and outcomes remain in the
-work directory. Each producer then prints one `{"producer", "cache",
+exit code and wall-clock seconds after it ends. Buildx output is written to the
+work directory's `command-NN.log` as it happens and echoed to the caller's
+stdout, so a build killed at its deadline still leaves its log and a
+`command-NN.json` with `"timed_out"`; other commands are captured and logged
+there once they succeed. Each producer build runs under a 10,800-second
+deadline, except Python, whose deadline is derived from the command bounds the
+Python producer declares (`command_bounds()`: four offline profiles at 1,800
+seconds plus its probes, exports and seed sync) plus a fixed allowance for its
+per-transfer-bounded downloads and export, so it cannot sit below what that
+producer itself allows. Each producer then prints one `{"producer", "cache",
 "fingerprint", "seconds"}` line. Logs are execution evidence, never reproducible
 artifact inputs.
 

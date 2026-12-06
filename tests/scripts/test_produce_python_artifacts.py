@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import ctypes
 import hashlib
 import importlib.util
+import inspect
 import io
 import json
 import os
@@ -346,6 +348,46 @@ class ProducerTests(unittest.TestCase):
         constraints = (self.work / "seed/build-constraints.txt").read_text()
         self.assertIn("hatchling==1.33.0\n", constraints)
         self.assertIn("editables==0.6\n", constraints)
+
+    def test_command_bounds_sum_the_deadlines_each_phase_actually_runs(self):
+        # The image build's own deadline is derived from these sums (bu-kiuh8v.25), so
+        # they must count every bounded command a phase really runs, at its real bound.
+        self.seed()
+        seed_runs = [
+            kwargs.get("timeout", producer.COMMAND_SECONDS) for *_, kwargs in self.ops.commands
+        ]
+        self.assertEqual(len(seed_runs), len(producer.PROFILES) + 1)
+        bounds = producer.command_bounds()
+        self.assertEqual(bounds["public-seed"], producer.PROBE_SECONDS + sum(seed_runs))
+        self.verify()
+        self.assertEqual(len(self.ops.requests), len(producer.PROFILES))
+        self.assertEqual(
+            bounds["offline-verify"],
+            producer.PROBE_SECONDS + len(self.ops.requests) * producer.PROFILE_SECONDS,
+        )
+        self.assertEqual(
+            inspect.signature(producer.Operations.run).parameters["timeout"].default,
+            producer.COMMAND_SECONDS,
+        )
+
+    def test_every_command_deadline_is_a_named_bound(self):
+        # A literal deadline on a run() call would drift from command_bounds() unseen.
+        named = {"PROBE_SECONDS", "COMMAND_SECONDS", "PROFILE_SECONDS"}
+        runs = [
+            node
+            for node in ast.walk(ast.parse(SCRIPT.read_text()))
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "run"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in {"self", "ops", "operations"}
+        ]
+        self.assertGreaterEqual(len(runs), 4)
+        for call in runs:
+            for keyword in call.keywords:
+                if keyword.arg == "timeout":
+                    self.assertIsInstance(keyword.value, ast.Name, ast.unparse(call))
+                    self.assertIn(keyword.value.id, named, ast.unparse(call))
 
     def test_only_public_seed_primes_url_cache_and_cold_sync_stays_offline(self):
         self.seed()
