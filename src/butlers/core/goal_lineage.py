@@ -141,17 +141,20 @@ class VerifiedLineage:
             return False
 
     def approves(self, tool_name: str, tool_args: dict[str, Any] | None) -> bool:
-        """True when the verified ``approval_ref`` covers this exact call."""
-        return self.approval_ref is not None and self.covers(tool_name, tool_args)
+        """True when the verified ``approval_ref`` covers this exact call.
 
-    def approves_wire_call(self, tool_name: str) -> bool:
-        """True when the approval covers the call whose raw wire arguments were verified.
-
-        The digest match was made over the raw arguments before coercion, so a tool
-        taking a datetime, an Enum or a coerced number is covered exactly as it was
-        approved; re-deriving a digest from its coerced keyword arguments would not.
+        A wire-verified lineage was matched against the raw wire arguments by the
+        domain verifier, before any coercion or default filling, so for its own
+        capability that match is carried instead of re-derived: a handler's coerced
+        or default-filled arguments digest differently (a datetime, an Enum, a
+        filled default) and would park an approved effect a second time. Any other
+        lineage is judged by ``covers`` over the arguments given.
         """
-        return self.approval_ref is not None and self.wire_verified and tool_name == self.capability
+        if self.approval_ref is None or tool_args is None:
+            return False
+        if self.wire_verified:
+            return tool_name == self.capability
+        return self.covers(tool_name, tool_args)
 
 
 _current: contextvars.ContextVar[VerifiedLineage | None] = contextvars.ContextVar(
@@ -195,19 +198,6 @@ def approving_lineage(
     """The lineage whose ``approval_ref`` covers this exact call in its own task."""
     lineage = _current.get()
     if lineage is None or tool_name is None or not lineage.approves(tool_name, tool_args):
-        return None
-    return lineage if _in_verified_task() else None
-
-
-def approving_wire_lineage(tool_name: str | None) -> VerifiedLineage | None:
-    """The lineage whose approved, wire-verified call is the one running in this task.
-
-    For the gate wrapper of the called tool itself, which sees coerced keyword
-    arguments: the middleware's raw-argument digest match is carried instead of
-    being recomputed.
-    """
-    lineage = _current.get()
-    if lineage is None or tool_name is None or not lineage.approves_wire_call(tool_name):
         return None
     return lineage if _in_verified_task() else None
 

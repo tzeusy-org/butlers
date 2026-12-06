@@ -788,24 +788,33 @@ replaces the spawner-derived context:
   call with no lineage bound for its tool. The refusal is raised as a
   `ToolError`, so it reaches the broker as an MCP error result and the effect
   is recorded `failed`, never `committed`;
-- `get_approval_execution_context` (RFC 0028's executor binding) and the
-  RFC 0021 replay seam treat a lineage whose `approval_ref` covers the exact
-  tool and argument digest, in the task it was verified in, as the approval;
-  it carries no session id;
+- `get_approval_execution_context` (RFC 0028's executor binding), the RFC 0021
+  replay seam and the domain approval gate share one matcher,
+  `approving_lineage`: a lineage whose `approval_ref` covers the call, in the
+  task it was verified in, is the approval; it carries no session id. The
+  domain verifier matched `args_digest` against the raw wire arguments before
+  any coercion or default filling and marks the lineage `wire_verified`; for its
+  own capability that match is carried, so handlers' coerced (datetime, Enum) or
+  default-filled arguments still match. A lineage that was not wire-verified is
+  judged by re-digesting the arguments given (`covers`);
 - the domain approval gate runs such a call once instead of parking it again.
-  The middleware's match of the digest against the raw wire arguments is carried
-  on the lineage (`wire_verified`), not recomputed from the coerced keyword
-  arguments, so a tool taking a datetime or Enum runs as approved. The gate
-  then requires the domain's own action to be `approved`, unsettled, for this
+  It requires the domain's own action to be `approved`, unsettled, for this
   goal and tool, and to store arguments that digest to the call's
-  `args_digest`; a mismatch leaves the approval unspent. It claims the action
-  with one conditional UPDATE that writes a `claimed` marker into
-  `execution_result` (`execution_result IS NULL ... RETURNING`), so of two
-  racing assertions one runs. A call whose approval cannot be claimed, including
-  a second assertion on a claimed ref, is refused `approval_unavailable` and
-  never parks again. The broker's write-back replaces the marker with the
-  settled outcome; a crash between claim and write-back leaves the action
-  `approved` with the marker, visibly stalled and never re-run;
+  `args_digest`; a mismatch claims nothing. It claims the action with one
+  conditional UPDATE that writes a `claimed` marker into `execution_result`
+  (`execution_result IS NULL ... RETURNING`), so of two racing assertions one
+  runs. A call whose approval cannot be claimed, including a second assertion
+  on a claimed ref, raises a `ToolError` (`approval_unavailable`): the broker
+  sees an error result, records the effect `failed`, and the gate never parks
+  again. The domain row is then written back as failed, so a refused call
+  leaves the action `approved` with a failed `execution_result` (stalled); a
+  second assertion can only follow a second dispatch, which the broker's
+  `begin_approved` lock prevents. A tool with a canonical preparer is never run
+  on a goal approval (the approved branch skips the preparer's frozen command);
+  it raises the same refusal and is only parked through the preparer. The
+  broker's write-back replaces the claim marker with the settled outcome; a
+  crash between claim and write-back leaves the action `approved` with the
+  marker, stalled and never re-run, and the broker effect shows `unknown`;
 - memory authority is `third_party` when exposed or third-party, `owner` for
   unexposed owner lineage and `system` for obligation and staffer lineage; an
   explicit owner-class authority, or an owner-class fact report, under exposure

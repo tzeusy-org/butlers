@@ -31,10 +31,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from fastmcp.exceptions import ToolError
+
 import butlers.core.approvals_hooks as approval_hooks
 from butlers.config import ApprovalConfig, ApprovalRiskTier
 from butlers.core.capability_json import arguments_digest
-from butlers.core.goal_lineage import VerifiedLineage, approving_wire_lineage
+from butlers.core.goal_lineage import VerifiedLineage, approving_lineage
 from butlers.identity import (
     ResolvedContact,
     resolve_channel_contact_with_owner_corroboration,
@@ -635,8 +637,8 @@ GOAL_CLAIM_PREDICATE = (
     '\'{"status": "claimed", "source": "domain_gate"}\'::jsonb)'
 )
 
-#: What a caller sees when a verified approval cannot be claimed; never says which check failed.
-GOAL_APPROVAL_REFUSAL = {"status": "refused", "reason": "approval_unavailable", "retryable": False}
+#: The ``ToolError`` text when a verified approval cannot be claimed; never says which check failed.
+GOAL_APPROVAL_REFUSED = "approval_unavailable"
 
 
 async def _claim_goal_approval(pool: Any, lineage: VerifiedLineage, tool_name: str) -> bool:
@@ -646,7 +648,7 @@ async def _claim_goal_approval(pool: Any, lineage: VerifiedLineage, tool_name: s
     (``lineage.args_digest``). The action row proves the approval was this domain's, for
     this goal and tool, with the same arguments, and is not settled or claimed. The stored
     arguments must digest to the call's digest before anything is claimed, so a mismatch
-    leaves the approval unspent; the claim itself is one conditional UPDATE, so of two
+    claims nothing; the claim itself is one conditional UPDATE, so of two
     racing assertions exactly one gets the row.
     """
     try:
@@ -745,7 +747,7 @@ def _make_gate_wrapper(
         # instead of parking again. The middleware matched the digest against
         # the raw wire arguments; that match is carried, not re-derived from
         # the coerced keyword arguments.
-        goal_approval = approving_wire_lineage(tool_name)
+        goal_approval = approving_lineage(tool_name, tool_args)
 
         # Dossier metadata is always gate-only and is never forwarded to target
         # resolution, standing-rule matching, persistence as tool args, or the
@@ -761,9 +763,15 @@ def _make_gate_wrapper(
         if argument_error is not None:
             return argument_error
         if goal_approval is not None:
-            # Never parks again: an approval that cannot be claimed refuses.
+            # Never parks again. A refusal is raised, so the broker sees an error result
+            # (the effect is recorded failed, never committed) rather than a success.
+            if canonical_preparer is not None:
+                # The approved branch skips the module's canonical preparation, whose
+                # frozen command the stored arguments are not; such a tool is never
+                # run on a goal approval, only parked through the preparer.
+                raise ToolError(GOAL_APPROVAL_REFUSED)
             if not await _claim_goal_approval(pool, goal_approval, tool_name):
-                return dict(GOAL_APPROVAL_REFUSAL)
+                raise ToolError(GOAL_APPROVAL_REFUSED)
             return await original_fn(**tool_args)
 
         action_id = uuid.uuid4()

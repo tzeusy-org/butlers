@@ -19,12 +19,14 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
+from fastmcp.exceptions import ToolError
 
 from butlers.core.capability_json import arguments_digest
 from butlers.core.goal_lineage import VerifiedLineage, lineage_scope
 from butlers.modules.approvals.gate import (
-    GOAL_APPROVAL_REFUSAL,
+    GOAL_APPROVAL_REFUSED,
     GOAL_CLAIM_RESULT,
+    _claim_goal_approval,
     _make_gate_wrapper,
 )
 from butlers.modules.approvals.goal_park import record_goal_outcome
@@ -84,14 +86,18 @@ def _lineage(goal_id: UUID, action_id: UUID, args=RAW, *, wire_verified=True) ->
     )
 
 
-def _gate(pool, calls: list):
+def _gate_target(calls: list):
     async def move_event(event_id: str, start: datetime) -> dict:
         calls.append((event_id, start))
         return {"moved": event_id}
 
+    return move_event
+
+
+def _gate(pool, calls: list):
     return _make_gate_wrapper(
         tool_name=TOOL,
-        original_fn=move_event,
+        original_fn=_gate_target(calls),
         pool=pool,
         expiry_hours=1,
         risk_tier=MagicMock(value="medium"),
@@ -134,13 +140,38 @@ async def test_a_second_assertion_on_a_claimed_ref_is_refused(broker_db_url):
         gate = _gate(pool, calls)
         await _call(gate, _lineage(goal_id, action_id), **COERCED)
 
-        second = await _call(gate, _lineage(goal_id, action_id), **COERCED)
-
-        assert second == GOAL_APPROVAL_REFUSAL
+        with pytest.raises(ToolError, match=GOAL_APPROVAL_REFUSED):
+            await _call(gate, _lineage(goal_id, action_id), **COERCED)
         assert len(calls) == 1
 
 
-async def test_racing_assertions_run_the_effect_exactly_once(broker_db_url):
+class _BothReadFirst:
+    """A pool whose claim reads wait for each other, so both race to the UPDATE."""
+
+    def __init__(self, pool, readers: int):
+        self._pool, self._barrier = pool, asyncio.Barrier(readers)
+
+    async def fetchrow(self, sql, *args):
+        row = await self._pool.fetchrow(sql, *args)
+        if sql.startswith("SELECT tool_args"):
+            await self._barrier.wait()
+        return row
+
+
+async def test_of_two_assertions_that_both_read_the_open_action_one_claims_it(broker_db_url):
+    async with _pool(broker_db_url) as pool:
+        goal_id = uuid4()
+        action_id = await _approved(pool, goal_id)
+        racing = _BothReadFirst(pool, 2)
+
+        claims = await asyncio.gather(
+            *(_claim_goal_approval(racing, _lineage(goal_id, action_id), TOOL) for _ in range(2))
+        )
+
+        assert sorted(claims) == [False, True]
+
+
+async def test_racing_gate_calls_run_the_effect_exactly_once(broker_db_url):
     async with _pool(broker_db_url) as pool:
         goal_id, calls = uuid4(), []
         action_id = await _approved(pool, goal_id)
@@ -150,11 +181,12 @@ async def test_racing_assertions_run_the_effect_exactly_once(broker_db_url):
             *(
                 asyncio.create_task(_call(gate, _lineage(goal_id, action_id), **COERCED))
                 for _ in range(4)
-            )
+            ),
+            return_exceptions=True,
         )
 
         assert len(calls) == 1
-        assert results.count(GOAL_APPROVAL_REFUSAL) == 3
+        assert sum(isinstance(r, ToolError) for r in results) == 3
 
 
 async def test_stored_arguments_that_differ_from_the_call_refuse_and_keep_the_approval(
@@ -167,13 +199,13 @@ async def test_stored_arguments_that_differ_from_the_call_refuse_and_keep_the_ap
         gate = _gate(pool, calls)
 
         # A verified call for RAW cannot spend an approval stored for other arguments.
-        refused = await _call(gate, _lineage(goal_id, action_id, RAW), **COERCED)
-
-        assert refused == GOAL_APPROVAL_REFUSAL and calls == []
+        with pytest.raises(ToolError):
+            await _call(gate, _lineage(goal_id, action_id, RAW), **COERCED)
+        assert calls == []
         row = await pool.fetchrow(
             "SELECT execution_result FROM pending_actions WHERE id = $1", action_id
         )
-        assert row["execution_result"] is None  # Unspent: the right call can still run.
+        assert row["execution_result"] is None  # Nothing was claimed; the gate left the row alone.
         ok = await _call(
             gate,
             _lineage(goal_id, action_id, approved),
@@ -205,7 +237,8 @@ async def test_an_approval_that_is_not_this_goals_open_action_refuses(broker_db_
         if flaw == "malformed_ref":
             lineage = VerifiedLineage(**{**_fields(lineage), "approval_ref": "not-a-uuid"})
 
-        assert await _call(_gate(pool, calls), lineage, **COERCED) == GOAL_APPROVAL_REFUSAL
+        with pytest.raises(ToolError, match=GOAL_APPROVAL_REFUSED):
+            await _call(_gate(pool, calls), lineage, **COERCED)
         assert calls == []
 
 
@@ -232,3 +265,44 @@ async def test_the_brokers_write_back_replaces_the_claim(broker_db_url):
         assert not await record_goal_outcome(
             pool, goal_id, action_id, status="failed", receipt_ref=None
         )
+
+
+async def test_a_tool_with_a_canonical_preparer_is_never_run_on_a_goal_approval(broker_db_url):
+    async with _pool(broker_db_url) as pool:
+        goal_id, calls = uuid4(), []
+        action_id = await _approved(pool, goal_id)
+        gate = _make_gate_wrapper(
+            tool_name=TOOL,
+            original_fn=_gate_target(calls),
+            pool=pool,
+            expiry_hours=1,
+            risk_tier=MagicMock(value="medium"),
+            rule_precedence=("contact_role", "standing_rule"),
+            canonical_preparer=MagicMock(),
+        )
+
+        with pytest.raises(ToolError, match=GOAL_APPROVAL_REFUSED):
+            await _call(gate, _lineage(goal_id, action_id), **COERCED)
+
+        assert calls == []
+        row = await pool.fetchrow(
+            "SELECT execution_result FROM pending_actions WHERE id = $1", action_id
+        )
+        assert row["execution_result"] is None  # Not claimed either.
+
+
+async def test_a_failed_outcome_replaces_the_claim_and_leaves_the_action_approved(broker_db_url):
+    async with _pool(broker_db_url) as pool:
+        goal_id = uuid4()
+        action_id = await _approved(pool, goal_id)
+        await _call(_gate(pool, []), _lineage(goal_id, action_id), **COERCED)
+
+        assert await record_goal_outcome(
+            pool, goal_id, action_id, status="failed", receipt_ref=None
+        )
+
+        row = await pool.fetchrow(
+            "SELECT status, execution_result FROM pending_actions WHERE id = $1", action_id
+        )
+        assert row["status"] == "approved"
+        assert row["execution_result"]["status"] == "failed"

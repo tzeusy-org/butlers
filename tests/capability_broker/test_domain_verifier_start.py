@@ -10,7 +10,7 @@ from butlers.capability_broker.assertions import LIFETIME_SECONDS, AssertionSign
 from butlers.capability_broker.contracts import BrokerRefused
 from butlers.capability_broker.verification import DomainVerifier
 from butlers.core.capability_json import arguments_digest
-from butlers.core.goal_lineage import approving_wire_lineage, lineage_scope
+from butlers.core.goal_lineage import approving_lineage, lineage_scope
 from butlers.core.runtime_probe_control.keys import VerifierKey, VerifierKeyring
 
 pytestmark = pytest.mark.unit
@@ -68,14 +68,15 @@ async def test_only_a_verified_call_carries_the_wire_match():
         _assertion(signer, 1_800_000_010 + LIFETIME_SECONDS, approval), "calendar_move_event", ARGS
     )
     assert lineage.wire_verified
-    assert lineage.approves_wire_call("calendar_move_event")
-    assert not lineage.approves_wire_call("another_tool")
+    assert lineage.approves("calendar_move_event", {"coerced": 1})
+    assert not lineage.approves("another_tool", ARGS)
     with lineage_scope(lineage):
-        assert approving_wire_lineage("calendar_move_event") is lineage
-        assert approving_wire_lineage("another_tool") is None
-    assert approving_wire_lineage("calendar_move_event") is None
+        assert approving_lineage("calendar_move_event", {"coerced": 1}) is lineage
+        assert approving_lineage("another_tool", ARGS) is None
+    assert approving_lineage("calendar_move_event", ARGS) is None
     unverified = type(lineage)(**{**vars_of(lineage), "wire_verified": False})
-    assert not unverified.approves_wire_call("calendar_move_event")
+    assert not unverified.approves("calendar_move_event", {"coerced": 1})
+    assert unverified.approves("calendar_move_event", ARGS)  # Judged by its own digest.
 
 
 def vars_of(lineage):
