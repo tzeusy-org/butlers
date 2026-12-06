@@ -20,6 +20,8 @@ from sqlalchemy import text
 from butlers.conditions.predicate import PredicateError, validate
 from tests.perception.test_perception_postgres import prepared_database
 
+pytestmark = [pytest.mark.integration, pytest.mark.db]
+
 _SPEC = importlib.util.spec_from_file_location(
     "core_392", Path("alembic/versions/core/core_392_attendee_response_predicate.py")
 )
