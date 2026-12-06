@@ -842,15 +842,19 @@ def current_fact_write_context() -> FactWriteContext:
     from butlers.core.goal_lineage import current_lineage, refuse_owner_authority_under_exposure
 
     context = _current_report.get()
-    if context is not None:
-        refuse_owner_authority_under_exposure(context.authority)
-        return context
     lineage = current_lineage()
     if lineage is not None:
+        # The HTTP guard always binds a report on forwarded requests; the verified
+        # lineage, not that report, decides authority. An owner-class report under
+        # an exposed lineage is still refused.
+        if context is not None:
+            refuse_owner_authority_under_exposure(context.authority)
         if lineage.exposed or lineage.origin == "third_party":
             return FactWriteContext("third_party")
         # Owner origin carries no sender entity, like the owner surface.
         return FactWriteContext("owner_device" if lineage.origin == "owner" else "system")
+    if context is not None:
+        return context
     from butlers.core.owner_auth_context import in_http_request, verified_http_principal
 
     if in_http_request.get():
