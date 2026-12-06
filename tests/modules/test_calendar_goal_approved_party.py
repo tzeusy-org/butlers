@@ -110,3 +110,55 @@ async def test_a_genuinely_changed_goal_approval_is_refused_as_an_error(flaw):
 
     with pytest.raises(ToolError, match="approval_unavailable"):
         await _gate(module, action, owner_only=True)
+
+
+def _prepare_stub(*, existing):
+    return SimpleNamespace(
+        _mutation_idempotency_key=lambda action_type, request_id: "k1",
+        _load_projection_action=AsyncMock(return_value=existing),
+        _load_party_approval_receipt=AsyncMock(return_value=None),
+        _record_projection_action=AsyncMock(),
+        _normalize_request_id=lambda request_id: request_id,
+        _db=SimpleNamespace(
+            pool=SimpleNamespace(
+                fetchrow=AsyncMock(return_value={"status": "approved", "agent_summary": None})
+            )
+        ),
+    )
+
+
+async def _prepare(stub, action_id):
+    from butlers.modules.calendar.mutations import MutationsMixin
+
+    with lineage_scope(_lineage(action_id)):
+        return await MutationsMixin._prepare_workspace_mutation(
+            stub,
+            action_type="update",
+            request_id=None,
+            action_payload={},
+            tool_name=TOOL,
+            tool_args=COERCED,
+        )
+
+
+async def test_a_goal_approval_never_resumes_a_legacy_party_receipt():
+    legacy = (
+        "pending",
+        {"party_binding": {"calendar_id": "cal-1"}, "args_digest": "0" * 64, "action_id": "x"},
+        None,
+    )
+    stub = _prepare_stub(existing=legacy)
+
+    with pytest.raises(ToolError, match="approval_unavailable"):
+        await _prepare(stub, uuid.uuid4())
+
+    stub._record_projection_action.assert_not_awaited()  # Nothing resumed or recorded.
+
+
+async def test_a_goal_approval_with_no_receipt_prepares_normally():
+    stub = _prepare_stub(existing=None)
+
+    key, refusal = await _prepare(stub, uuid.uuid4())
+
+    assert (key, refusal) == ("k1", None)
+    stub._record_projection_action.assert_awaited_once()
