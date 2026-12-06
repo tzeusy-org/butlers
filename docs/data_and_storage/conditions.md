@@ -45,11 +45,11 @@ consumes `ConditionEvaluator.consume_fire`; it never evaluates predicates itself
   is ever narrower.
   Taint sticks (bu-dhloi1.305 gate T): when events latch a data leaf true, the instance records
   the join of their labels for that leaf (`Instance.leaf_labels`, `condition_instances.leaf_labels`,
-  `core_393`). Every later fire joins it, so a clean event that re-holds the leaf cannot launder
+  `core_394`). Every later fire joins it, so a clean event that re-holds the leaf cannot launder
   the event that latched it, and no source has to re-feed its old rows (a perception row ages out
   of the real-time horizon after 10 minutes). A latch that had an unlabelled holder records the
   unknown label. A leaf latched by a registration snapshot or the clock has no entry, and a leaf
-  latched before `core_393` has none either: with no holding event in the batch it joins unknown.
+  latched before `core_394` has none either: with no holding event in the batch it joins unknown.
   The runner joins the intent's label into the epoch and inbox row it creates. In PostgreSQL the
   label is CHECK-validated (`public.condition_label_valid`) and immutable once written, and a
   receipt or fire intent whose label does not cover its instance's is refused (23514, an

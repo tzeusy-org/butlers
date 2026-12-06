@@ -1,4 +1,4 @@
-"""core_393: per-leaf provenance on condition instances (bu-dhloi1.305 PR5c, gate T).
+"""core_394: per-leaf provenance on condition instances (bu-dhloi1.305 PR5c, gate T).
 
 Real PostgreSQL. The column installs and replays per schema, the last schema to leave drops it,
 and the downgrade refuses while an instance holds recorded provenance.
@@ -16,7 +16,7 @@ from butlers.testing.migration import create_migration_db, migration_db_name
 
 pytestmark = [pytest.mark.integration, pytest.mark.db]
 
-_BELOW = "core_392"
+_BELOW = "core_393"
 
 
 def _config(db_url: str, schema: str):
@@ -62,9 +62,9 @@ def _instance(conn, leaf_labels: str = "{}") -> None:
 def test_two_schemas_install_replay_and_the_last_one_drops_the_column(db) -> None:
     db_url, engine = db
     first, second = _config(db_url, "relationship"), _config(db_url, "general")
-    command.upgrade(first, "core_393")
-    command.upgrade(second, "core_393")
-    command.upgrade(second, "core_393")  # a replay changes nothing
+    command.upgrade(first, "core_394")
+    command.upgrade(second, "core_394")
+    command.upgrade(second, "core_394")  # a replay changes nothing
     assert _has_column(engine)
     command.downgrade(first, _BELOW)
     assert _has_column(engine)  # the other schema still depends on it
@@ -74,7 +74,7 @@ def test_two_schemas_install_replay_and_the_last_one_drops_the_column(db) -> Non
 
 def test_the_column_is_a_json_object_defaulting_to_empty(db) -> None:
     db_url, engine = db
-    command.upgrade(_config(db_url, "relationship"), "core_393")
+    command.upgrade(_config(db_url, "relationship"), "core_394")
     with engine.connect() as conn:
         _instance(conn)
         stored = conn.execute(text("SELECT leaf_labels::text FROM public.condition_instances"))
@@ -91,10 +91,10 @@ def test_the_column_is_a_json_object_defaulting_to_empty(db) -> None:
 def test_the_downgrade_refuses_while_an_instance_holds_provenance(db) -> None:
     db_url, engine = db
     config = _config(db_url, "relationship")
-    command.upgrade(config, "core_393")
+    command.upgrade(config, "core_394")
     with engine.connect() as conn:
         _instance(conn, '{"0": {"v": 1, "i": ["world"], "d": ["world"], "c": []}}')
-    with pytest.raises((DBAPIError, Exception), match="core_393 cannot drop leaf labels"):
+    with pytest.raises((DBAPIError, Exception), match="core_394 cannot drop leaf labels"):
         command.downgrade(config, _BELOW)
     assert _has_column(engine)
 
@@ -111,7 +111,7 @@ def _update(conn, labels: str) -> None:
 
 def test_recorded_provenance_only_widens(db) -> None:
     db_url, engine = db
-    command.upgrade(_config(db_url, "relationship"), "core_393")
+    command.upgrade(_config(db_url, "relationship"), "core_394")
     recorded = '{"0": {"v": 1, "i": ["a"], "d": ["a"], "c": ["x"]}}'
     with engine.connect() as conn:
         _instance(conn, recorded)
@@ -134,7 +134,7 @@ def test_recorded_provenance_only_widens(db) -> None:
 def test_the_downgrade_drops_the_guard_with_the_column(db) -> None:
     db_url, engine = db
     config = _config(db_url, "relationship")
-    command.upgrade(config, "core_393")
+    command.upgrade(config, "core_394")
     command.downgrade(config, _BELOW)
     with engine.connect() as conn:
         assert not conn.execute(

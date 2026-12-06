@@ -1,7 +1,7 @@
 """Condition instances keep the label each latched data leaf was held with.
 
-Revision ID: core_393
-Revises: core_392
+Revision ID: core_394
+Revises: core_393
 Create Date: 2026-12-06 00:00:00.000000
 
 bu-dhloi1.305 PR5c, gate T. A condition leaf latches true and stays true, but a fire joined only
@@ -17,21 +17,21 @@ supersets of the old ones, as core_324 makes the instance label immutable. Other
 the only change. ``condition_instance_guard`` (core_323) already allows ``leaves`` to
 move, and the label guard (core_324) covers only the label columns, so this one is updatable.
 The core chain runs once per butler schema over this shared table, so the add is idempotent, and
-only the last schema to leave core_393 drops it, and only while no instance holds provenance.
+only the last schema to leave core_394 drops it, and only while no instance holds provenance.
 """
 
 from __future__ import annotations
 
 from alembic import op
 
-revision = "core_393"
-down_revision = "core_392"
+revision = "core_394"
+down_revision = "core_393"
 branch_labels = None
 depends_on = None
 
-_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('butlers:core_393:leaf-labels', 0))"
+_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('butlers:core_394:leaf-labels', 0))"
 _ROLLBACK_REFUSAL = (
-    "core_393 cannot drop leaf labels while an instance holds them; keep core_393 installed."
+    "core_394 cannot drop leaf labels while an instance holds them; keep core_394 installed."
 )
 
 
@@ -57,7 +57,7 @@ def _installation_count() -> int:
             SELECT EXISTS (
                 SELECT 1 FROM {quote(schema)}.alembic_version
                 WHERE CASE WHEN version_num ~ '^core_[0-9]+$'
-                    THEN substring(version_num FROM 6)::integer >= 393
+                    THEN substring(version_num FROM 6)::integer >= 394
                     ELSE false END
             )
             """
@@ -68,7 +68,7 @@ def _installation_count() -> int:
 
 _GUARD = """
 CREATE OR REPLACE FUNCTION public.condition_leaf_labels_guard() RETURNS trigger
-LANGUAGE plpgsql AS $guard$
+LANGUAGE plpgsql SET search_path = pg_catalog AS $guard$
 DECLARE
     path TEXT;
     old_label JSONB;
