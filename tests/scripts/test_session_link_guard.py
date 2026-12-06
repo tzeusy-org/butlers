@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -32,6 +33,39 @@ pytestmark = pytest.mark.unit
 _CLAUDE_HOST_FRAGMENT = "claude" + ".ai/code/session"
 _CLAUDE_EXAMPLE_URL = "https://" + _CLAUDE_HOST_FRAGMENT + "_01AbCdEfGhIjKlMnOpQrStUv"
 _CODEX_EXAMPLE_URL = "https://chatgpt.com/codex/tasks/task_e_012345"
+
+
+def _is_gnu_timeout(executable: str) -> bool:
+    try:
+        version = subprocess.run(
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+            env={**os.environ, "LC_ALL": "C"},
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return " (GNU coreutils) " in version.split("\n", 1)[0]
+
+
+def _gnu_timeout_dir(tmp_path: Path) -> Path:
+    """A directory whose ``timeout`` is GNU's, as the workflow's "Prepare GNU PR metadata watchdog".
+
+    The producer step refuses any other ``timeout``: uutils' ``--kill-after`` escalation kills only
+    the direct child, not its process group, so it cannot supervise the helper. CI provisions GNU
+    ``timeout`` ahead of that step; a host whose default ``timeout`` is uutils (Ubuntu 26.04) has
+    ``gnutimeout`` from ``gnu-coreutils`` instead, or ``gtimeout`` from Homebrew.
+    """
+    for candidate in ("/usr/bin/timeout", "/usr/bin/gnutimeout", "gnutimeout", "gtimeout"):
+        executable = shutil.which(candidate)
+        if executable is not None and _is_gnu_timeout(executable):
+            directory = tmp_path / "gnu-timeout"
+            directory.mkdir()
+            (directory / "timeout").symlink_to(executable)
+            return directory
+    pytest.skip("no GNU timeout on this host; CI provisions one before the producer step")
 
 
 def test_find_session_links_matches_claude_code_session_url() -> None:
@@ -383,6 +417,7 @@ def test_main_exits_nonzero_on_leaking_pr_body(
     )
     binary = tmp_path / "bin"
     binary.mkdir()
+    gnu_timeout = _gnu_timeout_dir(tmp_path)
     fake = binary / "gh"
     fake.write_text(
         '#!/bin/sh\n[ "$1" = api ] || exit 9\n'
@@ -395,7 +430,7 @@ def test_main_exits_nonzero_on_leaking_pr_body(
     runner.mkdir()
     environment = {
         **os.environ,
-        "PATH": str(binary) + os.pathsep + os.environ["PATH"],
+        "PATH": os.pathsep.join([str(binary), str(gnu_timeout), os.environ["PATH"]]),
         "PR_NUMBER": "123",
         "PR_TITLE": "clean frozen title",
         "PR_BODY": "clean frozen body",
@@ -692,10 +727,7 @@ def test_metadata_cleanup_failures_are_categorical_and_attempt_all_outputs(
 def test_metadata_workflow_watchdog_kills_owned_group_and_cleans_partial_outputs(
     tmp_path: Path,
 ) -> None:
-    implementation = subprocess.run(
-        ["timeout", "--version"], capture_output=True, text=True, check=True, timeout=5
-    )
-    assert "GNU coreutils" in implementation.stdout, "GNU timeout required; group proof unsupported"
+    gnu_timeout = _gnu_timeout_dir(tmp_path)
     root = Path(__file__).resolve().parents[2]
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     step = next(
@@ -799,7 +831,7 @@ def test_metadata_workflow_watchdog_kills_owned_group_and_cleans_partial_outputs
         [sys.executable, str(supervisor), str(command)],
         env={
             **os.environ,
-            "PATH": str(binary) + os.pathsep + os.environ["PATH"],
+            "PATH": os.pathsep.join([str(binary), str(gnu_timeout), os.environ["PATH"]]),
             "RUNNER_TEMP": str(tmp_path),
             "PR_NUMBER": "123",
         },
@@ -813,3 +845,44 @@ def test_metadata_workflow_watchdog_kills_owned_group_and_cleans_partial_outputs
         "owned_children_settled": True,
         "outputs_absent": True,
     }
+
+
+def test_producer_step_fails_closed_under_a_non_gnu_timeout(tmp_path: Path) -> None:
+    """Whatever coreutils the host has, a non-GNU ``timeout`` never runs the helper.
+
+    uutils reports ``(uutils coreutils)``; the step must refuse it, clean its outputs and exit
+    nonzero rather than supervise the helper with a timeout that cannot kill its group.
+    """
+    root = Path(__file__).resolve().parents[2]
+    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
+    step = next(
+        x
+        for job in workflow["jobs"].values()
+        for x in job.get("steps", [])
+        if x.get("name") == "Write PR title and body to files"
+    )
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    ran = tmp_path / "helper-ran"
+    (binary / "timeout").write_text(
+        '#!/bin/sh\n[ "$1" = --version ] && { echo "timeout (uutils coreutils) 0.10.0"; exit 0; }\n'
+        f"touch {ran}\nexit 0\n"
+    )
+    (binary / "timeout").chmod(0o755)
+    (tmp_path / "pr_body.txt").write_text("stale")
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=root,
+        env={
+            **os.environ,
+            "PATH": str(binary) + os.pathsep + os.environ["PATH"],
+            "RUNNER_TEMP": str(tmp_path),
+            "PR_NUMBER": "123",
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode != 0 and not ran.exists()
+    assert result.stdout == "pr_metadata: unavailable_or_invalid\n"
+    assert not (tmp_path / "pr_body.txt").exists()
