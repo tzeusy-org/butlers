@@ -179,3 +179,11 @@ def test_a_row_rendered_in_another_time_zone_is_the_same_instant() -> None:
 def test_a_row_with_a_naive_time_is_refused() -> None:
     with pytest.raises(ValueError):
         transition_event(row(at="2026-11-11T12:00:00"))
+
+
+def test_datetime_objects_are_held_to_the_same_rules_as_text() -> None:
+    local = (NOW + timedelta(seconds=1)).astimezone(timezone(timedelta(hours=8)))
+    event = transition_event(row(at=NOW.astimezone(timezone(timedelta(hours=8))), created_at=local))
+    assert event is not None and event.at == NOW and event.at.utcoffset() == timedelta(0)
+    with pytest.raises(ValueError):
+        transition_event(row(at=datetime(2026, 11, 11, 12)))  # a naive datetime

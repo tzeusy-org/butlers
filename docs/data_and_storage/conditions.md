@@ -129,9 +129,11 @@ one remembers nothing:
   evaluator would still count it (a transition older than the horizon never sets a leaf).
 - The instance it feeds is registered with no floor and no cursor; a redelivered row is the same
   event (its id is the row id), which a latched leaf ignores.
-- A stream that does not finish within `MAX_PAGES` pages is `incomplete`; the caller feeds
-  `unmeasurable_event(stream, now)` for it, which makes the leaf unknown, never false. A failed
-  read propagates, and the caller treats every stream the same way.
+- A stream that does not finish within `MAX_PAGES` pages is `incomplete`; `read_window` appends
+  an unmeasurable event for it, positioned after every row read (even one the database clock
+  stamped ahead of `now`), which makes the leaf unknown, never false. A leaf a returned row
+  already latched stays true: the evaluator never un-latches. A failed read propagates, and the
+  caller feeds `unmeasurable_event(stream, now)` for every stream.
 - It never switches role: the history is readable only as `perception_owner_reader`, and the
   caller passes a store already switched to it (as `/now` does).
 

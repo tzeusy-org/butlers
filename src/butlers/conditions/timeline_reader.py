@@ -51,15 +51,19 @@ class TimelineRead:
     incomplete: frozenset[Stream] = frozenset()
 
 
-def unmeasurable_event(stream: Stream, now: datetime) -> ConditionEvent:
-    """A stream that could not be read, as an event that makes its leaf unknown, never false."""
+def unmeasurable_event(stream: Stream, now: datetime, after: int = 0) -> ConditionEvent:
+    """A stream that could not be read, as an event that makes its leaf unknown, never false.
+
+    It is positioned after ``now`` and after ``after`` (the highest position read), so no row of
+    the same batch, whatever the database clock says, sorts behind it and sets the leaf false.
+    """
     kind, subject = stream
     return ConditionEvent(
         id=str(
             uuid5(NAMESPACE_URL, f"butlers:timeline-unreadable:{kind}:{subject}:{now.isoformat()}")
         ),
         source=source_for(kind),
-        position=int(now.timestamp() * 1_000_000),
+        position=max(int(now.timestamp() * 1_000_000), after + 1),
         at=now,
         tag="transition",
         data={"kind": kind, "subject": None if subject is None else str(subject)},
@@ -73,10 +77,13 @@ async def read_window(
 ) -> TimelineRead:
     """Every transition of each stream inside the real-time window, newest first, paged.
 
-    A stream whose pages do not finish within ``MAX_PAGES`` is ``incomplete``: its events so far
-    are still returned (a true transition read is true), but the caller must treat the leaf as
-    unreadable, not as false. A failure of the read itself propagates to the caller, who reports
-    the dependency and feeds every stream unmeasurable.
+    A stream whose pages do not finish within ``MAX_PAGES`` is ``incomplete``. Its rows so far
+    are returned, followed by an unmeasurable event positioned after all of them (even after a
+    row the database clock stamped ahead of ``now``), so the leaf reads unknown, never false. A
+    leaf that a returned row already latched true is not undone by it: the evaluator keeps a
+    latched leaf (``evaluate._event_leaf``), and the wait fires on what was read. A failure of
+    the read itself propagates to the caller, who reports the dependency and feeds every stream
+    unmeasurable.
     """
     since = now - REALTIME_HORIZON - WINDOW_SLACK
     until = now + FUTURE_EVENT_SKEW
@@ -105,4 +112,7 @@ async def read_window(
             before = UUID(str(rows[-1]["id"]))
         else:
             incomplete.add(stream)
-    return TimelineRead(list(events.values()), frozenset(incomplete))
+    ordered = list(events.values())
+    highest = max((event.position for event in ordered), default=0)
+    ordered += [unmeasurable_event(stream, now, highest) for stream in sorted(incomplete, key=str)]
+    return TimelineRead(ordered, frozenset(incomplete))

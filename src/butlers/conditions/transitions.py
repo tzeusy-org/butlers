@@ -83,10 +83,11 @@ def _time(value: Any) -> datetime:
     offset (``+08:00`` on a non-UTC server); it is the same instant, normalised to UTC here.
     """
     if isinstance(value, datetime):
-        return value
-    if not isinstance(value, str):
+        result = value
+    elif isinstance(value, str):
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    else:
         raise ValueError("instant required")
-    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if result.tzinfo is None:
         raise ValueError("instant with an offset required")
     return result.astimezone(UTC)
