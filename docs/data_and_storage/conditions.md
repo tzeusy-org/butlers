@@ -101,7 +101,7 @@ re-reads the winner's fired row; `insert_instance` is `ON CONFLICT DO NOTHING RE
 `transition_event(row)` maps one `public.perception_timeline` row (bu-dhloi1.9) to the
 `transition` event a leaf on its kind waits for (bu-dhloi1.305 PR5c). Nothing calls it yet:
 reading the timeline, feeding instances and lifting the `policy` refusal of `transition`
-leaves wait on bu-jv1moa.27.
+leaves wait on the next PR5c slice.
 
 - Only a `class = 'transition'` row is an event; a record, occurrence or point is none. The
   event id is the row id, its source `perception:<kind>`, its time the row's `at`, its position
@@ -116,9 +116,31 @@ leaves wait on bu-jv1moa.27.
 - It accepts the timeline function's JSON (string times) and a driver row (datetimes, UUIDs,
   jsonb as text) alike.
 
+## The timeline reader (`butlers.conditions.timeline_reader`, dark)
+
+`read_window(store, streams, now=...)` reads the transition events a `transition` leaf waits for
+from `public.perception_timeline` (bu-dhloi1.305 PR5c gate H3). The timeline's `created_at` is
+the insert-time `clock_timestamp()`, not a commit order, so a row inserted early can commit after
+a later one; a reader that remembered the last `created_at` it saw would drop it for good. This
+one remembers nothing:
+
+- Each call reads the whole real-time window `[now - 10 min - 60 s, now + 60 s)` by the row's own
+  `at`, paged by `(at, id)`, so a late commit is returned by the next call for as long as the
+  evaluator would still count it (a transition older than the horizon never sets a leaf).
+- The instance it feeds is registered with no floor and no cursor; a redelivered row is the same
+  event (its id is the row id), which a latched leaf ignores.
+- A stream that does not finish within `MAX_PAGES` pages is `incomplete`; the caller feeds
+  `unmeasurable_event(stream, now)` for it, which makes the leaf unknown, never false. A failed
+  read propagates, and the caller treats every stream the same way.
+- It never switches role: the history is readable only as `perception_owner_reader`, and the
+  caller passes a store already switched to it (as `/now` does).
+
+`transition_event` accepts any UTC offset in the timeline's JSON times (`to_jsonb` renders in the
+server's zone) and normalises to UTC.
+
 ## Deferred
 
-- Feeding the perception reader's events through `transition_event`, and the scheduler tick
+- Feeding the reader's events into a live instance, and the scheduler tick
   delivery, belong to their owners. The goal ledger feed and the rearm are
   `GoalRunner.feed_conditions` and `goal__wait_again` (see `docs/runtime/goal-runner.md`).
 - Watches and advanced rules stay with `bu-4c7nvp.1.5`.

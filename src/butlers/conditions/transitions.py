@@ -17,13 +17,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 from butlers.conditions.model import ConditionEvent
 from butlers.core.goal_labels import Label, LabelRefused
-from butlers.perception.model import instant
 
 #: Perception's unknown-provenance principal, which is also S1's.
 _WORLD = "world"
@@ -78,7 +77,19 @@ def _principals(value: Any) -> frozenset[str]:
 
 
 def _time(value: Any) -> datetime:
-    return value if isinstance(value, datetime) else instant(value)
+    """An instant from the timeline: a datetime, or the timeline function's JSON text.
+
+    ``to_jsonb`` renders a timestamptz in the session's time zone, so the text may carry any
+    offset (``+08:00`` on a non-UTC server); it is the same instant, normalised to UTC here.
+    """
+    if isinstance(value, datetime):
+        return value
+    if not isinstance(value, str):
+        raise ValueError("instant required")
+    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if result.tzinfo is None:
+        raise ValueError("instant with an offset required")
+    return result.astimezone(UTC)
 
 
 def transition_event(row: Mapping[str, Any]) -> ConditionEvent | None:

@@ -7,7 +7,7 @@ its production API. Nothing reads the database or feeds a live instance.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import pytest
@@ -163,3 +163,19 @@ async def test_late_retracted_and_retraction_rows_never_fire(flags):
     event = transition_event(row(**flags))
     assert event is not None
     assert await fired(event) is None
+
+
+def test_a_row_rendered_in_another_time_zone_is_the_same_instant() -> None:
+    """``to_jsonb`` renders timestamptz in the server's zone; a +08:00 text is still UTC here."""
+    local = NOW.astimezone(timezone(timedelta(hours=8)))
+    event = transition_event(
+        row(at=local.isoformat(), created_at=(local + timedelta(seconds=1)).isoformat())
+    )
+    assert event is not None
+    assert event.at == NOW and event.at.utcoffset() == timedelta(0)
+    assert event.position == int((NOW + timedelta(seconds=1)).timestamp() * 1_000_000)
+
+
+def test_a_row_with_a_naive_time_is_refused() -> None:
+    with pytest.raises(ValueError):
+        transition_event(row(at="2026-11-11T12:00:00"))
