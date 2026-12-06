@@ -335,8 +335,8 @@ def owner_channel_authorization_candidates(
 ) -> tuple[str, ...]:
     """The typed candidates :func:`resolve_owner_channel_via_definer` sends.
 
-    ``phone-digits:`` entries are matched by the definer's custody suffix rule;
-    every other entry is an exact (case-normalized) fact match.
+    Every entry is an exact (case-normalized) fact match; a ``phone-digits:`` entry
+    matches a stored phone whose digits are equal (core_392).
     """
     return _owner_channel_authorization_candidates(channel_type, channel_value)
 

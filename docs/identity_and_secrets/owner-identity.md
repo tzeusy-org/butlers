@@ -72,6 +72,13 @@ decision, Switchboard accepted-source ingress gets no owner stamp, and owner-rec
 approval corroboration refuse the owner bypass. A held fact still counts toward ambiguity, and the
 owner's other unheld endpoints keep resolving.
 
+Owner-channel matching is exact (core_392, bu-m1u7zy.14). The definer resolves a `phone-digits:`
+candidate to a stored `has-phone` fact only when their digits are equal, so a lookalike WhatsApp JID
+(one digit prepended) or a number two digits longer or shorter never classifies as the owner, in core
+notify, the capability broker and the approval gate alike. Email, handle, Telegram chat id and exact
+JID matching were already exact. The owner's other spelling of the same number needs its own
+`has-phone` fact to be recognized. The hold equivalence below is separate and stays wider.
+
 Phone spellings do not share one normalized form (`+65 8765 0123` and `87650123` digest
 differently), so a hold on one owner phone fact also demotes every phone fact of the same entity
 with the same trailing eight digits, whatever that sibling's validity (core_296; core_295 used the

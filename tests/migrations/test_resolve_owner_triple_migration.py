@@ -1016,8 +1016,8 @@ class TestEndpointCustodyHolds:
         """A held phone also demotes the owner's other spellings of that number (core_295).
 
         '+65 8765 0123' and '87650123' digest differently, and the candidate
-        '0087650123' suffix-matches only the unheld local spelling. The hold must
-        still refuse owner, even after the held spelling stops being active.
+        '87650123' matches (exactly, core_392) only the unheld local spelling. The
+        hold must still refuse owner, even after the held spelling stops being active.
         """
         owner_id = seeded_data["owner_id"]
         fact_ids = [
@@ -1042,18 +1042,17 @@ class TestEndpointCustodyHolds:
             )
             return row is not None and row["entity_id"] == owner_id
 
-        assert await resolves("0087650123")
+        assert await resolves("87650123")
         hold_id = await migration_pool.fetchval(
             _HOLD_INSERT, owner_id, "has-phone", "+65 8765 0123", 1
         )
         try:
-            assert not await resolves("0087650123")
             assert not await resolves("87650123")
             await migration_pool.execute(
                 "UPDATE relationship.entity_facts SET validity = 'superseded' WHERE id = $1",
                 fact_ids[0],
             )
-            assert not await resolves("0087650123")
+            assert not await resolves("87650123")
         finally:
             await _release(migration_pool, hold_id)
             await migration_pool.execute(
@@ -1069,8 +1068,8 @@ class TestEndpointCustodyHolds:
         """Hold coverage is transitive across spellings of one number (core_296).
 
         '0065 8765 0123' (12 digits) and '87650123' (8 digits) are too far apart
-        for the candidate suffix rule to relate them directly, yet the candidate
-        '87650123' matches the unheld spelling. Every owner phone sharing the
+        for the candidate rule to relate them directly, yet the candidate
+        '87650123' matches the unheld spelling exactly. Every owner phone sharing the
         trailing eight digits stays held; a different number keeps resolving.
         """
         owner_id = seeded_data["owner_id"]

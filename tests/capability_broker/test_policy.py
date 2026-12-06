@@ -129,11 +129,10 @@ def _digits(value: str) -> str:
 
 
 def _fact_matches(mode: str, candidates: list[str], predicate: str, obj: str) -> bool:
-    """``public.resolve_owner_triple`` (core_296) for one stored fact.
+    """``public.resolve_owner_triple`` (core_392) for one stored fact.
 
     ``owner-channel`` matches email and handle facts exactly (case-normalized)
-    and phone facts by the custody suffix rule: both at least 8 digits, lengths
-    within two, one a suffix of the other. Any other mode is the exact legacy
+    and phone facts by exact normalized digits (at least 8): no suffix or length window. Any other mode is the exact legacy
     ``predicate = mode AND object = ANY(candidates)`` lookup.
     """
     if mode != "owner-channel":
@@ -145,12 +144,7 @@ def _fact_matches(mode: str, candidates: list[str], predicate: str, obj: str) ->
         if not candidate.startswith("phone-digits:"):
             continue
         digits = candidate.removeprefix("phone-digits:")
-        if (
-            len(digits) >= 8
-            and len(stored) >= 8
-            and abs(len(stored) - len(digits)) <= 2
-            and (stored.endswith(digits) or digits.endswith(stored))
-        ):
+        if len(digits) >= 8 and stored == digits:
             return True
     return False
 
@@ -257,16 +251,14 @@ async def test_unknown_or_ambiguous_channel_identifiers_still_park(cap, args, ot
 )
 @pytest.mark.parametrize("cap", [_WHATSAPP_SEND, notify()], ids=["whatsapp_send", "notify"])
 async def test_a_phone_lookalike_is_not_the_owner_for_broker_authorization(cap, recipient):
-    """The definer's custody phone rule is a suffix match; broker authorization is exact."""
+    """The shared definer matches phones exactly (core_392), so no lookalike is the owner."""
     args = {"recipient": recipient, "text": "x", "message": "x"}
     if cap.name == "notify":
         args["channel"] = "whatsapp"
     connection = _OwnerFacts([OWNER], _OWNER_FACTS)
-    # The shared definer (core notify) does call the lookalike the owner ...
-    assert await connection.fetchrow(
+    assert not await connection.fetchrow(
         "", "owner-channel", [f"phone-digits:{recipient.split('@')[0]}"]
     )
-    # ... but the broker never dispatches to it as the owner.
     assert await classify_recipients(connection, cap, args) == "non_owner"
 
 
