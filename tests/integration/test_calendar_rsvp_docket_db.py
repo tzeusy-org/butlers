@@ -25,7 +25,10 @@ pytestmark = [
     pytest.mark.skipif(not shutil.which("docker"), reason="Docker not available"),
 ]
 
-NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+# Parked cards must still be open when the job reads them: the approvals store expires a
+# card whose expires_at has passed, so a fixed calendar date turns these tests red once
+# the wall clock overtakes it.
+NOW = datetime.now(UTC).replace(microsecond=0)
 
 
 async def _park(pool, *, with_marker: bool) -> uuid.UUID:
