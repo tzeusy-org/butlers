@@ -370,7 +370,14 @@ class ConditionEvaluator:
             if all(
                 seen.get(path) is Tri.TRUE for path, value in leaves.items() if value is Tri.TRUE
             ):
-                evidence = _snapshot_evidence(snapshot)
+                # A leaf an earlier event latched carries that event's taint; a clean snapshot
+                # that now also sees it true does not launder it (bu-dhloi1.305 gate T).
+                recorded = tuple(
+                    stored.leaf_labels[path]
+                    for path, value in leaves.items()
+                    if value is Tri.TRUE and path in stored.leaf_labels
+                )
+                evidence = None if snapshot.label is None else (snapshot.label, *recorded)
         else:
             adv = advance(seeded, [], snapshot.now, unmeasurable=snapshot.unmeasurable)
             if adv.changed:

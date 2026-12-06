@@ -27,6 +27,7 @@ from butlers.core.goal_labels import Label
 from tests.conditions.test_conditions import (
     AT,
     DECISION,
+    EFFECT,
     EFFECT_LEAF,
     EXPIRES,
     GOAL,
@@ -310,6 +311,29 @@ class StoreContract:
         # A later batch that only re-holds the leaf keeps what was recorded.
         await evaluator.evaluate("c1", [decision_ev(position=2, label=Label.owner())], now=NOW)
         assert (await self.instance(store, "c1")).leaf_labels == {"0": tainted}
+
+    async def test_register_retry_does_not_launder_a_latched_leafs_taint(self):
+        """A clean retry snapshot that also sees the leaf true still fires with its taint."""
+        store = self.make_store()
+        evaluator = ConditionEvaluator(store)
+        both = {"tag": "all", "children": [DECISION, EFFECT_LEAF]}
+        await register(evaluator, both)
+        tainted = Label(
+            frozenset({"owner", "external:mail"}), frozenset({"external:mail"}), frozenset()
+        )
+        await evaluator.evaluate("c1", [decision_ev(label=tainted)], now=NOW)
+        retry = await register(
+            evaluator,
+            both,
+            snapshot=Snapshot(
+                now=NOW,
+                decisions={SUBJECT: "approved"},
+                effects={EFFECT: "succeeded"},
+                label=Label.owner(),
+            ),
+        )
+        assert retry.intent is not None and retry.intent.reason == "fired:registration"
+        assert retry.intent.label == LABEL.join(Label.owner()).join(tainted)
 
     async def test_a_label_differing_from_the_registered_one_is_a_changed_boundary(self):
         store, _ = await self.seeded()

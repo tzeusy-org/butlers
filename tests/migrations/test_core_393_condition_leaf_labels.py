@@ -97,3 +97,46 @@ def test_the_downgrade_refuses_while_an_instance_holds_provenance(db) -> None:
     with pytest.raises((DBAPIError, Exception), match="core_393 cannot drop leaf labels"):
         command.downgrade(config, _BELOW)
     assert _has_column(engine)
+
+
+def _update(conn, labels: str) -> None:
+    conn.execute(
+        text(
+            "UPDATE public.condition_instances SET leaf_labels = CAST(:l AS jsonb), "
+            "version = version + 1"
+        ),
+        {"l": labels},
+    )
+
+
+def test_recorded_provenance_only_widens(db) -> None:
+    db_url, engine = db
+    command.upgrade(_config(db_url, "relationship"), "core_393")
+    recorded = '{"0": {"v": 1, "i": ["a"], "d": ["a"], "c": ["x"]}}'
+    with engine.connect() as conn:
+        _instance(conn, recorded)
+        _update(conn, '{"0": {"v": 1, "i": ["a", "b"], "d": ["a"], "c": ["x", "y"]}}')  # widens
+        _update(
+            conn,
+            '{"0": {"v": 1, "i": ["a", "b"], "d": ["a"], "c": ["x", "y"]}, "1": {"v": 1,'
+            ' "i": [], "d": [], "c": []}}',
+        )  # a new path
+    for narrowed in (
+        '{"0": {"v": 1, "i": ["b"], "d": ["a"], "c": ["x", "y"]}, "1": {"v": 1, "i": [], "d": [], "c": []}}',
+        '{"0": {"v": 1, "i": ["a", "b"], "d": ["a"], "c": ["x"]}, "1": {"v": 1, "i": [], "d": [], "c": []}}',
+        '{"1": {"v": 1, "i": [], "d": [], "c": []}}',  # a dropped path
+        "{}",
+    ):
+        with engine.connect() as conn, pytest.raises(DBAPIError, match="only widen"):
+            _update(conn, narrowed)
+
+
+def test_the_downgrade_drops_the_guard_with_the_column(db) -> None:
+    db_url, engine = db
+    config = _config(db_url, "relationship")
+    command.upgrade(config, "core_393")
+    command.downgrade(config, _BELOW)
+    with engine.connect() as conn:
+        assert not conn.execute(
+            text("SELECT to_regprocedure('public.condition_leaf_labels_guard()') IS NOT NULL")
+        ).scalar()

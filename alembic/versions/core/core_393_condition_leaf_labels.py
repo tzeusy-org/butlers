@@ -11,7 +11,10 @@ join of the labels of the events that latched it (``{path: {v, i, d, c}}``); a f
 taint sticks. It only ever widens, and an instance that predates this revision has none, which the
 evaluator reads as missing provenance (the unknown label), never as clean.
 
-The column is the only change. ``condition_instance_guard`` (core_323) already allows ``leaves`` to
+The column is guarded to widen only: ``condition_leaf_labels_guard`` keeps every recorded path
+with the same version and requires each recorded label's instruction, data and category sets to be
+supersets of the old ones, as core_324 makes the instance label immutable. Otherwise the column is
+the only change. ``condition_instance_guard`` (core_323) already allows ``leaves`` to
 move, and the label guard (core_324) covers only the label columns, so this one is updatable.
 The core chain runs once per butler schema over this shared table, so the add is idempotent, and
 only the last schema to leave core_393 drops it, and only while no instance holds provenance.
@@ -63,6 +66,30 @@ def _installation_count() -> int:
     return count
 
 
+_GUARD = """
+CREATE OR REPLACE FUNCTION public.condition_leaf_labels_guard() RETURNS trigger
+LANGUAGE plpgsql AS $guard$
+DECLARE
+    path TEXT;
+    old_label JSONB;
+    new_label JSONB;
+BEGIN
+    FOR path, old_label IN SELECT key, value FROM jsonb_each(OLD.leaf_labels) LOOP
+        new_label := NEW.leaf_labels -> path;
+        IF new_label IS NULL
+           OR (new_label -> 'v') IS DISTINCT FROM (old_label -> 'v')
+           OR NOT ((new_label -> 'i') @> (old_label -> 'i'))
+           OR NOT ((new_label -> 'd') @> (old_label -> 'd'))
+           OR NOT ((new_label -> 'c') @> (old_label -> 'c')) THEN
+            RAISE EXCEPTION 'condition leaf labels only widen' USING ERRCODE = '23514';
+        END IF;
+    END LOOP;
+    RETURN NEW;
+END
+$guard$
+"""
+
+
 def upgrade() -> None:
     op.execute(_LOCK)
     op.execute(
@@ -79,6 +106,12 @@ def upgrade() -> None:
         "ALTER TABLE public.condition_instances "
         "ADD CONSTRAINT condition_instances_leaf_labels_check "
         "CHECK (jsonb_typeof(leaf_labels) = 'object')"
+    )
+    op.execute(_GUARD)
+    op.execute("DROP TRIGGER IF EXISTS condition_leaf_labels_guard ON public.condition_instances")
+    op.execute(
+        "CREATE TRIGGER condition_leaf_labels_guard BEFORE UPDATE ON public.condition_instances "
+        "FOR EACH ROW EXECUTE FUNCTION public.condition_leaf_labels_guard()"
     )
 
 
@@ -99,4 +132,6 @@ def downgrade() -> None:
         $$
         """
     )
+    op.execute("DROP TRIGGER IF EXISTS condition_leaf_labels_guard ON public.condition_instances")
+    op.execute("DROP FUNCTION IF EXISTS public.condition_leaf_labels_guard()")
     op.execute("ALTER TABLE public.condition_instances DROP COLUMN IF EXISTS leaf_labels")
