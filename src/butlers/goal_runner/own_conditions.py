@@ -269,7 +269,13 @@ def events_for(
     for attendee in attendees:
         if attendee.response is None and attendee.measurable:
             continue  # no explicit answer yet: nothing happened
-        changed = attendee.changed_at or datetime.now(UTC)
+        # An unmeasurable reading happens now: its stored change position may sit at or below the
+        # armed floor, which would drop it and let a stale FALSE stand through an outage.
+        changed = (
+            datetime.now(UTC)
+            if not attendee.measurable
+            else attendee.changed_at or datetime.now(UTC)
+        )
         value = attendee.response or "unknown"
         events.append(
             ConditionEvent(

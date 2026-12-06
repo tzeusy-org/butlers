@@ -17,6 +17,7 @@ import pytest
 
 from butlers.capability_broker.contracts import Reason
 from butlers.conditions.predicate import SOURCE_INVITE
+from butlers.core.goal_wake import WakeAdmission
 from butlers.goal_runner.own_conditions import OwnAttendee, armed_against
 from tests.capability_broker.test_broker_ledger import OWNER
 from tests.goal_runner.test_goal_invite_await import (
@@ -446,3 +447,97 @@ async def test_an_attendee_wait_past_its_deadline_ends_the_goal_and_wakes_no_one
         ) in ("expired", "cancelled")
         assert len(await wake_epochs(h, goal)) == before  # REQ-calendar-invite-await-007
         assert not any(i["state"] == "launched" for i in await wake_epochs(h, goal))
+
+
+async def test_an_accept_on_a_leaf_that_is_not_accept_only_wakes_instead_of_settling(
+    broker_db_url,
+):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await invited(h)
+        reply = await reply_effect(h, goal, lead)
+        # Attendee 2's leaf is the accept-only one; attendee 0's also takes a decline.
+        either = {
+            "tag": "any",
+            "children": [accepted(effect, 2), accepted(effect, 0, "accepted", "declined")],
+        }
+        assert await wait(h, goal, lead, either, reply) == "waiting"
+        serve(h, {(str(effect), 0): "accepted"})
+
+        await h.runner.feed_conditions()
+
+        assert await h.goal_status(goal) == "admitted"
+        assert [i["state"] for i in await wake_epochs(h, goal)] == ["pending"]
+
+
+async def test_a_deletion_fire_restored_before_admission_wakes_and_does_not_settle(
+    broker_db_url,
+):
+    from unittest.mock import AsyncMock, patch
+
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await invited(h)
+        reply = await reply_effect(h, goal, lead)
+        assert await wait(h, goal, lead, accepted(effect), reply) == "waiting"
+        echoes = serve(h, {(str(effect), 0): "cancelled"})
+        with patch.object(h.runner, "admit_wake", AsyncMock(return_value=None)):
+            await h.runner.feed_conditions()  # the deletion fires; admission is delayed
+        echoes.answers[(str(effect), 0)] = "accepted"  # the event is restored meanwhile
+        await h.w.broker.sync_echoes(goal)
+
+        async with h.runner._txn() as ledger:
+            (fire,) = await WakeAdmission(ledger.connection).unadmitted(0)
+        await h.runner.admit_wake(fire)
+
+        assert await h.goal_status(goal) == "admitted"  # a lead woke on the deletion
+        assert [i["state"] for i in await wake_epochs(h, goal)] == ["pending"]
+        assert (
+            await h.w.owner.fetchval(
+                "SELECT count(*) FROM switchboard.goal_outcomes WHERE goal_id = $1", goal
+            )
+            == 0
+        )
+
+
+async def test_the_first_generation_stores_the_revisions_it_was_armed_against(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await invited(h)
+        reply = await reply_effect(h, goal, lead)
+        await echo_row(h, effect, 0, "tentative")
+        assert await wait(h, goal, lead, accepted(effect), reply) == "waiting"
+        cursor = await h.w.owner.fetchval(
+            "SELECT registration_cursor::text FROM switchboard.wait_generations "
+            "WHERE goal_id = $1 AND generation = 0",
+            goal,
+        )
+        assert json.loads(cursor)["revisions"] == {f"{effect}:0": 1}
+
+
+async def test_a_read_that_goes_down_after_arming_is_unknown_not_false(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await invited(h)
+        await echo_row(h, effect, 0, "declined")
+        assert await wait(h, goal, lead, accepted(effect)) == "waiting"  # armed on the decline
+        serve(h, fail=True)
+
+        await h.runner.feed_conditions()
+
+        env = await envelope(h, goal)
+        (instance,) = env["condition_instance_ids"]
+        leaves = json.loads(
+            await h.w.owner.fetchval(
+                "SELECT leaves::text FROM public.condition_instances WHERE id = $1", instance
+            )
+        )
+        assert set(leaves.values()) == {"unknown"}  # not the stored decline's definite false
+
+
+async def test_a_goal_whose_read_failed_this_pass_opens_no_condition(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, effect, echoes = await settled_goal(h)
+        echoes.answers[(str(effect), 0)] = "declined"
+        await h.w.broker.sync_echoes(goal)  # the flip is stored, e.g. by an earlier read
+        echoes.fail = True
+
+        assert await h.runner.raise_answer_changes() == 0
+
+        assert await conditions(h) == []

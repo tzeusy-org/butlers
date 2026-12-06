@@ -51,6 +51,8 @@ class EnvelopeSpec:
     decision_set_version: int | None = None
     # sw_090: the committed owner reply a ``conditions`` wait settles the goal on accept with.
     settle_reply_effect_id: UUID | None = None
+    # What the first generation was armed against (invite echo revisions), as a later one is.
+    registration_cursor: dict[str, Any] | None = None
 
 
 def plan_digest(
@@ -240,10 +242,11 @@ class WaitLedger:
         )
         await self.connection.execute(
             "INSERT INTO switchboard.wait_generations (goal_id, envelope_id, generation, "
-            "condition_instance_ids) VALUES ($1, $2, 0, $3)",
+            "condition_instance_ids, registration_cursor) VALUES ($1, $2, 0, $3, $4::text::jsonb)",
             spec.goal_id,
             envelope_id,
             list(spec.condition_instance_ids),
+            json.dumps(spec.registration_cursor or {}),
         )
         return envelope_id
 
@@ -433,6 +436,7 @@ class WaitLedger:
         max_wakes: int,
         instance_id: str,
         settle_reply_effect_id: UUID | None = None,
+        registration_cursor: dict[str, Any] | None = None,
     ) -> UUID | None:
         """Wait on a closed predicate over the goal's own ledger (``goal.wait_until``, S2.2).
 
@@ -452,6 +456,7 @@ class WaitLedger:
             max_wakes=max_wakes,
             predicate_digest=predicate_digest,
             settle_reply_effect_id=settle_reply_effect_id,
+            registration_cursor=registration_cursor,
         )
 
     async def _waiting_grants(self, goal_id: UUID, epoch: int) -> list[dict]:
@@ -492,6 +497,7 @@ class WaitLedger:
         predicate_digest: str | None = None,
         decision_set: tuple[UUID, int] | None = None,
         settle_reply_effect_id: UUID | None = None,
+        registration_cursor: dict[str, Any] | None = None,
     ) -> UUID | None:
         goal = await self.connection.fetchrow(
             "SELECT plan_version, label_version, label_instr, label_data, label_sens "
@@ -546,6 +552,7 @@ class WaitLedger:
                 decision_set_id=None if decision_set is None else decision_set[0],
                 decision_set_version=None if decision_set is None else decision_set[1],
                 settle_reply_effect_id=settle_reply_effect_id,
+                registration_cursor=registration_cursor,
             )
         )
 

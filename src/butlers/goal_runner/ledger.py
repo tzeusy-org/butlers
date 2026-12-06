@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from butlers.capability_broker.boundaries import BoundaryLedger
 from butlers.capability_broker.contracts import BrokerRefused, Catalog, Principal, Reason
@@ -32,8 +32,8 @@ from butlers.conditions import (
     validate,
 )
 from butlers.conditions.evaluate import combine, initial_leaves
+from butlers.conditions.predicate import SOURCE_INVITE, leaves
 from butlers.conditions.predicate import digest as predicate_digest
-from butlers.conditions.predicate import leaves
 from butlers.conditions.predicate import sources as predicate_sources
 from butlers.conditions.sql import ConnectionConditionStore
 from butlers.core.decision_sets import DecisionSet, DecisionSetLedger, DecisionSetRefused
@@ -56,6 +56,7 @@ from .contracts import (
 )
 from .delegation import DelegationRequest, child_grant
 from .own_conditions import (
+    CANCELLED,
     HORIZON,
     OwnAttendee,
     OwnEffect,
@@ -898,6 +899,7 @@ class RunnerLedger:
         )
         # Generation-owned and not derived from the envelope id, which the ledger mints.
         instance = f"goal:{principal.goal_id}:conditions:{uuid4()}"
+        armed = armed_against(predicate, attendees)
         opened = await WaitLedger(self.connection).open_conditions(
             principal.goal_id,
             epoch,
@@ -908,6 +910,7 @@ class RunnerLedger:
             max_wakes,
             instance,
             settle_reply,
+            {k: v for k, v in armed.items() if v},
         )
         if opened is None:
             raise BrokerRefused(Reason.UNAVAILABLE)
@@ -922,7 +925,7 @@ class RunnerLedger:
                 predicate=predicate,
                 grant=grant_for(str(principal.goal_id), predicate, effects, attendees),
                 goal_id=str(principal.goal_id),
-                cursors=armed_against(predicate, attendees)["cursors"],
+                cursors=armed["cursors"],
                 label=Label.from_row(
                     bounds["label_version"],
                     bounds["label_instr"],
@@ -1016,6 +1019,8 @@ class RunnerLedger:
         children = await self._end_live(principal.goal_id, "stopped", "goal_ended", depth=1)
         await self.end(principal.goal_id, principal.invocation_id, "returned", "completed")
         instance = f"goal:{principal.goal_id}:conditions:{uuid4()}"
+        # The floor is per source, not per attendee, so concurrent sync_echoes for one goal can
+        # hide a later-committed answer below it (known, recorded: bu-5ii4gj.8.1 review L1).
         # No position floor for effects: their positions are transaction-start times, not commit
         # order. An invite echo's position is its change time, so this generation is armed
         # against the echoes it already counted, and their revisions go in the registration
@@ -1692,7 +1697,8 @@ class RunnerLedger:
         if await wake._stored(fire.fire_key) is not None:
             return False
         found = await self.connection.fetchrow(
-            "SELECT goal_id, envelope_id, generation FROM switchboard.wait_generations "
+            "SELECT goal_id, envelope_id, generation, registration_cursor::text AS armed "
+            "FROM switchboard.wait_generations "
             "WHERE $1 = ANY(condition_instance_ids) ORDER BY created_at DESC LIMIT 1",
             fire.instance_id,
         )
@@ -1731,6 +1737,10 @@ class RunnerLedger:
         if len(true_leaves) != 1 or true_leaves[0].tag != "attendee_response":
             return False
         body = true_leaves[0].body
+        # The one true leaf is the accept-only leaf (answers exactly accepted and cancelled), not
+        # another attendee leaf that also happens to hold a settle-eligible echo.
+        if set(body["response_in"]) != {"accepted", CANCELLED}:
+            return False
         echo = await self.connection.fetchrow(
             "SELECT response, revision FROM switchboard.effect_echoes "
             "WHERE effect_id = $1 AND attendee_index = $2 AND goal_id = $3",
@@ -1739,6 +1749,22 @@ class RunnerLedger:
             goal["id"],
         )
         if echo is None or echo["response"] != "accepted":
+            return False
+        # Settle on the value that fired, not on whatever the echo reads now: a fire on a
+        # deletion whose admission is delayed past a restore must still wake a lead.
+        if fire.reason == "fired:registration":
+            armed = json.loads(found["armed"]).get("revisions", {})
+            fired_on = armed.get(f"{body['effect_id']}:{body['attendee_index']}")
+        else:
+            fired_on = None
+            expected = uuid5(
+                NAMESPACE_URL,
+                f"butlers:goal-event:{SOURCE_INVITE}:{body['effect_id']}:{body['attendee_index']}:"
+                f"accepted:{echo['revision']}",
+            )
+            if fire.event_id == expected:
+                fired_on = echo["revision"]
+        if fired_on != echo["revision"]:
             return False
         invocation = await self.connection.fetchval(
             "SELECT id FROM switchboard.invocations WHERE goal_id = $1 AND depth = 0 "

@@ -1076,17 +1076,19 @@ class GoalRunner:
         async with self._txn() as ledger:
             goals = await ledger.settled_watch(limit)
         complete = len(goals) < limit
+        unread: set[UUID] = set()  # goals whose read failed: their stored echoes are not current
         for goal_id in goals:
             try:
                 echoes = await self.broker.sync_echoes(goal_id)
             except BrokerRefused:
-                complete = False
+                unread.add(goal_id)
                 continue
             if echoes.unavailable:
-                complete = False
+                unread.add(goal_id)
         async with self._txn() as ledger:
             flips = await ledger.settled_flips(limit)
-        complete = complete and len(flips) < limit
+        complete = complete and not unread and len(flips) < limit
+        flips = [flip for flip in flips if flip[0] not in unread]
         return await raise_answer_changes(self.broker.pool, flips, complete=complete)
 
     async def _feed_one(
