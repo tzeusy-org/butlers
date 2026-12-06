@@ -2,54 +2,84 @@
 
 A calendar update notifies the event's existing attendees, its organizer and its rooms, none of
 which the call's arguments name. The capability broker parks the call through the calendar
-domain's pool, so this reads the domain's own projection (never the provider) and returns the
-addresses the owner is told about and the party gate later accepts. An event the projection does
-not hold yields an empty audience: only the parties the arguments name can then be reached, never
-more (fail closed).
+domain's pool, so this reads the domain's own projection (never the provider) and returns what
+the owner is told about and the party gate later accepts. The owner sees every address recorded
+here, so what is recorded is bounded and validated: a malformed address is dropped (it is then
+never authorised), and an event with more parties than fit on an approval card records no list.
+
+The result is one of
+- a sorted list of normalised addresses (possibly empty: nobody beyond the named parties),
+- ``UNREAD``: the projection could not say (no such event, several calendars match, a failed
+  read), or
+- ``TOO_MANY``: more parties than can be listed.
+The two markers authorise nothing: only the parties the arguments name can then be reached.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 # quarantine-exempt: reads the event's own recipients for the approval card, never invitation text.
 _EVENT_SQL = (
     "-- quarantine-exempt: the event's own recipients, shown to the owner, never invitation text\n"
-    "SELECT e.metadata FROM calendar_events e"
+    "SELECT e.source_id, e.metadata FROM calendar_events e"
     " JOIN calendar_sources s ON s.id = e.source_id"
     " WHERE e.origin_ref = $1 AND ($2::text IS NULL OR s.calendar_id = $2)"
     " AND e.status <> 'cancelled'"
 )
-MAX_AUDIENCE = 200
+# The longest list an approval card renders in full (the Telegram card budget is 3500 units).
+MAX_AUDIENCE = 25
+MAX_ADDRESS_CHARS = 80
+UNREAD: dict[str, str] = {"unavailable": "unread"}
+TOO_MANY: dict[str, str] = {"unavailable": "too_many"}
+_ADDRESS = re.compile(r"[^\s@<>,;\"'`\\]{1,64}@[^\s@<>,;\"'`\\]{1,255}")
 
 
 def normalize_address(value: str) -> str:
     return value.strip().lower()
 
 
-async def goal_event_audience(pool: Any, calendar_id: str | None, event_id: Any) -> list[str]:
-    """Sorted, normalised addresses of every party an update to this event reaches."""
+def valid_address(value: str) -> bool:
+    return len(value) <= MAX_ADDRESS_CHARS and _ADDRESS.fullmatch(value) is not None
+
+
+def _addresses(metadata: Any) -> set[str]:
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return set()
+    if not isinstance(metadata, dict):
+        return set()
+    found: list[Any] = [metadata.get("organizer")]
+    for key in ("attendees", "attendee_status_provenance"):
+        entries = metadata.get(key)
+        for entry in entries if isinstance(entries, list) else []:
+            found.append(entry.get("email") if isinstance(entry, dict) else None)
+    return {
+        normalize_address(item)
+        for item in found
+        if isinstance(item, str) and valid_address(normalize_address(item))
+    }
+
+
+async def goal_event_audience(
+    pool: Any, calendar_id: str | None, event_id: Any
+) -> list[str] | dict[str, str]:
+    """Every party an update to this event reaches, or the marker saying why none is recorded."""
     if not isinstance(event_id, str) or not event_id:
-        return []
-    calendar = calendar_id if isinstance(calendar_id, str) and calendar_id else None
+        return dict(UNREAD)
+    calendar = calendar_id if isinstance(calendar_id, str) and calendar_id.strip() else None
+    rows = await pool.fetch(_EVENT_SQL, event_id, calendar.strip() if calendar else None)
+    # An event on one calendar only: another source's event with the same reference is a
+    # different event, so an ambiguous match (or none) records nothing.
+    if not rows or len({row["source_id"] for row in rows}) != 1:
+        return dict(UNREAD)
     found: set[str] = set()
-    for row in await pool.fetch(_EVENT_SQL, event_id, calendar):
-        metadata = row["metadata"]
-        if isinstance(metadata, str):
-            try:
-                metadata = json.loads(metadata)
-            except ValueError:
-                continue
-        if not isinstance(metadata, dict):
-            continue
-        organizer = metadata.get("organizer")
-        if isinstance(organizer, str) and organizer.strip():
-            found.add(normalize_address(organizer))
-        for key in ("attendees", "attendee_status_provenance"):
-            entries = metadata.get(key)
-            for entry in entries if isinstance(entries, list) else []:
-                email = entry.get("email") if isinstance(entry, dict) else None
-                if isinstance(email, str) and email.strip():
-                    found.add(normalize_address(email))
-    return sorted(found)[:MAX_AUDIENCE]
+    for row in rows:
+        found |= _addresses(row["metadata"])
+    if len(found) > MAX_AUDIENCE:
+        return dict(TOO_MANY)
+    return sorted(found)

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
+import json
 import shutil
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import asyncpg
@@ -11,6 +15,7 @@ import pytest
 from butlers.modules.approvals.goal_park import GoalLineage, park_goal_effect
 from butlers.modules.approvals.lineage_facts import lineage_facts
 from butlers.modules.approvals.models import PendingAction
+from butlers.modules.calendar.goal_audience import TOO_MANY, UNREAD, goal_event_audience
 from tests.capability_broker.test_domain_gate_claim import _pool
 
 pytestmark = [
@@ -98,3 +103,141 @@ async def test_an_audience_needs_a_goal_and_an_array(broker_db_url):
                 " goal_audience) VALUES ($1, 't', '{}'::jsonb, 'pending', now(), '[]'::jsonb)",
                 uuid4(),
             )
+
+
+async def test_a_marker_is_stamped_and_shown_with_its_reason(broker_db_url):
+    async with _pool(broker_db_url) as pool:
+        effect = await _park(pool, UNREAD)
+
+        row = await _row(pool, effect)
+        assert row["goal_audience"] == UNREAD
+        assert "could not be read" in str(lineage_facts(PendingAction.from_row(row)).facts)
+        with pytest.raises(asyncpg.CheckViolationError):
+            await pool.execute(
+                "UPDATE pending_actions SET goal_audience = $2 WHERE id = $1",
+                (await _park(pool, None)),
+                {"unavailable": "anything"},
+            )
+
+
+async def test_one_update_cannot_both_approve_and_stamp(broker_db_url):
+    async with _pool(broker_db_url) as pool:
+        effect = await _park(pool, None)
+
+        with pytest.raises(asyncpg.RaiseError, match="only while the action is pending"):
+            await pool.execute(
+                "UPDATE pending_actions SET goal_audience = $2, status = 'approved' WHERE id = $1",
+                effect,
+                AUDIENCE,
+            )
+
+
+async def test_the_downgrade_is_rerunnable_and_refuses_a_recorded_audience(broker_db_url):
+    migration = importlib.import_module("butlers.modules.approvals.migrations.025_goal_audience")
+    statements: list[str] = []
+    original = migration.op
+    migration.op = SimpleNamespace(execute=statements.append)
+    try:
+        migration.downgrade()
+        migration.upgrade()
+    finally:
+        migration.op = original
+    down, drop_fn = statements[0], statements[1]
+    async with _pool(broker_db_url) as pool:
+        async with pool.acquire() as conn:
+            tx = conn.transaction()
+            await tx.start()
+            try:
+                await conn.execute(
+                    "INSERT INTO pending_actions (id, tool_name, tool_args, status, requested_at,"
+                    " goal_id, goal_invocation_id, goal_depth, goal_exposed, goal_origin,"
+                    " goal_audience) VALUES ($1, 't', '{}', 'pending', now(), $2, $3, 0, false,"
+                    " 'owner', $4)",
+                    uuid4(),
+                    uuid4(),
+                    uuid4(),
+                    AUDIENCE,
+                )
+                with pytest.raises(asyncpg.RaiseError, match="Cannot downgrade"):
+                    await conn.execute(down)
+            finally:
+                await tx.rollback()
+            tx = conn.transaction()
+            await tx.start()
+            try:
+                await conn.execute("DELETE FROM pending_actions WHERE goal_audience IS NOT NULL")
+                await conn.execute(down)
+                await conn.execute(drop_fn)
+                await conn.execute(down)  # Already downgraded: a re-run changes nothing.
+                await conn.execute(drop_fn)
+            finally:
+                await tx.rollback()
+
+
+CAL = "owner@example.test"
+START = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+
+
+async def _event(pool, key, calendar, ref, metadata, *, status="confirmed"):
+    source = await pool.fetchval(
+        "INSERT INTO calendar_sources (source_key, source_kind, lane, provider, calendar_id,"
+        " time_role) VALUES ($1, 'provider_event', 'user', 'double', $2, 'owner')"
+        " ON CONFLICT (source_key) DO UPDATE SET calendar_id = EXCLUDED.calendar_id RETURNING id",
+        key,
+        calendar,
+    )
+    await pool.execute(
+        "INSERT INTO calendar_events (source_id, origin_ref, title, timezone, starts_at, ends_at,"
+        " status, metadata, source_butler) VALUES ($1, $2, 'Coffee', 'UTC', $3, $4, $5,"
+        " $6::text::jsonb, 'relationship')",
+        source,
+        ref,
+        START,
+        START + timedelta(hours=1),
+        status,
+        json.dumps(metadata),
+    )
+
+
+async def test_the_audience_reads_the_one_calendar_the_update_names(broker_db_url):
+    async with _pool(broker_db_url) as pool:
+        ref = f"evt-{uuid4()}"
+        mine = {
+            "organizer": " Boss@Example.test ",
+            "attendees": [{"email": "A@Example.test"}],
+            "attendee_status_provenance": [
+                {"email": "a@example.test"},
+                {"email": "b@example.test"},
+            ],
+        }
+        other = {"attendees": [{"email": "leak@other.test"}]}
+        await _event(pool, f"k-{ref}", f"{ref}-mine@example.test", ref, mine)
+        await _event(pool, f"o-{ref}", f"{ref}-other@example.test", ref, other)
+        await _event(
+            pool,
+            f"c-{ref}",
+            f"{ref}-mine@example.test",
+            ref,
+            {"attendees": [{"email": "cancelled@example.test"}]},
+            status="cancelled",
+        )
+
+        named = await goal_event_audience(pool, f"{ref}-mine@example.test", ref)
+        assert named == ["a@example.test", "b@example.test", "boss@example.test"]
+        # Without a calendar two sources hold this reference: nothing is recorded.
+        assert await goal_event_audience(pool, None, ref) == UNREAD
+        assert await goal_event_audience(pool, f"{ref}-none@example.test", ref) == UNREAD
+
+
+async def test_a_cancelled_only_event_and_an_oversized_one_record_no_list(broker_db_url):
+    async with _pool(broker_db_url) as pool:
+        ref = f"evt-{uuid4()}"
+        await _event(
+            pool, f"k-{ref}", f"{ref}@example.test", ref, {"attendees": []}, status="cancelled"
+        )
+        assert await goal_event_audience(pool, f"{ref}@example.test", ref) == UNREAD
+
+        big = f"evt-{uuid4()}"
+        crowd = {"attendees": [{"email": f"p{i}@example.test"} for i in range(40)]}
+        await _event(pool, f"k-{big}", f"{big}@example.test", big, crowd)
+        assert await goal_event_audience(pool, f"{big}@example.test", big) == TOO_MANY

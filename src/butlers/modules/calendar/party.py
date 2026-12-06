@@ -16,7 +16,7 @@ from butlers.modules.approvals.execution_context import (
     goal_stored_args_match,
 )
 from butlers.modules.approvals.goal_claim import claim_goal_approval
-from butlers.modules.approvals.models import parse_goal_audience
+from butlers.modules.approvals.models import audience_addresses
 from butlers.modules.calendar.goal_audience import normalize_address
 from butlers.modules.calendar_approval import (
     bind_calendar_approval_calendar,
@@ -56,7 +56,7 @@ def _approved_parties(stored_args: Any, row: Any) -> set[str]:
         item for item in (named if isinstance(named, list) else []) if isinstance(item, str)
     }
     if row["approval_rule_id"] is None and not str(row["decided_by"] or "").startswith("rule:"):
-        approved.update(parse_goal_audience(row["goal_audience"]) or [])
+        approved.update(audience_addresses(row["goal_audience"]))
     return {normalize_address(item) for item in approved}
 
 

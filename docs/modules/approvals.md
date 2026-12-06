@@ -158,12 +158,13 @@ unknown (an unexposed lineage, or a row that recorded none); it never comes from
 the call arguments.
 
 A parked goal calendar update also records `goal_audience` (migration `approvals_025`): the
-normalised addresses (existing attendees, organizer, rooms) the update reaches beyond those its
-arguments name, read at park time from the calendar projection. NULL means none recorded; `[]`
-means the event had no one else. It is write-once and only while the action is pending (a
-trigger enforces both), is shown as "Also reaches" in `lineage_facts`, and lets the calendar party
-gate accept those parties for an owner-decided approval only; a standing-rule approval never
-covers it.
+validated, normalised addresses (existing attendees, organizer, rooms; at most 25) the update
+reaches, read at park time from the calendar projection for the one calendar the call names.
+NULL means none recorded; `[]` means the event had no one else; an `{"unavailable": "unread" |
+"too_many"}` marker means no list could be recorded and only the named parties can be reached. It
+is write-once and only while the action is pending before and after the update (a trigger enforces
+both), is shown in full as "Also reaches" in `lineage_facts`, and lets the calendar party gate
+accept those parties for an owner-decided approval only; a standing-rule approval never covers it.
 
 Both owner surfaces show the same lineage lines, built once by `lineage_facts` from that park record: the
 Telegram card ("Parked by a goal") and the dashboard approval detail (`goal.facts` on

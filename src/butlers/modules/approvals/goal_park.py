@@ -86,7 +86,10 @@ def _exposed_eligible(
 
 
 async def _set_lineage(
-    connection, lineage: GoalLineage, rule_possible: bool, audience: list[str] | None
+    connection,
+    lineage: GoalLineage,
+    rule_possible: bool,
+    audience: list[str] | dict[str, str] | None,
 ) -> None:
     await connection.execute(
         "UPDATE pending_actions SET goal_id = $2, goal_invocation_id = $3, goal_depth = $4, "
@@ -115,7 +118,7 @@ async def park_goal_effect(
     recipient_args: tuple[str, ...] = (),
     safety_args: tuple[str, ...] = (),
     origin_butler: str,
-    audience: list[str] | None = None,
+    audience: list[str] | dict[str, str] | None = None,
 ) -> GoalParkOutcome:
     """Park (or rule-approve) one goal effect with its lineage, atomically."""
     now = datetime.now(UTC)

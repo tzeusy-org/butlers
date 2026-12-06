@@ -10,6 +10,7 @@ until the M6 switch.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -26,6 +27,8 @@ from butlers.modules.approvals.goal_park import (
 )
 
 from .contracts import BrokerRefused, Reason, Reservation
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,20 +165,25 @@ def _action_ids(approval_refs: list[str]) -> list[UUID]:
     return action_ids
 
 
-async def _update_audience(pool: Any, identity: str, args: dict[str, Any]) -> list[str] | None:
+async def _update_audience(
+    pool: Any, identity: str, args: dict[str, Any]
+) -> list[str] | dict[str, str] | None:
     """The parties a calendar update reaches beyond those it names, or ``None`` for any other call.
 
     Read from the calendar domain's own projection at park time and recorded on the parked action,
-    so the owner sees it and the domain's party gate accepts exactly those parties (D13).
+    so the owner sees it and the domain's party gate accepts exactly those parties (D13). A read
+    that fails records the ``unread`` marker, which authorises nothing beyond the named parties.
+    This pool's role needs SELECT on ``calendar_events`` and ``calendar_sources``.
     """
     if identity != "calendar__calendar_update_event":
         return None
-    from butlers.modules.calendar.goal_audience import goal_event_audience
+    from butlers.modules.calendar.goal_audience import UNREAD, goal_event_audience
 
     try:
         return await goal_event_audience(pool, args.get("calendar_id"), args.get("event_id"))
-    except Exception:  # noqa: BLE001 - an unreadable audience is an empty one: only named parties
-        return []
+    except Exception:  # noqa: BLE001 - an unreadable audience authorises nothing extra
+        logger.warning("goal calendar audience could not be read at park", exc_info=True)
+        return dict(UNREAD)
 
 
 class ApprovalsParking:

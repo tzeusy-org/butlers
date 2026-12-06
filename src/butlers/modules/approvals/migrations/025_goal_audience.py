@@ -10,7 +10,8 @@ rooms, none of which the arguments name. At park time the broker reads that audi
 calendar domain's own projection and stamps it here, so the owner sees it and the calendar's party
 gate can accept exactly those parties at dispatch.
 
-``goal_audience`` is a JSON array of normalised addresses, NULL for any action that records none.
+``goal_audience`` is a JSON array of normalised addresses, or an ``{"unavailable": ...}`` marker
+(``unread`` or ``too_many``) saying why no list exists, and NULL for any action that records none.
 It is write-once, and only while the action is still pending: a trigger refuses to change a
 recorded audience, and refuses to record one on a decided action, so nothing the runtime does after
 the owner decides can widen it. It is never part of ``tool_args`` (the broker's arguments digest
@@ -42,7 +43,13 @@ def upgrade() -> None:
                 ALTER TABLE pending_actions
                     ADD CONSTRAINT pending_actions_goal_audience_check CHECK (
                         goal_audience IS NULL
-                        OR (goal_id IS NOT NULL AND jsonb_typeof(goal_audience) = 'array')
+                        OR (
+                            goal_id IS NOT NULL
+                            AND (
+                                jsonb_typeof(goal_audience) = 'array'
+                                OR goal_audience ->> 'unavailable' IN ('unread', 'too_many')
+                            )
+                        )
                     );
             END IF;
         END $$;
@@ -59,7 +66,7 @@ def upgrade() -> None:
                 IF OLD.goal_audience IS NOT NULL THEN
                     RAISE EXCEPTION 'goal_audience is write-once';
                 END IF;
-                IF OLD.status <> 'pending' THEN
+                IF OLD.status <> 'pending' OR NEW.status <> 'pending' THEN
                     RAISE EXCEPTION 'goal_audience is recorded only while the action is pending';
                 END IF;
             END IF;
@@ -91,9 +98,15 @@ def downgrade() -> None:
         DO $$
         BEGIN
             IF to_regclass('pending_actions') IS NOT NULL THEN
-                IF EXISTS (SELECT 1 FROM pending_actions WHERE goal_audience IS NOT NULL) THEN
-                    RAISE EXCEPTION
-                        'Cannot downgrade approvals_025 while goal audiences are recorded';
+                IF EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = current_schema()
+                       AND table_name = 'pending_actions' AND column_name = 'goal_audience'
+                ) THEN
+                    IF EXISTS (SELECT 1 FROM pending_actions WHERE goal_audience IS NOT NULL) THEN
+                        RAISE EXCEPTION
+                            'Cannot downgrade approvals_025 while goal audiences are recorded';
+                    END IF;
                 END IF;
                 DROP TRIGGER IF EXISTS trg_pending_action_goal_audience ON pending_actions;
                 ALTER TABLE pending_actions

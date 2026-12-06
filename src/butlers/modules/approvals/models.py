@@ -139,7 +139,7 @@ class PendingAction:
     goal_rule_possible: bool | None = None
     # The full audience a goal calendar update reaches (existing attendees, organizer, rooms),
     # stamped at park time by the broker (approvals_025). NULL: none recorded.
-    goal_audience: list[str] | None = None
+    goal_audience: list[str] | dict[str, str] | None = None
     # Producer-chosen semantic key. ``external_mcp:<proposal_id>`` marks an
     # outside proposal, which the approve paths exempt from autonomy history,
     # promotion and rule creation (REQ-module-approvals-010). Read-side only.
@@ -241,16 +241,31 @@ class PendingAction:
         )
 
 
-def parse_goal_audience(value: Any) -> list[str] | None:
-    """The recorded audience (jsonb array of addresses), or ``None`` when none is recorded."""
+_AUDIENCE_MARKERS = ("unread", "too_many")
+
+
+def parse_goal_audience(value: Any) -> list[str] | dict[str, str] | None:
+    """The recorded audience: a list of addresses, an ``unavailable`` marker, or ``None``.
+
+    ``None`` is a row that recorded nothing (or one that fails the shape check). A marker records
+    why no list exists; it authorises no one.
+    """
     if isinstance(value, str):
         try:
             value = json.loads(value)
         except ValueError:
             return None
-    if not isinstance(value, list):
-        return None
-    return [item for item in value if isinstance(item, str)]
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, str)]
+    if isinstance(value, dict) and value.get("unavailable") in _AUDIENCE_MARKERS:
+        return {"unavailable": value["unavailable"]}
+    return None
+
+
+def audience_addresses(value: Any) -> list[str]:
+    """The addresses a recorded audience authorises: its list, never a marker's nothing."""
+    parsed = parse_goal_audience(value)
+    return parsed if isinstance(parsed, list) else []
 
 
 @dataclass
