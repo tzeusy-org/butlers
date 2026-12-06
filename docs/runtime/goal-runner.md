@@ -606,8 +606,15 @@ the other leaves do not.
   the approved card showed with the live envelope's own, under the goal lock. A different digest,
   or one for an effect with no live wait, refuses `stale` and decides nothing; the same digest is
   recorded on the receipt item and is the tap; none still approves the effect but records no
-  digest, so the wait stays held. A rejection cancels the envelope and its unlaunched wake
-  intents. Rearm under an unchanged digest needs no new tap; any widening is a new envelope.
+  digest, so the wait stays held. A decision-set approval records no envelope digest either, so a
+  timer wait the set's effect carried stays held (fail-closed). Rearm under an unchanged digest needs no new tap; any widening is a new envelope.
+- Rejecting the effect (a single decision or an item of a decision set, one shared helper
+  `OwnerDecisionLedger.end_timer_wait`) ends the wait in the receipt's transaction: its unlaunched
+  wake intents are cancelled with reason `rejected` (sw_093 widens the vocabulary), and a goal still
+  waiting on the open envelope is woken once with the reason `approval:rejected`, so it replans
+  knowing the owner declined and is never stranded in `waiting`. A goal not waiting on it has the
+  envelope cancelled instead. A set decision wakes after the set is marked decided, because the new
+  lead epoch supersedes any set still open at an earlier one.
 - Not yet: the card that shows the envelope and supplies the digest, and the supersede that stales
   an already-sent card (T2b, the domain's delivery layer). Until then nothing supplies a shown
   digest, so a timer wait registers and never wakes. This is the fail-closed state.

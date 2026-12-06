@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
@@ -295,6 +296,40 @@ class WakeAdmission:
         if not await self._tapped(goal_id, envelope_id):
             return WakeResult("held", "awaiting_owner_approval", goal_id)
         return await self._admit(fire, goal, envelope, wake_generation)
+
+    async def admit_rejection(self, goal_id: UUID, envelope_id: UUID) -> WakeResult | None:
+        """Wake a waiting goal because the owner rejected the action its wait rode on.
+
+        The one wake carries the reason ``approval:rejected`` so the successor lead replans knowing
+        the owner declined. It is not a timer fire, so the tap does not gate it. ``None`` when the
+        goal is not waiting on this open envelope (nothing to wake).
+        """
+        goal = await self.connection.fetchrow(
+            "SELECT id, status FROM switchboard.goals WHERE id = $1 FOR UPDATE", goal_id
+        )
+        envelope = await self.connection.fetchrow(
+            "SELECT *, now() >= deadline AS past_deadline FROM switchboard.wait_envelopes "
+            "WHERE goal_id = $1 AND id = $2 FOR UPDATE",
+            goal_id,
+            envelope_id,
+        )
+        if goal is None or envelope is None:
+            return None
+        if goal["status"] != "waiting" or envelope["state"] != "open":
+            return None
+        key = f"rejected:{envelope_id}:{envelope['generation']}"
+        fire = FireIntent(
+            fire_key=uuid5(NAMESPACE_OID, key),
+            instance_id=f"rejected:{envelope_id}",
+            generation=envelope["generation"],
+            event_id=uuid5(NAMESPACE_OID, f"event:{key}"),
+            reason="approval:rejected",
+            fired_at=datetime.now(UTC),
+            snapshot_generation=0,
+            cursors={},
+            label=Label.owner(),
+        )
+        return await self._admit(fire, goal, envelope, envelope["generation"])
 
     async def _tapped(self, goal_id: UUID, envelope_id: UUID) -> bool:
         """Whether the envelope needs no owner tap, or the owner approved exactly its digest."""

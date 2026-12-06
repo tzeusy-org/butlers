@@ -50,6 +50,7 @@ from butlers.core.capability_json import (
     parse_json_object,
 )
 from butlers.core.decision_sets import DecisionSetItem, DecisionSetLedger
+from butlers.core.goal_wake import WakeAdmission
 
 from .contracts import BrokerRefused, Reason
 
@@ -240,22 +241,32 @@ class OwnerDecisionLedger:
             effect_id,
         )
 
-    async def cancel_envelope(self, goal_id: UUID, envelope_id: UUID) -> None:
-        """The owner rejected the effect that carried the wait: it never wakes the goal."""
+    async def end_timer_wait(self, goal_id: UUID, effect_id: UUID) -> None:
+        """The owner rejected the effect a timer wait rode on: the wait ends, the goal replans.
+
+        Unlaunched wake intents are cancelled (``rejected``). A goal still waiting on the open
+        envelope is woken once with the reason ``approval:rejected``, so it is never stranded in
+        ``waiting``; otherwise the envelope is cancelled so no later fire can wake it.
+        """
+        envelope = await self.live_envelope(goal_id, effect_id)
+        if envelope is None:
+            return
         await self.connection.execute(
             "UPDATE switchboard.wake_intents SET state = 'cancelled', "
-            "cancelled_reason = 'stopped', claimed_by = NULL, claim_expires_at = NULL, "
+            "cancelled_reason = 'rejected', claimed_by = NULL, claim_expires_at = NULL, "
             "updated_at = now() WHERE goal_id = $1 AND envelope_id = $2 "
             "AND state IN ('pending','failed','claimed')",
             goal_id,
-            envelope_id,
+            envelope["id"],
         )
-        await self.connection.execute(
-            "UPDATE switchboard.wait_envelopes SET state = 'cancelled', updated_at = now() "
-            "WHERE goal_id = $1 AND id = $2 AND state IN ('open', 'fired')",
-            goal_id,
-            envelope_id,
-        )
+        woken = await WakeAdmission(self.connection).admit_rejection(goal_id, envelope["id"])
+        if woken is None or woken.state != "admitted":
+            await self.connection.execute(
+                "UPDATE switchboard.wait_envelopes SET state = 'cancelled', updated_at = now() "
+                "WHERE goal_id = $1 AND id = $2 AND state IN ('open', 'fired')",
+                goal_id,
+                envelope["id"],
+            )
 
     async def effect_status(self, goal_id: UUID, effect_id: UUID) -> str | None:
         return await self.connection.fetchval(
@@ -389,8 +400,8 @@ class OwnerDecisions:
             decision,
             [(effect_id, effect["approval_ref"], effect["args_digest"], outcome, tap)],
         )
-        if decision == "reject" and envelope is not None:
-            await receipts.cancel_envelope(goal_id, envelope["id"])
+        if decision == "reject":
+            await receipts.end_timer_wait(goal_id, effect_id)
         await self._transition(ledger, goal_id, effect, outcome)
         return _Decided(
             goal_id,
@@ -681,4 +692,9 @@ class DecisionSetResolver:
             set_id,
             version,
         )
+        # After the set is decided: waking the goal opens a lead epoch, which supersedes any set
+        # still open at an earlier one.
+        for item, outcome in planned:
+            if outcome == "rejected":
+                await receipts.end_timer_wait(goal_id, item.effect_id)
         return receipt, decided

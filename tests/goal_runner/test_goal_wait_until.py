@@ -18,12 +18,14 @@ import pytest
 
 from butlers.capability_broker.contracts import Reason
 from butlers.capability_broker.owner_decisions import (
+    DecisionSetResolver,
     OwnerContext,
     OwnerDecisionRefused,
     OwnerDecisions,
 )
 from butlers.conditions import ConditionEvaluator, ConditionEvent
 from butlers.conditions.sql import PostgresConditionStore, intent_from_row
+from butlers.core.decision_sets import DecisionSetLedger
 from butlers.core.goal_admission import decode_grants, encode_grants, intersect
 from butlers.core.wait_approval import envelope_digest
 from tests.capability_broker.test_broker_ledger import NOTIFY, SEND, TO_OWNER
@@ -606,15 +608,60 @@ async def test_a_shown_envelope_for_an_effect_with_no_live_wait_is_stale(broker_
         assert caught.value.reason == "stale"
 
 
-async def test_rejecting_the_effect_cancels_the_wait_it_carried(broker_db_url):
+async def reject_wakes(h, goal: UUID, envelope_id: UUID) -> None:
+    """The owner's rejection ended the wait and woke the goal once, with nothing else pending."""
+    assert await h.goal_status(goal) == "admitted"
+    assert (await envelope(h, goal))["state"] == "fired"
+    intents = await h.w.owner.fetch(
+        "SELECT state, cancelled_reason FROM switchboard.wake_intents WHERE goal_id = $1 "
+        "AND envelope_id = $2",
+        goal,
+        envelope_id,
+    )
+    assert [r["state"] for r in intents] == ["pending"]
+    reason = await h.w.owner.fetchval(
+        "SELECT input_kind FROM switchboard.goal_inbox WHERE goal_id = $1 AND envelope_id = $2",
+        goal,
+        envelope_id,
+    )
+    assert reason == "condition_fire"
+
+
+async def test_rejecting_the_effect_ends_the_wait_and_wakes_the_goal(broker_db_url):
     async with harness(broker_db_url) as h:
         goal, lead, effect = await parked(h)
         env = await tap_wait(h, goal, lead, effect)
         fire = await clock_fire(h, env)
+        assert await h.goal_status(goal) == "waiting"
 
         rejected = await OwnerDecisions(h.w.broker, live=True).reject(goal, effect, OWNER_CTX)
 
         assert rejected.outcome == "rejected"
-        assert (await envelope(h, goal))["state"] == "cancelled"
-        refused = await h.runner.admit_wake(fire)
-        assert refused.state == "not_admitted" and refused.reason == "envelope_not_open"
+        await reject_wakes(h, goal, env["id"])
+        # The timer fire that was already pending can no longer wake it a second time.
+        late = await h.runner.admit_wake(fire)
+        assert late.state == "not_admitted" and late.reason == "goal_not_waiting"
+
+
+async def test_a_set_rejection_ends_the_wait_the_same_way(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        args = {"entity_id": str(uuid4()), "message": "Another", "channel": "telegram"}
+        other = await h.w.broker.call(goal, lead.token, NOTIFY.identity, args)
+        async with h.w.owner.acquire() as connection, connection.transaction():
+            proposed = await DecisionSetLedger(connection).create(
+                goal, lead.invocation_id, [effect, other.effect_id], {NOTIFY.identity: False}
+            )
+        env = await tap_wait(h, goal, lead, effect)
+
+        decided = await DecisionSetResolver(OwnerDecisions(h.w.broker, live=True)).decide(
+            proposed.set_id,
+            proposed.version,
+            {item.effect_id: item.item_digest for item in proposed.items},
+            {},
+            "reject",
+            OWNER_CTX,
+        )
+
+        assert [o.status for o in decided.outcomes] == ["rejected", "rejected"]
+        await reject_wakes(h, goal, env["id"])
