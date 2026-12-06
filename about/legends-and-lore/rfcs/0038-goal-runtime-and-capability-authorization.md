@@ -1737,7 +1737,6 @@ hard-cutover gates or alter the private-custody boundary.
 | 2026-11-22T13:17Z, `bu-6qaju2.6` (`d20-live-link-sanitising` = C, `d20-live-search-trigger` = A, `d20-exact-text-read` = B) | Every citation link keeps its full recorded address, cached or live, with its destination host shown beside each live link. An exposed goal may mark a search "ask the owner for live"; the owner approves each one, single-use and pinned to the exact question, and a declined, expired or Stopped request runs nothing with no cached fallback. The owner waived the exact-text read and the separate queue approval for this amendment only. | D20 Amendment 1 is adopted through independent conformance review. Adds `REQ-capability-authorization-025`; probes share the D20 caps with no new spend; approval expiry is the existing 48-hour goal-approval lifetime; citation handles go inert after Stop. |
 | 2026-11-29, owner in the live coordinator session (`bu-5ii4gj.8.1`) | Asked "can an RSVP to the goal's own invite wake or settle the goal?" and answered yes (wake+settle): a closed-enum RSVP on the goal's own invite may wake the goal (exposed) and settle it deterministically on accept. | S4 gains the `attendee_response` leaf and the settle marker; the echo is a trusted third-party-valued source, closed-enum only, exposed on wake. Conforming text under the recorded decision (owner rule, 2026-10-21); nothing is live before `bu-dhloi1.305` PR5. |
 
-
 ## Proposed shared switch and M7 interfaces (2026-10-24)
 
 **Exact-text review carrier: bu-dhloi1.19; adoption pending.** This section and

@@ -9,4 +9,5 @@
 - [ ] 2.3 S3 the settle resolve on accept with no model launch, the exposed wake on decline, tentative-by-predicate, deadline and cancelled, and the owner-visible condition when an accepted response later flips.
 - [ ] 2.3a RFC 0038 S4 conforming amendment and decision-log row (this change).
 - [ ] 2.4 S4 (optional, not specified) runner-up holds through `calendar_time_ask_slots`.
+- [ ] 2.4a Wiring prerequisites, owned by the goal-runner go-live (bu-dhloi1.305 PR5): `INVITE_ATTENDEE_REF_KEY` must be provisioned in the shared credential store, and one `InviteKey` must be passed to both `Broker(invite_key=)` and `ApprovalsParking(invite_key=)` at the wiring site. Until then the feature fails closed.
 - [ ] 2.5 Not here: the live flip of `WAIT_UNTIL_LIVE` and the feed in the sweep (bu-dhloi1.305 PR5).

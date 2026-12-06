@@ -59,7 +59,7 @@ ID: REQ-calendar-invite-await-002
 Source: bu-5ii4gj.8.1 (Invite-and-await)
 Scope: v1-mandatory
 
-The calendar domain SHALL answer, read-only and ids-and-enums-only, the current state of each
+The calendar domain SHALL answer, read-only and ids-and-enums-only (plus the event's end instant), the current state of each
 recorded attendee ref of a goal's effect, matching the projected event's attendees by recomputing
 the keyed ref, never by `attendee_index` (the provider does not keep attendee order stable). The
 answer for a ref SHALL be one of `accepted`, `declined`, `tentative` (only when the provider sent it
@@ -355,7 +355,7 @@ Scope: v1-mandatory
 Stop SHALL cancel the wait envelope and the goal's condition instance in one transaction, as it
 does for every wait, and a stopped goal SHALL ignore a later echo. No echo, record row, label, log
 line, outcome or owner condition of this capability SHALL contain an attendee's address, display
-name, comment or any other third-party text; they carry ids, enum values and revisions only.
+name, comment or any other third-party text; they carry ids, enum values, revisions and the event's end instant only.
 
 #### Scenario: Stop leaves nothing to fire
 
