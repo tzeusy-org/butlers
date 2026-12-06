@@ -122,9 +122,9 @@ def test_the_interpreter_constant_matches_the_daemon_images_sealed_venv() -> Non
     from butlers.core.qa.investigator_job import DAEMON_VENV, INVESTIGATOR_PYTHON
 
     dockerfile = (Path(__file__).resolve().parents[3] / "Dockerfile").read_text()
-    # The production stage copies the venv the production-install stage built at this path.
+    # The production stage copies the dependency venv built at this path, then seals it.
     assert f"--environment {DAEMON_VENV} " in dockerfile
-    assert f"COPY --from=production-install {DAEMON_VENV} {DAEMON_VENV}" in dockerfile
+    assert f"COPY --from=production-dependencies {DAEMON_VENV} {DAEMON_VENV}" in dockerfile
     assert INVESTIGATOR_PYTHON == f"{DAEMON_VENV}/bin/python"
 
 

@@ -92,7 +92,7 @@ def _env(name: str, value: str) -> dict[str, str]:
 #: CNI programs a NetworkPolicy after the pod starts, so the real command runs only once the
 #: cluster's own API server has been refused several times in a row. ``exec`` keeps PID 1.
 EGRESS_GATE_MODULE = "butlers.core.qa.egress_gate"
-#: The daemon image installs butlers only into this sealed venv (Dockerfile ``production-install``
+#: The daemon image installs butlers only into this sealed venv (Dockerfile ``production``
 #: ``--environment /app/.venv``), and the Job pins PATH to the base interpreter first, so the gate
 #: and the probe must name the venv interpreter by absolute path. A test pins it to the Dockerfile.
 DAEMON_VENV = "/app/.venv"

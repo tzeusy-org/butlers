@@ -24,10 +24,9 @@ RUN --network=none --mount=from=go-artifacts,source=.,target=/opt/go-artifacts,r
     && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -buildvcs=false \
     -ldflags="-s -w" -o /out/whatsapp-bridge ./cmd/bridge
 
-# --- Shared application source (no installed environment yet) ----------------
-FROM ${BUTLERS_BASE_IMAGE} AS application-source
+# --- Checked runtime root (no project files yet) -----------------------------
+FROM ${BUTLERS_BASE_IMAGE} AS runtime-root
 ARG BUTLERS_BASE_IMAGE
-ARG EXTRAS=""
 WORKDIR /app
 
 RUN --network=none /usr/local/bin/python - <<'PYBASE'
@@ -42,8 +41,52 @@ if (sys.version_info[:3], platform.system(), platform.machine(), platform.libc_v
 PYBASE
 RUN --network=none test "$(uv --version)" = "uv 0.12.22 (x86_64-unknown-linux-gnu)"
 
-# libportaudio2 for selected live-listener is part of the immutable base, never
-# an app/startup apt download. Both targets install exactly EXTRAS below.
+# --- Dependency environments: lock inputs only, never application source ------
+# Nothing here reads src/, roster/ or the rest of the checkout, so an ordinary
+# commit reuses these stages from the build cache and the final images carry the
+# same dependency layer digest: the registry and every node already hold it.
+FROM runtime-root AS dependency-inputs
+ARG EXTRAS=""
+COPY pyproject.toml uv.lock ./
+COPY scripts/runtime_clis/python_entrypoint.py /opt/butlers-build/python_entrypoint.py
+COPY --from=python-artifacts / /opt/python-artifacts/
+ENV UV_OFFLINE=1 \
+    UV_NO_INDEX=1 \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_FIND_LINKS=/opt/python-artifacts/wheelhouse \
+    UV_CACHE_DIR=/opt/python-artifacts/uv-cache
+
+FROM dependency-inputs AS production-dependencies
+RUN --network=none <<'INSTALL'
+set -efu
+set --
+for extra in $EXTRAS; do set -- "$@" --extra "$extra"; done
+/usr/local/bin/python -I /opt/butlers-build/python_entrypoint.py verify-build \
+  --artifacts /opt/python-artifacts --project /app --profile production "$@"
+uv sync --frozen --offline --no-dev --no-install-project "$@"
+INSTALL
+
+FROM dependency-inputs AS development-dependencies
+RUN --network=none <<'INSTALL'
+set -efu
+set --
+for extra in $EXTRAS; do set -- "$@" --extra "$extra"; done
+/usr/local/bin/python -I /opt/butlers-build/python_entrypoint.py verify-build \
+  --artifacts /opt/python-artifacts --project /app --profile development "$@"
+uv sync --frozen --offline --dev --no-install-project "$@"
+INSTALL
+
+# Final images retain source and the real environment, not wheels/cache/build
+# constraints. Editable /app/src supports mounted development source changes.
+# Layer order matters: the dependency venv sits directly on the checked root, so
+# its layer is identical across commits; source and the editable project install
+# follow as small per-commit layers. The project install mounts the same named
+# python-artifacts context the dependency stage verified (read-write so uv's cache
+# writes are discarded, never committed to the image).
+
+FROM runtime-root AS development
+ARG EXTRAS=""
+COPY --from=development-dependencies /app/.venv /app/.venv
 COPY --from=go-builder /out/whatsapp-bridge /usr/local/bin/whatsapp-bridge
 COPY pyproject.toml uv.lock ./
 COPY src/ src/
@@ -53,58 +96,48 @@ COPY scripts/ scripts/
 COPY roster/ roster/
 COPY pricing.toml pricing.toml
 COPY model_catalog_defaults.toml model_catalog_defaults.toml
-
-# --- Complete, verified offline installation inputs -------------------------
-FROM application-source AS installation-inputs
-COPY --from=python-artifacts / /opt/python-artifacts/
-ENV UV_OFFLINE=1 \
-    UV_NO_INDEX=1 \
-    UV_PYTHON_DOWNLOADS=never \
-    UV_FIND_LINKS=/opt/python-artifacts/wheelhouse \
-    UV_CACHE_DIR=/opt/python-artifacts/uv-cache
-
-FROM installation-inputs AS production-install
-RUN --network=none <<'INSTALL'
+RUN --network=none --mount=type=bind,from=python-artifacts,target=/opt/python-artifacts,rw <<'INSTALL'
 set -efu
 set --
 for extra in $EXTRAS; do set -- "$@" --extra "$extra"; done
-/usr/local/bin/python -I scripts/runtime_clis/python_entrypoint.py verify-build \
-  --artifacts /opt/python-artifacts --project /app --profile production "$@"
-uv sync --frozen --offline --no-dev "$@"
-mkdir -p /usr/local/share/butlers
-/usr/local/bin/python -I scripts/runtime_clis/python_environment.py seal \
-  --environment /app/.venv --project /app \
-  --manifest /usr/local/share/butlers/python-environment.json "$@"
-INSTALL
-
-FROM installation-inputs AS development-install
-RUN --network=none <<'INSTALL'
-set -efu
-set --
-for extra in $EXTRAS; do set -- "$@" --extra "$extra"; done
-/usr/local/bin/python -I scripts/runtime_clis/python_entrypoint.py verify-build \
-  --artifacts /opt/python-artifacts --project /app --profile development "$@"
+export UV_OFFLINE=1 UV_NO_INDEX=1 UV_PYTHON_DOWNLOADS=never \
+  UV_FIND_LINKS=/opt/python-artifacts/wheelhouse UV_CACHE_DIR=/opt/python-artifacts/uv-cache
 uv sync --frozen --offline --dev "$@"
 mkdir -p /usr/local/share/butlers
 /usr/local/bin/python -I scripts/runtime_clis/python_environment.py seal \
   --environment /app/.venv --project /app --group dev \
   --manifest /usr/local/share/butlers/python-environment.json "$@"
 INSTALL
-
-# Final images retain source and the real environment, not wheels/cache/build
-# constraints. Editable /app/src supports mounted development source changes.
-FROM application-source AS development
-COPY --from=development-install /app/.venv /app/.venv
-COPY --from=development-install /usr/local/share/butlers/python-environment.json /usr/local/share/butlers/python-environment.json
 ARG GIT_SHA="unknown"
 ENV GIT_SHA=${GIT_SHA}
 ENTRYPOINT ["/usr/local/bin/python", "-I", "/app/scripts/runtime_clis/python_entrypoint.py", "butlers"]
 CMD ["run", "--config", "/etc/butler"]
 
 # The ordinary default target remains production, with no dev group installed.
-FROM application-source AS production
-COPY --from=production-install /app/.venv /app/.venv
-COPY --from=production-install /usr/local/share/butlers/python-environment.json /usr/local/share/butlers/python-environment.json
+FROM runtime-root AS production
+ARG EXTRAS=""
+COPY --from=production-dependencies /app/.venv /app/.venv
+COPY --from=go-builder /out/whatsapp-bridge /usr/local/bin/whatsapp-bridge
+COPY pyproject.toml uv.lock ./
+COPY src/ src/
+COPY alembic/alembic.ini alembic.ini
+COPY alembic/ alembic/
+COPY scripts/ scripts/
+COPY roster/ roster/
+COPY pricing.toml pricing.toml
+COPY model_catalog_defaults.toml model_catalog_defaults.toml
+RUN --network=none --mount=type=bind,from=python-artifacts,target=/opt/python-artifacts,rw <<'INSTALL'
+set -efu
+set --
+for extra in $EXTRAS; do set -- "$@" --extra "$extra"; done
+export UV_OFFLINE=1 UV_NO_INDEX=1 UV_PYTHON_DOWNLOADS=never \
+  UV_FIND_LINKS=/opt/python-artifacts/wheelhouse UV_CACHE_DIR=/opt/python-artifacts/uv-cache
+uv sync --frozen --offline --no-dev "$@"
+mkdir -p /usr/local/share/butlers
+/usr/local/bin/python -I scripts/runtime_clis/python_environment.py seal \
+  --environment /app/.venv --project /app \
+  --manifest /usr/local/share/butlers/python-environment.json "$@"
+INSTALL
 ARG GIT_SHA="unknown"
 ENV GIT_SHA=${GIT_SHA}
 ENTRYPOINT ["/usr/local/bin/python", "-I", "/app/scripts/runtime_clis/python_entrypoint.py", "butlers"]
