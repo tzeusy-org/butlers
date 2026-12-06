@@ -829,9 +829,16 @@ replaces the spawner-derived context:
   action; a tool without the gate (calendar) relies on the broker's single
   dispatch (`begin_approved`) and on its handler judging the stored action by the
   wire digest (`goal_stored_args_match`), never by its own default-filled
-  arguments. A goal-approved calendar mutation therefore runs when every party
-  is the owner, and otherwise raises `approval_unavailable` (recorded `failed`,
-  never parked again or reported committed);
+  arguments. A goal-approved calendar mutation runs once when the stored action is
+  `approved`, for that tool, and digests to the wire digest, and the owner's
+  approval covers every party the call reaches: owner parties, or non-owner
+  attendees the approved arguments name (so the committed invite records exactly
+  those attendees). A non-owner the call would reach without the arguments
+  naming it, such as an existing attendee of an updated event, is refused. The
+  calendar claims the approved action with the gate's atomic UPDATE
+  (`goal_claim`), so a duplicate dispatch is refused without touching the first
+  run's mutation record. Every refusal raises `approval_unavailable` (recorded
+  `failed`, never parked again or reported committed);
 - the domain approval gate runs such a call once instead of parking it again.
   It requires the domain's own action to be `approved`, unsettled, for this
   goal and tool, and to store arguments that digest to the call's

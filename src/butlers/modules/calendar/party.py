@@ -15,6 +15,7 @@ from butlers.modules.approvals.execution_context import (
     get_approval_execution_context,
     goal_stored_args_match,
 )
+from butlers.modules.approvals.goal_claim import claim_goal_approval
 from butlers.modules.calendar_approval import (
     bind_calendar_approval_calendar,
     calendar_approval_args,
@@ -38,6 +39,22 @@ async def calendar_party_binding(module: Any, calendar_id: str) -> dict[str, str
         "account_entity_id": entity_id,
         "calendar_id": calendar_id,
     }
+
+
+async def _approval_names_every_party(pool: Any, attendees: list[str], stored_args: Any) -> bool:
+    """Every non-owner party this call reaches is an attendee the approved arguments name."""
+    named = stored_args.get("attendees") if isinstance(stored_args, dict) else None
+    named_set = {
+        item.strip().lower()
+        for item in (named if isinstance(named, list) else [])
+        if isinstance(item, str)
+    }
+    for attendee in dict.fromkeys(attendees):
+        if attendee.strip().lower() in named_set:
+            continue
+        if not await parties_are_owner(pool, [("email", attendee)]):
+            return False
+    return True
 
 
 async def gate_calendar_party_mutation(
@@ -98,9 +115,11 @@ async def gate_calendar_party_mutation(
         if context.goal_args_digest is not None:
             # A goal-approved call (RFC 0038 D13): the broker parked it with its raw wire
             # arguments and no party receipt, so the stored action is judged by the wire digest
-            # the lineage carries, not by this handler's default-filled arguments. An owner-only
-            # call runs; anything else is refused as an error so the broker records it failed,
-            # never committed, and never parks it again.
+            # the lineage carries, not by this handler's default-filled arguments. It runs once
+            # when the owner's approval covers every party it reaches: the parties it names are
+            # what the owner approved, so a non-owner the call would reach without naming
+            # (an existing attendee of an updated event) is refused. Any refusal is an error, so
+            # the broker records the effect failed, never committed, and never parks it again.
             try:
                 row = (
                     None
@@ -113,19 +132,29 @@ async def gate_calendar_party_mutation(
                 stored = row["tool_args"] if row is not None else None
                 if isinstance(stored, str):
                     stored = json.loads(stored)
-                runs = (
+                covered = (
                     row is not None
                     and row["tool_name"] == tool_name
                     and row["status"] == "approved"
                     and goal_stored_args_match(context, stored)
-                    and owner_only
+                    and (owner_only or await _approval_names_every_party(pool, attendees, stored))
                 )
             except Exception:
-                runs = False
-            if runs:
-                return None
-            await refuse_changed()
-            raise ToolError(GOAL_APPROVAL_REFUSED)
+                covered = False
+            if not covered:
+                await refuse_changed()
+                raise ToolError(GOAL_APPROVAL_REFUSED)
+            # One run per approval: a duplicate dispatch finds the action already claimed and
+            # leaves the first run's mutation record alone.
+            if not await claim_goal_approval(
+                pool,
+                approval_ref=context.action_id,
+                goal_id=context.goal_id,
+                tool_name=tool_name,
+                args_digest=context.goal_args_digest,
+            ):
+                raise ToolError(GOAL_APPROVAL_REFUSED)
+            return None
 
         try:
             if pool is None:

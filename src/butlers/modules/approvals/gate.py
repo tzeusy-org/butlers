@@ -21,7 +21,6 @@ be invoked directly after post-approval (by task clc.7).
 
 from __future__ import annotations
 
-import hmac
 import inspect
 import json
 import logging
@@ -35,7 +34,6 @@ from fastmcp.exceptions import ToolError
 
 import butlers.core.approvals_hooks as approval_hooks
 from butlers.config import ApprovalConfig, ApprovalRiskTier
-from butlers.core.capability_json import arguments_digest
 from butlers.core.goal_lineage import VerifiedLineage, approving_lineage
 from butlers.identity import (
     ResolvedContact,
@@ -45,6 +43,11 @@ from butlers.modules.approvals.entity_merge_review import is_entity_merge_tool
 from butlers.modules.approvals.events import ApprovalEventType, record_approval_event
 from butlers.modules.approvals.execution_context import GOAL_APPROVAL_REFUSED
 from butlers.modules.approvals.executor import execute_approved_action
+from butlers.modules.approvals.goal_claim import (  # noqa: F401 - re-exported
+    GOAL_CLAIM_PREDICATE,
+    GOAL_CLAIM_RESULT,
+    claim_goal_approval,
+)
 from butlers.modules.approvals.models import ActionStatus
 from butlers.modules.approvals.notifications import ApprovalPushRuntime
 from butlers.modules.approvals.park import park_pending_action
@@ -628,58 +631,15 @@ async def apply_approval_gates(
     return originals
 
 
-#: The marker a domain gate leaves in ``execution_result`` while it runs an approved goal effect.
-#: A non-null result already keeps the action out of legacy dispatch recovery and Stop's
-#: abandonment, and makes a second assertion for the same ref find nothing to claim; the
-#: broker's write-back replaces it with the settled outcome (``goal_park.record_goal_outcome``).
-GOAL_CLAIM_RESULT = {"status": "claimed", "source": "domain_gate"}
-GOAL_CLAIM_PREDICATE = (
-    "(execution_result IS NULL OR execution_result @> "
-    '\'{"status": "claimed", "source": "domain_gate"}\'::jsonb)'
-)
-
-
 async def _claim_goal_approval(pool: Any, lineage: VerifiedLineage, tool_name: str) -> bool:
-    """Claim the approved action named by a verified ``approval_ref``, once.
-
-    The lineage proves the broker approved exactly the raw wire arguments of this call
-    (``lineage.args_digest``). The action row proves the approval was this domain's, for
-    this goal and tool, with the same arguments, and is not settled or claimed. The stored
-    arguments must digest to the call's digest before anything is claimed, so a mismatch
-    claims nothing; the claim itself is one conditional UPDATE, so of two
-    racing assertions exactly one gets the row.
-    """
-    try:
-        action_id = uuid.UUID(str(lineage.approval_ref))
-    except ValueError:
-        return False
-    row = await pool.fetchrow(
-        "SELECT tool_args FROM pending_actions WHERE id = $1 AND goal_id = $2 AND tool_name = $3 "
-        "AND status = 'approved' AND execution_result IS NULL",
-        action_id,
-        lineage.goal_id,
-        tool_name,
+    """Claim the approved action a verified lineage names, once (``goal_claim``)."""
+    return await claim_goal_approval(
+        pool,
+        approval_ref=lineage.approval_ref,
+        goal_id=lineage.goal_id,
+        tool_name=tool_name,
+        args_digest=lineage.args_digest,
     )
-    if row is None:
-        return False
-    stored = row["tool_args"]
-    try:
-        if isinstance(stored, str):
-            stored = json.loads(stored)
-        if not hmac.compare_digest(arguments_digest(stored), lineage.args_digest):
-            return False
-    except (TypeError, ValueError):
-        return False
-    claimed = await pool.fetchrow(
-        "UPDATE pending_actions SET execution_result = $1 "
-        "WHERE id = $2 AND goal_id = $3 AND tool_name = $4 "
-        "AND status = 'approved' AND execution_result IS NULL RETURNING id",
-        GOAL_CLAIM_RESULT,
-        action_id,
-        lineage.goal_id,
-        tool_name,
-    )
-    return claimed is not None
 
 
 def _make_gate_wrapper(

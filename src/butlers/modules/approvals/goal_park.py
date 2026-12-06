@@ -31,11 +31,8 @@ from typing import Any
 
 from butlers.modules.approvals.delivery_lifecycle import transition_pending_action
 from butlers.modules.approvals.events import ApprovalEventType, record_approval_event
-from butlers.modules.approvals.gate import (
-    GOAL_CLAIM_PREDICATE,
-    RULE_PREPARED_TOOLS,
-    admit_standing_rule,
-)
+from butlers.modules.approvals.gate import RULE_PREPARED_TOOLS, admit_standing_rule
+from butlers.modules.approvals.goal_claim import GOAL_CLAIM_PREDICATE
 from butlers.modules.approvals.models import ActionStatus
 from butlers.modules.approvals.park import park_pending_action
 from butlers.modules.approvals.rules import claim_rule_use_sql, parse_constraints

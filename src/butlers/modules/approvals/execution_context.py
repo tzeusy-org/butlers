@@ -33,6 +33,7 @@ class ApprovalExecutionContext:
     # the broker approved. The handler's own arguments (coerced, default-filled, calendar-bound)
     # digest differently, so a stored goal action is judged against this, never re-digested.
     goal_args_digest: str | None = None
+    goal_id: uuid.UUID | None = None
 
 
 _current_execution: contextvars.ContextVar[ApprovalExecutionContext | None] = (
@@ -97,6 +98,7 @@ def get_approval_execution_context(
                 tool_args_digest=approval_tool_args_digest(tool_args),
                 authorized_task=task,
                 goal_args_digest=lineage.args_digest,
+                goal_id=lineage.goal_id,
             )
     context = _current_execution.get()
     if context is None or tool_name is None or tool_args is None:

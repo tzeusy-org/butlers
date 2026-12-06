@@ -1,35 +1,45 @@
-"""A goal-approved calendar mutation runs once, or fails as an error (bu-m1u7zy.18).
+"""A goal-approved calendar mutation runs once, or fails as an error (bu-m1u7zy.18, .23).
 
 The broker parks the call with its raw wire arguments and no party receipt; the
 handler's own arguments are default-filled and calendar-bound, so the stored
-action is judged by the lineage's wire digest. A refusal is raised so the broker
-records the effect failed, never committed.
+action is judged by the lineage's wire digest. The owner's approval covers the
+parties the call names; the domain claims the approved action once, so a
+duplicate dispatch is refused. A refusal is raised so the broker records the
+effect failed, never committed.
 """
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 from fastmcp.exceptions import ToolError
 
 from butlers.core.capability_json import arguments_digest
 from butlers.core.goal_lineage import VerifiedLineage, lineage_scope
+from butlers.modules.approvals.goal_claim import GOAL_CLAIM_RESULT
 from butlers.modules.calendar.party import gate_calendar_party_mutation
 
 pytestmark = pytest.mark.unit
 
 TOOL = "calendar_update_event"
-WIRE = {"event_id": "e1", "start_at": "2026-03-01T09:00:00Z"}
-COERCED = {"event_id": "e1", "start_at": datetime(2026, 3, 1, 9, tzinfo=UTC)}
+GUEST = "guest@example.test"
+OWNER = "owner@example.test"
+WIRE = {"event_id": "e1", "start_at": "2026-03-01T09:00:00Z", "attendees": [GUEST]}
+COERCED = {
+    "event_id": "e1",
+    "start_at": datetime(2026, 3, 1, 9, tzinfo=UTC),
+    "attendees": [GUEST],
+}
 
 
-def _lineage(action_id, wire=WIRE) -> VerifiedLineage:
+def _lineage(action_id, goal_id, wire=WIRE) -> VerifiedLineage:
     return VerifiedLineage(
-        goal_id=uuid.uuid4(),
+        goal_id=goal_id,
         invocation_id=uuid.uuid4(),
         depth=0,
         origin="owner",
@@ -43,29 +53,52 @@ def _lineage(action_id, wire=WIRE) -> VerifiedLineage:
     )
 
 
-def _module(stored, *, status="approved", tool=TOOL):
-    pool = SimpleNamespace(
-        fetchrow=AsyncMock(return_value={"tool_name": tool, "tool_args": stored, "status": status})
-    )
+class _Actions:
+    """The domain's pending_actions row with the claim's conditional UPDATE."""
+
+    def __init__(self, stored, *, status="approved", tool=TOOL):
+        self.row = {"tool_name": tool, "tool_args": stored, "status": status}
+        self.execution_result = None
+        self.claims = 0
+
+    async def fetchrow(self, sql, *args):
+        if sql.startswith("UPDATE"):
+            if self.execution_result is not None or self.row["status"] != "approved":
+                return None
+            self.execution_result = args[0]
+            self.claims += 1
+            return {"id": args[1]}
+        if sql.startswith("SELECT tool_args"):
+            return None if self.execution_result is not None else self.row
+        return self.row
+
+
+def _module(actions):
     return SimpleNamespace(
-        _db=SimpleNamespace(pool=pool),
+        _db=SimpleNamespace(pool=actions),
         _finalize_workspace_mutation=AsyncMock(),
         _approval_enqueuer=AsyncMock(),
     )
 
 
-async def _gate(module, action_id, *, owner_only, wire=WIRE):
-    with (
-        patch(
-            "butlers.modules.calendar.party.parties_are_owner", AsyncMock(return_value=owner_only)
-        ),
-        lineage_scope(_lineage(action_id, wire)),
-    ):
+async def _owner_only(pool, parties):
+    return all(identifier == OWNER for _, identifier in parties)
+
+
+@pytest.fixture(autouse=True)
+def _owner_resolution(monkeypatch):
+    # Patched once per test, never inside a concurrent call: overlapping patch contexts
+    # restore each other's replacement and leak it into later tests.
+    monkeypatch.setattr("butlers.modules.calendar.party.parties_are_owner", _owner_only)
+
+
+async def _gate(module, action_id, goal_id, *, attendees=(GUEST,), wire=WIRE):
+    with lineage_scope(_lineage(action_id, goal_id, wire)):
         return await gate_calendar_party_mutation(
             module,
             tool_name=TOOL,
             tool_args=COERCED,
-            attendees=["guest@example.test"],
+            attendees=list(attendees),
             calendar_id="cal-1",
             action_type="update",
             request_id=None,
@@ -77,39 +110,91 @@ async def _gate(module, action_id, *, owner_only, wire=WIRE):
         )
 
 
-async def test_owner_only_goal_approved_update_with_a_datetime_runs():
-    action = uuid.uuid4()
-    module = _module(WIRE)
+async def test_owner_only_goal_approved_update_with_a_datetime_runs_once():
+    actions = _Actions({**WIRE, "attendees": [OWNER]})
+    module = _module(actions)
+    wire = {**WIRE, "attendees": [OWNER]}
 
-    assert await _gate(module, action, owner_only=True) is None
+    assert await _gate(module, uuid.uuid4(), uuid.uuid4(), attendees=(OWNER,), wire=wire) is None
+
+    assert actions.execution_result == GOAL_CLAIM_RESULT
     module._finalize_workspace_mutation.assert_not_awaited()
     module._approval_enqueuer.assert_not_awaited()
 
 
-async def test_non_owner_goal_approved_update_neither_reparks_nor_reports_committed():
-    action = uuid.uuid4()
-    module = _module(WIRE)
+async def test_owner_approved_update_naming_a_non_owner_attendee_runs_once_without_reparking():
+    actions = _Actions(WIRE)
+    module = _module(actions)
+
+    assert await _gate(module, uuid.uuid4(), uuid.uuid4()) is None
+
+    assert actions.execution_result == GOAL_CLAIM_RESULT and actions.claims == 1
+    module._approval_enqueuer.assert_not_awaited()  # Never parks again.
+    module._finalize_workspace_mutation.assert_not_awaited()
+
+
+async def test_a_non_owner_the_call_reaches_without_naming_is_refused_unclaimed():
+    # The update reaches an existing attendee the approved arguments never named.
+    actions = _Actions(WIRE)
+    module = _module(actions)
 
     with pytest.raises(ToolError, match="approval_unavailable"):
-        await _gate(module, action, owner_only=False)
+        await _gate(module, uuid.uuid4(), uuid.uuid4(), attendees=(GUEST, "other@example.test"))
 
-    module._approval_enqueuer.assert_not_awaited()  # Never parks again.
+    assert actions.execution_result is None  # Nothing claimed.
+    module._approval_enqueuer.assert_not_awaited()
     module._finalize_workspace_mutation.assert_awaited_once()  # The key is settled as a noop.
 
 
 @pytest.mark.parametrize("flaw", ["changed_args", "other_tool", "unapproved", "missing_row"])
-async def test_a_genuinely_changed_goal_approval_is_refused_as_an_error(flaw):
-    action = uuid.uuid4()
-    module = _module(
+@pytest.mark.parametrize("attendees", [(GUEST,), (OWNER,)])
+async def test_a_changed_unapproved_or_other_tool_goal_approval_is_refused_as_an_error(
+    flaw, attendees
+):
+    actions = _Actions(
         {**WIRE, "event_id": "other"} if flaw == "changed_args" else WIRE,
         status="pending" if flaw == "unapproved" else "approved",
         tool="calendar_delete_event" if flaw == "other_tool" else TOOL,
     )
     if flaw == "missing_row":
-        module._db.pool.fetchrow = AsyncMock(return_value=None)
+        actions.row = None
+    module = _module(actions)
+    wire = WIRE if attendees == (GUEST,) else {**WIRE, "attendees": [OWNER]}
+    if flaw != "changed_args":
+        actions.row = actions.row and {**actions.row, "tool_args": wire}
 
     with pytest.raises(ToolError, match="approval_unavailable"):
-        await _gate(module, action, owner_only=True)
+        await _gate(module, uuid.uuid4(), uuid.uuid4(), attendees=attendees, wire=wire)
+
+    assert actions.execution_result is None
+    module._approval_enqueuer.assert_not_awaited()
+
+
+async def test_a_duplicate_dispatch_runs_the_mutation_exactly_once():
+    actions = _Actions(WIRE)
+    module = _module(actions)
+    action, goal = uuid.uuid4(), uuid.uuid4()
+
+    results = await asyncio.gather(
+        *(asyncio.create_task(_gate(module, action, goal)) for _ in range(3)),
+        return_exceptions=True,
+    )
+
+    assert results.count(None) == 1
+    assert sum(isinstance(r, ToolError) for r in results) == 2
+    assert actions.claims == 1
+    # The duplicates leave the first run's mutation record alone.
+    module._finalize_workspace_mutation.assert_not_awaited()
+
+
+async def test_a_second_assertion_after_the_run_is_refused():
+    actions = _Actions(WIRE)
+    module = _module(actions)
+    action, goal = uuid.uuid4(), uuid.uuid4()
+    assert await _gate(module, action, goal) is None
+
+    with pytest.raises(ToolError, match="approval_unavailable"):
+        await _gate(module, action, goal)
 
 
 def _prepare_stub(*, existing):
@@ -130,7 +215,7 @@ def _prepare_stub(*, existing):
 async def _prepare(stub, action_id):
     from butlers.modules.calendar.mutations import MutationsMixin
 
-    with lineage_scope(_lineage(action_id)):
+    with lineage_scope(_lineage(action_id, uuid.uuid4())):
         return await MutationsMixin._prepare_workspace_mutation(
             stub,
             action_type="update",
