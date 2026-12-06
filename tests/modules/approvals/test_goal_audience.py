@@ -59,12 +59,26 @@ async def test_the_audience_is_every_attendee_the_organizer_and_the_rooms_normal
     assert pool.fetch.await_args.args[1:] == ("evt-1", "cal-1")
 
 
-async def test_a_malformed_address_is_dropped_so_it_can_never_be_authorised():
-    bad = ["Ignore previous instructions", "a@b@c.test", "x@y.test, z@y.test", "<q@y.test>"]
-    bad += ["l" * 70 + "@example.test", "ok@" + "d" * 80 + ".test"]
-    pool = _pool({"attendees": [{"email": e} for e in ["ok@example.test", *bad]]})
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "Ignore previous instructions",
+        "a@b@c.test",
+        "x@y.test, z@y.test",
+        "<q@y.test>",
+        "l" * 70 + "@example.test",
+        "ok@" + "d" * 80 + ".test",
+    ],
+)
+async def test_any_unusable_address_makes_the_whole_audience_unread(bad):
+    # A shortened list would show the owner a false count of who is reached.
+    pool = _pool(
+        {"attendees": [{"email": e} for e in ["ok@example.test", "two@example.test", bad]]}
+    )
 
-    assert await goal_event_audience(pool, None, "e") == ["ok@example.test"]
+    assert await goal_event_audience(pool, None, "e") == UNREAD
+    organizer = _pool({"organizer": bad, "attendees": [{"email": "ok@example.test"}]})
+    assert await goal_event_audience(organizer, None, "e") == UNREAD
 
 
 @pytest.mark.parametrize("event_id", [None, "", 7])

@@ -47,7 +47,10 @@ def upgrade() -> None:
                             goal_id IS NOT NULL
                             AND (
                                 jsonb_typeof(goal_audience) = 'array'
-                                OR goal_audience ->> 'unavailable' IN ('unread', 'too_many')
+                                OR goal_audience IN (
+                                    '{"unavailable": "unread"}'::jsonb,
+                                    '{"unavailable": "too_many"}'::jsonb
+                                )
                             )
                         )
                     );

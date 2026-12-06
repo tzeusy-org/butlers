@@ -4,8 +4,9 @@ A calendar update notifies the event's existing attendees, its organizer and its
 which the call's arguments name. The capability broker parks the call through the calendar
 domain's pool, so this reads the domain's own projection (never the provider) and returns what
 the owner is told about and the party gate later accepts. The owner sees every address recorded
-here, so what is recorded is bounded and validated: a malformed address is dropped (it is then
-never authorised), and an event with more parties than fit on an approval card records no list.
+here, so what is recorded is bounded and validated: a malformed address makes the whole audience
+``UNREAD`` (never a shortened list), and an event with more parties than fit on an approval
+card records no list.
 
 The result is one of
 - a sorted list of normalised addresses (possibly empty: nobody beyond the named parties),
@@ -45,24 +46,23 @@ def valid_address(value: str) -> bool:
     return len(value) <= MAX_ADDRESS_CHARS and _ADDRESS.fullmatch(value) is not None
 
 
-def _addresses(metadata: Any) -> set[str]:
+def _addresses(metadata: Any) -> tuple[set[str], bool]:
+    """The valid addresses of one event row, and whether any named address was unusable."""
     if isinstance(metadata, str):
         try:
             metadata = json.loads(metadata)
         except ValueError:
-            return set()
+            return set(), False
     if not isinstance(metadata, dict):
-        return set()
+        return set(), False
     found: list[Any] = [metadata.get("organizer")]
     for key in ("attendees", "attendee_status_provenance"):
         entries = metadata.get(key)
         for entry in entries if isinstance(entries, list) else []:
             found.append(entry.get("email") if isinstance(entry, dict) else None)
-    return {
-        normalize_address(item)
-        for item in found
-        if isinstance(item, str) and valid_address(normalize_address(item))
-    }
+    named = [normalize_address(item) for item in found if isinstance(item, str) and item.strip()]
+    valid = {item for item in named if valid_address(item)}
+    return valid, len(valid) != len(set(named))
 
 
 async def goal_event_audience(
@@ -79,7 +79,10 @@ async def goal_event_audience(
         return dict(UNREAD)
     found: set[str] = set()
     for row in rows:
-        found |= _addresses(row["metadata"])
+        valid, dropped = _addresses(row["metadata"])
+        if dropped:  # A shortened list would show the owner a false count.
+            return dict(UNREAD)
+        found |= valid
     if len(found) > MAX_AUDIENCE:
         return dict(TOO_MANY)
     return sorted(found)

@@ -241,3 +241,19 @@ async def test_a_cancelled_only_event_and_an_oversized_one_record_no_list(broker
         crowd = {"attendees": [{"email": f"p{i}@example.test"} for i in range(40)]}
         await _event(pool, f"k-{big}", f"{big}@example.test", big, crowd)
         assert await goal_event_audience(pool, f"{big}@example.test", big) == TOO_MANY
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [{"x": 1}, "str", 7, {"unavailable": "unread", "extra": 1}, {"unavailable": "other"}, {}],
+)
+async def test_the_check_refuses_every_shape_but_an_array_or_one_key_marker(broker_db_url, shape):
+    async with _pool(broker_db_url) as pool:
+        effect = await _park(pool, None)
+
+        with pytest.raises(asyncpg.CheckViolationError):
+            await pool.execute(
+                "UPDATE pending_actions SET goal_audience = $2::text::jsonb WHERE id = $1",
+                effect,
+                json.dumps(shape),
+            )
