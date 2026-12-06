@@ -31,7 +31,11 @@ from typing import Any
 
 from butlers.modules.approvals.delivery_lifecycle import transition_pending_action
 from butlers.modules.approvals.events import ApprovalEventType, record_approval_event
-from butlers.modules.approvals.gate import RULE_PREPARED_TOOLS, admit_standing_rule
+from butlers.modules.approvals.gate import (
+    GOAL_CLAIM_PREDICATE,
+    RULE_PREPARED_TOOLS,
+    admit_standing_rule,
+)
 from butlers.modules.approvals.models import ActionStatus
 from butlers.modules.approvals.park import park_pending_action
 from butlers.modules.approvals.rules import claim_rule_use_sql, parse_constraints
@@ -220,7 +224,7 @@ async def record_goal_outcome(
                 "UPDATE pending_actions SET status = $1, execution_result = $2, "
                 "decided_at = coalesce(decided_at, clock_timestamp()) "
                 "WHERE id = $3 AND goal_id = $4 AND status = $5 "
-                "AND execution_result IS NULL RETURNING id",
+                f"AND {GOAL_CLAIM_PREDICATE} RETURNING id",
                 ActionStatus.EXECUTED.value,
                 result,
                 action_id,
@@ -231,7 +235,7 @@ async def record_goal_outcome(
             row = await connection.fetchrow(
                 "UPDATE pending_actions SET execution_result = $1 "
                 "WHERE id = $2 AND goal_id = $3 AND status = 'approved' "
-                "AND execution_result IS NULL RETURNING id",
+                f"AND {GOAL_CLAIM_PREDICATE} RETURNING id",
                 result,
                 action_id,
                 goal_id,

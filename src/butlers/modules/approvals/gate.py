@@ -21,6 +21,7 @@ be invoked directly after post-approval (by task clc.7).
 
 from __future__ import annotations
 
+import hmac
 import inspect
 import json
 import logging
@@ -32,7 +33,8 @@ from typing import TYPE_CHECKING, Any
 
 import butlers.core.approvals_hooks as approval_hooks
 from butlers.config import ApprovalConfig, ApprovalRiskTier
-from butlers.core.goal_lineage import approving_lineage
+from butlers.core.capability_json import arguments_digest
+from butlers.core.goal_lineage import VerifiedLineage, approving_wire_lineage
 from butlers.identity import (
     ResolvedContact,
     resolve_channel_contact_with_owner_corroboration,
@@ -623,28 +625,61 @@ async def apply_approval_gates(
     return originals
 
 
-async def _goal_approval_covers(pool: Any, tool_name: str, tool_args: dict[str, Any]) -> bool:
-    """A verified approval_ref covers this exact call and names this domain's approved action.
+#: The marker a domain gate leaves in ``execution_result`` while it runs an approved goal effect.
+#: A non-null result already keeps the action out of legacy dispatch recovery and Stop's
+#: abandonment, and makes a second assertion for the same ref find nothing to claim; the
+#: broker's write-back replaces it with the settled outcome (``goal_park.record_goal_outcome``).
+GOAL_CLAIM_RESULT = {"status": "claimed", "source": "domain_gate"}
+GOAL_CLAIM_PREDICATE = (
+    "(execution_result IS NULL OR execution_result @> "
+    '\'{"status": "claimed", "source": "domain_gate"}\'::jsonb)'
+)
 
-    The lineage proves the broker approved exactly these raw arguments; the
-    action row proves the approval was this domain's, for this goal and tool,
-    and has not been settled.
+#: What a caller sees when a verified approval cannot be claimed; never says which check failed.
+GOAL_APPROVAL_REFUSAL = {"status": "refused", "reason": "approval_unavailable", "retryable": False}
+
+
+async def _claim_goal_approval(pool: Any, lineage: VerifiedLineage, tool_name: str) -> bool:
+    """Claim the approved action named by a verified ``approval_ref``, once.
+
+    The lineage proves the broker approved exactly the raw wire arguments of this call
+    (``lineage.args_digest``). The action row proves the approval was this domain's, for
+    this goal and tool, with the same arguments, and is not settled or claimed. The stored
+    arguments must digest to the call's digest before anything is claimed, so a mismatch
+    leaves the approval unspent; the claim itself is one conditional UPDATE, so of two
+    racing assertions exactly one gets the row.
     """
-    lineage = approving_lineage(tool_name, tool_args)
-    if lineage is None:
-        return False
     try:
         action_id = uuid.UUID(str(lineage.approval_ref))
     except ValueError:
         return False
     row = await pool.fetchrow(
-        "SELECT id FROM pending_actions WHERE id = $1 AND goal_id = $2 AND tool_name = $3 "
+        "SELECT tool_args FROM pending_actions WHERE id = $1 AND goal_id = $2 AND tool_name = $3 "
         "AND status = 'approved' AND execution_result IS NULL",
         action_id,
         lineage.goal_id,
         tool_name,
     )
-    return row is not None
+    if row is None:
+        return False
+    stored = row["tool_args"]
+    try:
+        if isinstance(stored, str):
+            stored = json.loads(stored)
+        if not hmac.compare_digest(arguments_digest(stored), lineage.args_digest):
+            return False
+    except (TypeError, ValueError):
+        return False
+    claimed = await pool.fetchrow(
+        "UPDATE pending_actions SET execution_result = $1 "
+        "WHERE id = $2 AND goal_id = $3 AND tool_name = $4 "
+        "AND status = 'approved' AND execution_result IS NULL RETURNING id",
+        GOAL_CLAIM_RESULT,
+        action_id,
+        lineage.goal_id,
+        tool_name,
+    )
+    return claimed is not None
 
 
 def _make_gate_wrapper(
@@ -706,9 +741,11 @@ def _make_gate_wrapper(
     async def gate_wrapper(**kwargs: Any) -> dict[str, Any]:
         tool_args = dict(kwargs)
         # A broker-forwarded approved effect (RFC 0038 D7): the verified
-        # approval_ref covering this exact call is the approval, so it runs
-        # once instead of parking again.
-        approved_by_goal = await _goal_approval_covers(pool, tool_name, tool_args)
+        # approval_ref covering this call is the approval, so it runs once
+        # instead of parking again. The middleware matched the digest against
+        # the raw wire arguments; that match is carried, not re-derived from
+        # the coerced keyword arguments.
+        goal_approval = approving_wire_lineage(tool_name)
 
         # Dossier metadata is always gate-only and is never forwarded to target
         # resolution, standing-rule matching, persistence as tool args, or the
@@ -723,7 +760,10 @@ def _make_gate_wrapper(
         argument_error = _unexpected_tool_argument_error(tool_name, original_fn, tool_args)
         if argument_error is not None:
             return argument_error
-        if approved_by_goal:
+        if goal_approval is not None:
+            # Never parks again: an approval that cannot be claimed refuses.
+            if not await _claim_goal_approval(pool, goal_approval, tool_name):
+                return dict(GOAL_APPROVAL_REFUSAL)
             return await original_fn(**tool_args)
 
         action_id = uuid.uuid4()

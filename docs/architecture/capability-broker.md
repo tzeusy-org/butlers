@@ -752,6 +752,17 @@ the assertion lifetime. Replay across a restart: the seen set is in memory, so
 an assertion issued before the process started is refused; D12 effect
 idempotency makes the one broker retry that costs safe.
 
+Two assumptions bound that guarantee. The process start is the ceiling of the
+domain's clock, so an assertion issued in the fraction of the start second is
+refused rather than admitted; the check compares the assertion's issue second
+(`exp` minus the lifetime, signed by the broker's clock) with the domain's start
+second, so it holds only while the broker and domain clocks agree to within about
+a second (a domain clock running behind admits a pre-start assertion; one running
+ahead refuses a fresh one, which fails closed and costs the one retry). The seen
+set is also per process, so a domain runs as a single replica: with two replicas
+an assertion could be replayed once against each. Scaling a domain out needs a
+shared claim store first.
+
 Keys come from a `version: 1` verifier keyring at
 `/run/secrets/capability_broker_assertion_verifiers`, parsed by the
 runtime-probe keyring codec (one current entry, at most one retiring). A domain
@@ -781,9 +792,20 @@ replaces the spawner-derived context:
   RFC 0021 replay seam treat a lineage whose `approval_ref` covers the exact
   tool and argument digest, in the task it was verified in, as the approval;
   it carries no session id;
-- the domain approval gate runs such a call once instead of parking it again,
-  after checking the domain's own action is `approved`, unsettled and for this
-  goal and tool;
+- the domain approval gate runs such a call once instead of parking it again.
+  The middleware's match of the digest against the raw wire arguments is carried
+  on the lineage (`wire_verified`), not recomputed from the coerced keyword
+  arguments, so a tool taking a datetime or Enum runs as approved. The gate
+  then requires the domain's own action to be `approved`, unsettled, for this
+  goal and tool, and to store arguments that digest to the call's
+  `args_digest`; a mismatch leaves the approval unspent. It claims the action
+  with one conditional UPDATE that writes a `claimed` marker into
+  `execution_result` (`execution_result IS NULL ... RETURNING`), so of two
+  racing assertions one runs. A call whose approval cannot be claimed, including
+  a second assertion on a claimed ref, is refused `approval_unavailable` and
+  never parks again. The broker's write-back replaces the marker with the
+  settled outcome; a crash between claim and write-back leaves the action
+  `approved` with the marker, visibly stalled and never re-run;
 - memory authority is `third_party` when exposed or third-party, `owner` for
   unexposed owner lineage and `system` for obligation and staffer lineage; an
   explicit owner-class authority, or an owner-class fact report, under exposure

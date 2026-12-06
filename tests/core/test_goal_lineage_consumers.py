@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -318,7 +319,7 @@ async def _notify(message: str, entity_id: str) -> dict[str, Any]:
 async def test_gate_runs_a_verified_approved_call_once_without_parking():
     args = {"message": "hi", "entity_id": str(uuid.uuid4())}
     action = uuid.uuid4()
-    lineage = _lineage("notify", args, approval_ref=str(action))
+    lineage = replace(_lineage("notify", args, approval_ref=str(action)), wire_verified=True)
     ran: list[dict[str, Any]] = []
 
     async def notify(message: str, entity_id: str) -> dict[str, Any]:
@@ -326,7 +327,7 @@ async def test_gate_runs_a_verified_approved_call_once_without_parking():
         return {"status": "sent"}
 
     pool = MagicMock()
-    pool.fetchrow = AsyncMock(return_value={"id": action})
+    pool.fetchrow = AsyncMock(side_effect=[{"tool_args": args}, {"id": action}])
     wrapper = _gate(pool, notify)
     with (
         lineage_scope(lineage),
@@ -337,20 +338,15 @@ async def test_gate_runs_a_verified_approved_call_once_without_parking():
     ):
         assert await wrapper(**args) == {"status": "sent"}
     assert ran == [args]
-    sql, *params = pool.fetchrow.await_args.args
-    assert "status = 'approved'" in sql and params == [action, lineage.goal_id, "notify"]
+    (select, *_), (claim, *claim_params) = (c.args for c in pool.fetchrow.await_args_list)
+    assert "status = 'approved'" in select and "execution_result IS NULL RETURNING id" in claim
+    assert claim_params[1:] == [action, lineage.goal_id, "notify"]
 
-    # No matching approved action in this domain: the call is gated as usual.
+    # No matching approved action in this domain: refused, never gated again.
     pool.fetchrow = AsyncMock(return_value=None)
-    with (
-        lineage_scope(lineage),
-        patch(
-            "butlers.modules.approvals.gate.resolve_action_target_contact",
-            AsyncMock(return_value=None),
-        ),
-    ):
+    with lineage_scope(lineage):
         result = await _gate(pool, notify)(**args)
-    assert ran == [args] and "error" in result
+    assert ran == [args] and result["status"] == "refused"
 
 
 async def test_exposed_writes_stamp_the_goal_lineage_pointer():
