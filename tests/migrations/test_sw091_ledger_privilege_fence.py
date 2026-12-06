@@ -329,23 +329,67 @@ async def test_the_runtime_refuses_a_connection_that_can_assume_any_ledger_owner
         await admin.close()
 
 
+_UNMODELLED = """
+    SELECT c.relname, c.relacl::text AS acl,
+           (SELECT a.attname FROM pg_attribute a
+             WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+             ORDER BY a.attnum DESC LIMIT 1) AS attname
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'switchboard' AND c.relkind = 'r' AND NOT c.relrowsecurity
+       AND c.relname NOT IN (SELECT relation FROM switchboard.ledger_grant_model)
+     ORDER BY c.relname LIMIT 1
+"""
+_RELACL = (
+    "SELECT ARRAY(SELECT a::text FROM pg_class, unnest(relacl) a "
+    "WHERE oid = $1::regclass ORDER BY 1)"
+)
+
+
+async def _restore_acl(owner, relation: str, acl: str | None) -> None:
+    """Put a table's non-owner grants back to a captured ``relacl``."""
+    grants = await owner.fetch(
+        "SELECT CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END AS who, "
+        "g.privilege_type, g.is_grantable "
+        "FROM aclexplode($1::text::aclitem[]) g LEFT JOIN pg_roles r ON r.oid = g.grantee "
+        "WHERE g.grantee <> (SELECT relowner FROM pg_class WHERE oid = $2::regclass)",
+        acl or "{}",
+        relation,
+    )
+    current = await owner.fetch(
+        "SELECT DISTINCT CASE WHEN g.grantee = 0 THEN 'PUBLIC' "
+        "ELSE quote_ident(r.rolname) END AS who "
+        "FROM pg_class c, aclexplode(c.relacl) g LEFT JOIN pg_roles r ON r.oid = g.grantee "
+        "WHERE c.oid = $1::regclass AND g.grantee <> c.relowner",
+        relation,
+    )
+    for row in current:
+        await owner.execute(f"REVOKE ALL ON {relation} FROM {row['who']}")
+    for row in grants:
+        option = " WITH GRANT OPTION" if row["is_grantable"] else ""
+        await owner.execute(f"GRANT {row['privilege_type']} ON {relation} TO {row['who']}{option}")
+
+
 async def test_a_new_ledger_table_joins_the_live_model_without_trigger(ledger):
     """The extension recipe: a later migration inserts its model row and applies it."""
     owner, runtime = ledger
-    await owner.execute(
-        "CREATE TABLE switchboard.zz_fence_probe (id int PRIMARY KEY, note text, seen boolean)"
-    )
+    # Stand-in for the new table: an existing Switchboard table outside the model, so the test
+    # adds no hand-built DDL. Its ACL is restored exactly afterwards.
+    probe = await owner.fetchrow(_UNMODELLED)
+    table, column, before = probe["relname"], probe["attname"], probe["acl"]
+    relation_acl = await owner.fetchval(_RELACL, f"switchboard.{table}")
+    relation = f"switchboard.{table}"
     try:
-        # Default privileges still hand a new table TRIGGER (the bootstrap check requires them).
+        # core_001's grants still hand it TRIGGER (the bootstrap check requires the defaults).
         assert await owner.fetchval(
-            "SELECT has_table_privilege($1, 'switchboard.zz_fence_probe', 'TRIGGER')", RUNTIME
+            "SELECT has_table_privilege($1, $2::regclass, 'TRIGGER')", RUNTIME, relation
         )
-        await owner.execute("ALTER TABLE switchboard.zz_fence_probe ENABLE ROW LEVEL SECURITY")
         await owner.execute(
             "INSERT INTO switchboard.ledger_grant_model (relation, privileges, update_columns) "
-            "VALUES ('zz_fence_probe', ARRAY['SELECT','INSERT'], ARRAY['seen'])"
+            "VALUES ($1, ARRAY['SELECT','INSERT'], ARRAY[$2])",
+            table,
+            column,
         )
-        await owner.execute(f"GRANT ALL ON switchboard.zz_fence_probe TO {RUNTIME}")
+        await owner.execute(f"GRANT ALL ON {relation} TO {RUNTIME}")
         await owner.execute("SELECT switchboard.apply_ledger_grants()")
         await _assert_model(owner)
         # The runtime cannot write the model itself, re-grant or not.
@@ -356,8 +400,8 @@ async def test_a_new_ledger_table_joins_the_live_model_without_trigger(ledger):
                 "VALUES ('goals', ARRAY['SELECT'])"
             )
     finally:
-        await owner.execute(
-            "DELETE FROM switchboard.ledger_grant_model WHERE relation = 'zz_fence_probe'"
-        )
-        await owner.execute("DROP TABLE IF EXISTS switchboard.zz_fence_probe")
+        await owner.execute("DELETE FROM switchboard.ledger_grant_model WHERE relation = $1", table)
+        await owner.execute(f"REVOKE ALL ON switchboard.ledger_grant_model FROM {RUNTIME}")
+        await _restore_acl(owner, relation, before)
         await owner.execute("SELECT switchboard.apply_ledger_grants()")
+        assert await owner.fetchval(_RELACL, relation) == relation_acl
