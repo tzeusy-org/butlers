@@ -61,8 +61,31 @@ if [[ -z "$GO_ARTIFACTS_CONTEXT" || ! -d "$GO_ARTIFACTS_CONTEXT" \
 fi
 GO_ARTIFACTS_CONTEXT=$(cd -- "$GO_ARTIFACTS_CONTEXT" && pwd -P)
 
-# ── App image ─────────────────────────────────────────────────────────
+# ── Images ────────────────────────────────────────────────────────────
+# The app and frontend builds share nothing, so they run concurrently; each is
+# pushed as soon as it is built. Either failure fails the script.
 APP_IMAGE="${REGISTRY}/butlers-app:${TAG}"
+FRONTEND_IMAGE="${REGISTRY}/butlers-frontend:${TAG}-${ENV_NAME}"
+secret_args=()
+if [ -n "${CARTO_BASEMAP_API_KEY:-}" ]; then
+  secret_args=(--secret id=carto_key,env=CARTO_BASEMAP_API_KEY)
+else
+  echo "WARNING: CARTO_BASEMAP_API_KEY unset; maps render without basemap tiles" >&2
+fi
+
+build_frontend() {
+  echo "Building ${FRONTEND_IMAGE}..." >&2
+  docker build -f Dockerfile.frontend "${secret_args[@]}" \
+    --build-arg "BASE_PATH=/${URL_PREFIX}/" \
+    --build-arg "BASE_PATH_NOSLASH=/${URL_PREFIX}" \
+    --build-arg "API_URL=/${API_PREFIX}/api" \
+    -t "$FRONTEND_IMAGE" . >&2
+  docker push "$FRONTEND_IMAGE" >&2
+}
+build_frontend &
+frontend_pid=$!
+trap 'kill "$frontend_pid" 2>/dev/null || true' EXIT
+
 echo "Building ${APP_IMAGE}..." >&2
 docker build --build-arg "GIT_SHA=$(git rev-parse HEAD)" \
   --build-arg "BUTLERS_BASE_IMAGE=${BUTLERS_BASE_IMAGE}" \
@@ -71,20 +94,10 @@ docker build --build-arg "GIT_SHA=$(git rev-parse HEAD)" \
   --target production -t "$APP_IMAGE" . >&2
 docker push "$APP_IMAGE" >&2
 
-# ── Frontend image ────────────────────────────────────────────────────
-FRONTEND_IMAGE="${REGISTRY}/butlers-frontend:${TAG}-${ENV_NAME}"
-echo "Building ${FRONTEND_IMAGE}..." >&2
-secret_args=()
-if [ -n "${CARTO_BASEMAP_API_KEY:-}" ]; then
-  secret_args=(--secret id=carto_key,env=CARTO_BASEMAP_API_KEY)
-else
-  echo "WARNING: CARTO_BASEMAP_API_KEY unset; maps render without basemap tiles" >&2
+if ! wait "$frontend_pid"; then
+  echo "ERROR: frontend image build or push failed" >&2
+  exit 1
 fi
-docker build -f Dockerfile.frontend "${secret_args[@]}" \
-  --build-arg "BASE_PATH=/${URL_PREFIX}/" \
-  --build-arg "BASE_PATH_NOSLASH=/${URL_PREFIX}" \
-  --build-arg "API_URL=/${API_PREFIX}/api" \
-  -t "$FRONTEND_IMAGE" . >&2
-docker push "$FRONTEND_IMAGE" >&2
+trap - EXIT
 
 echo "$TAG"

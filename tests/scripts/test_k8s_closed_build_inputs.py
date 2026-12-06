@@ -67,7 +67,12 @@ def test_actual_app_build_consumes_closed_inputs_and_preserves_frontend_publicat
     assert result.returncode == 0, result.stderr
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert len(calls) == 4
-    app, push_app, frontend, push_frontend = calls
+    # The app and frontend builds run concurrently: only each image's own
+    # build-then-push order is fixed.
+    frontend_calls = [call for call in calls if any("butlers-frontend" in arg for arg in call)]
+    app_calls = [call for call in calls if call not in frontend_calls]
+    app, push_app = app_calls
+    frontend, push_frontend = frontend_calls
     assert app == [
         "build",
         "--build-arg",
@@ -89,6 +94,23 @@ def test_actual_app_build_consumes_closed_inputs_and_preserves_frontend_publicat
     assert f"registry.test/team/butlers-frontend:aaaaaaaaaaaa-{mode}" in frontend
     assert push_frontend == ["push", f"registry.test/team/butlers-frontend:aaaaaaaaaaaa-{mode}"]
     assert result.stdout.rstrip().splitlines()[-1] == "aaaaaaaaaaaa"
+
+
+def test_a_failed_frontend_build_fails_publication(launcher):
+    root, log, _context, _go_context, environment = launcher
+    docker = Path(environment["PATH"].split(":")[0]) / "docker"
+    docker.write_text(docker.read_text() + "if 'Dockerfile.frontend' in sys.argv: sys.exit(1)\n")
+    result = subprocess.run(
+        ["bash", "scripts/k8s/build-push.sh", "dev"],
+        cwd=root,
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "frontend image build or push failed" in result.stderr
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert ["push", "registry.test/team/butlers-frontend:aaaaaaaaaaaa-dev"] not in calls
 
 
 @pytest.mark.parametrize(
