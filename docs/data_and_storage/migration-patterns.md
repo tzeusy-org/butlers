@@ -634,6 +634,14 @@ policy and constraint. No backup exclusion or new privileged owner is needed.
 Downgrade refuses durable goals/admission history. `core_273` likewise refuses
 to discard configured admission limits. These migrations do not activate callers.
 
+A new ledger table (RLS-enabled, Switchboard, `sw_047` onward) must join the
+explicit grant model: recreate `switchboard.apply_ledger_grants()` with the table
+in it, and give every row-level BEFORE INSERT/UPDATE guard an AFTER ROW twin with
+the same function. `core_001` and `init-db.sql` re-grant TRIGGER and full DML on
+every Switchboard table; the model is what takes it back.
+`tests/migrations/test_sw090_ledger_privilege_fence.py` fails until both hold. See
+[goal ledger: privilege fence](../architecture/goal-ledger-and-admission.md#ledger-privilege-fence-bu-m1u7zy21).
+
 ### Served identity evidence
 
 Serving evidence is additive core-owned data (`core_290`). Do not edit historical revisions or backfill serving from requested labels. Multiple schema replays must preserve the public table checks and exact data. Keep existing one aggregate partitioned ledger record; per-model usage belongs in a separate evidence table so every quota/ceiling read does not double count. A populated downgrade refuses instead of deleting serving receipts; prove refusal with planted sentinels and separate readback. Replaying bootstrap/runtime roles is required for SQL evidence; a mock and a role string are not grant/RLS proof.

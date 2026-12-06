@@ -514,12 +514,10 @@ async def test_runtime_role_writes_waiting_records_but_cannot_delete_them(ledger
             uuid4(),
             thread,
         )
-        # RLS leaves no row to update, so the runtime role's rewrite changes nothing.
-        assert (
-            await conn.execute(
-                "UPDATE switchboard.owner_threads SET channel = 'x' WHERE id = $1", thread
-            )
-            == "UPDATE 0"
+        # Append-only: sw_090's grant model leaves the runtime role no UPDATE on the registry
+        # (and RLS would leave it no row to update).
+        await refused(
+            conn, "UPDATE switchboard.owner_threads SET channel = 'x' WHERE id = $1", thread
         )
         await refused(conn, "DELETE FROM switchboard.owner_threads")
         await refused(conn, "DELETE FROM switchboard.goal_epochs")

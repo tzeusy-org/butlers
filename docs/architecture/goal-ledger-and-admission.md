@@ -174,10 +174,11 @@ and inbox row carries a version 1 label (`label_instr`, `label_data`,
   DELETE and TRUNCATE (SQLSTATE 42501) for the runtime role and the owner, and
   their runtime DELETE policies admit nothing, so a replacement lead's
   recovery context cannot be erased first;
-- the runtime role holds TRIGGER (core_001 re-grants it), so every label rule
-  also runs as an AFTER ROW constraint trigger on the final row: an insert must
-  cover the label it inherits, and an update cannot narrow or rewrite a fixed
-  label, whatever a later-sorting BEFORE trigger did;
+- every label rule also runs as an AFTER ROW constraint trigger on the final
+  row: an insert must cover the label it inherits, and an update cannot narrow
+  or rewrite a fixed label, whatever a later-sorting BEFORE trigger did (see
+  [Ledger privilege fence](#ledger-privilege-fence-bu-m1u7zy21) for why the
+  runtime can no longer attach one, and why the re-check stays);
 - legacy rows keep their restriction: Boolean exposure becomes `{world}` or
   `{owner}`, every legacy row assumes all six categories, and the downgrade
   refuses while any goal exists.
@@ -212,6 +213,94 @@ static checks or synthetic pinned catalog fixtures do not prove those database
 outcomes. Activation still requires real PostgreSQL execution and independent
 review, then the later catalog/producer/runtime milestones.
 
+
+## Ledger privilege fence (bu-m1u7zy.21)
+
+Three things could defeat a ledger invariant without touching its guard:
+
+- (a) a trigger the runtime attaches itself. TRIGGER lets `butler_switchboard_rw`
+  add a BEFORE ROW trigger that sorts after a guard and rewrites `NEW` once the
+  guard has passed it, or returns NULL to drop a row another trigger derives
+  (an epoch, a projection). Its function runs as whoever writes the row, so on
+  a table the owner writes (owner policy, owner modes) it runs owner code;
+- (b) the blanket re-grant. `core_001`, re-run for every butler schema, and
+  `scripts/init-db.sql` replays grant `SELECT, INSERT, UPDATE, DELETE, TRIGGER,
+  REFERENCES` on every Switchboard table, undoing each migration's narrower
+  grant (column-level UPDATE included) and handing TRIGGER back;
+- (c) a connection that is, or can become, the table owner. The owner bypasses
+  non-FORCE RLS and can disable or drop any guard.
+
+`sw_090` enforces against all three:
+
+- `switchboard.apply_ledger_grants()` is the explicit per-table grant model
+  (`LEDGER_GRANTS` in the migration). For every ledger table it revokes
+  everything from the runtime role and grants back the declared table and
+  column privileges, never TRIGGER, REFERENCES or TRUNCATE; it revokes those
+  three from every other runtime role and PUBLIC; and it refuses (42501) while
+  any `butler_*_rw` or `connector_writer` role is a superuser, bypasses RLS or
+  can assume a ledger table's owner. `sw_090` runs it, and `core_001` and
+  `init-db.sql` call it after their blanket grants. Called by anyone but the
+  owner or a superuser it changes nothing. Every other schema keeps exactly the
+  grants `core_001` gives it (`tests/migrations/test_sw090_ledger_privilege_fence.py`).
+  A new ledger table joins the model in the migration that creates it; the
+  same test fails while an RLS-enabled Switchboard table since `sw_047` is
+  missing from it;
+- every row-level BEFORE INSERT/UPDATE guard on a ledger table also runs as an
+  AFTER ROW constraint trigger with the same function (`<function>_settled`),
+  so a guard still holds on the final row if TRIGGER comes back through a
+  stale replay or a manual grant. Derivations (label joins, the
+  `reply_joined` default kind) are re-checked by `goal_label_settled` or bound
+  by CHECKs. The test fails for any BEFORE guard without its AFTER twin;
+- `GoalLedger.verify_role`, which admission, the broker and the runner run on
+  their goal lock, refuses a connection whose role is not exactly the
+  Switchboard runtime, is a superuser or BYPASSRLS, or can assume the owner of
+  any Switchboard table (it used to check seven).
+
+What stays open under (c): daemons log in as the shared migration/runtime login,
+which owns the tables, and reach the runtime role with `SET ROLE` on every pool
+acquire (`butlers.db.Database`). `RESET ROLE` on such a connection returns to
+the owner. No database mechanism separates that from the dashboard, which writes
+owner terms as the same login. The structural fix is the dark migrator-login
+split ([Migrator Login](../data_and_storage/migrator-login.md)): once the shared
+login owns nothing, a reset connection is an ordinary role that RLS and every
+guard still bind.
+
+Inventory, as of `sw_091`. "Rewrite" is exposure (a), "re-grant" (b); "AFTER"
+names the re-check on the final row; "stmt" guards refuse every statement of
+that kind and cannot be outrun by ordering.
+
+| Table | Invariant | Guard | Exposure before sw_090 | Now |
+| --- | --- | --- | --- | --- |
+| `goals` | origin, ceiling, admitted label, source fixed; exposure and labels only grow; `thread_id`, `legacy_status` set once; `plan_version`, `wait_generation` monotone | `goal_ledger_immutable` BEFORE+AFTER UPDATE; `goal_label_goal` + `goal_label_settled` | rewrite: already re-checked AFTER (sw_057) | grant model; AFTER kept |
+| `goals.status` | D11 transitions | application only (no DB guard) | n/a | unchanged (follow-up) |
+| `invocations` | lineage, epoch (`lead_epoch`), grants, caps fixed; labels grow | `goal_ledger_immutable` BEFORE+AFTER | already re-checked | grant model |
+| `invocations` | launch facts fixed, `used_calls` grows, `model_id`/`end_reason` set once | `goal_runner_invocation_immutable` BEFORE UPDATE | rewrite | + AFTER twin |
+| `invocations`, `effects` | durable (no DELETE/TRUNCATE) | `durable_goal_lineage` stmt | none | grant model |
+| `effects` | lineage, recipient, delivery set once at commit; label fixed | `goal_ledger_immutable` BEFORE+AFTER; `goal_label_effect` + settled | already re-checked | grant model |
+| `goal_inbox` | consumption (`consumed_at`, `consumed_epoch`) once; label fixed | `goal_ledger_immutable` BEFORE+AFTER | already re-checked | grant model |
+| `admission_decisions` | append-only | `goal_ledger_immutable` BEFORE UPDATE/DELETE (unconditional) | none (raises first) | + AFTER twin, grant model |
+| `admission_attempt_bindings` | immutable | `guard_admission_attempt_binding` (unconditional) | none | + AFTER twin; re-grant had widened S,I to full DML |
+| `goal_epochs` | epoch fencing: only `state` moves, along pending/launching/running/finished/failed | `goal_waiting_immutable` BEFORE UPDATE | rewrite; NULL-drop of `goal_epoch_track` rows | + AFTER twin; TRIGGER revoked |
+| `wait_envelopes`, `wake_intents` | state machines, one wake per fire, one generation per rearm, attempts grow | `goal_waiting_immutable` | rewrite | + AFTER twin |
+| `owner_threads`, `goal_plans`, `wait_generations` | append-only | `goal_waiting_immutable` (unconditional) | re-grant gave UPDATE (RLS denied it) | + AFTER twin; grant model removes UPDATE |
+| `goal_plans` | well-formed requirements; owner anchors kept | `goal_plan_requirements` BEFORE INSERT | rewrite | + AFTER twin |
+| `goal_outcomes` | resolved once | `goal_outcome_resolve_once` BEFORE UPDATE | rewrite | + AFTER twin |
+| `goal_outcome_evidence`, `goal_inbox_releases`, `owner_decisions`, `owner_decision_items`, `effect_attendees` | append-only / durable | stmt triggers | none | grant model |
+| `decision_sets`, `decision_set_items` | append-only | stmt + `decision_set_immutable` | none | + AFTER twin |
+| `decision_set_versions` | born open; only `state` moves, decided only by an owner receipt | `decision_set_born_open`, `decision_set_immutable` BEFORE | rewrite | + AFTER twins |
+| `goal_handles`, `extraction_cache`, `source_containments`, `goal_child_results` | immutable; a child result gains its one result | `guard_typed_boundary` BEFORE+AFTER | already re-checked; re-grant widened column UPDATE | grant model restores column grant |
+| `owner_policy_*` | tighten-only, generation, durable; loosen needs a step-up | `owner_policy_tighten_only` / `_generation` AFTER, `owner_policy_durable` stmt | owner-code via a runtime trigger on owner writes | TRIGGER revoked |
+| `owner_mode_overlay`, `owner_mode_entries` | versioned, loosen needs a step-up | `*_guard` BEFORE INSERT/UPDATE | rewrite of the owner's own write; owner-code | + AFTER twins; TRIGGER revoked |
+| `break_through_hits` | only the lease columns move, published once | `break_through_hits_lease_only` BEFORE UPDATE | rewrite; re-grant widened column UPDATE | + AFTER twin; column grant restored |
+| `effect_echoes` | keys fixed; never removed | `effect_echoes_keyed` BEFORE UPDATE, stmt | rewrite; re-grant widened column UPDATE | + AFTER twin; column grant restored |
+| `broker_refusals` | immutable; bounded (sw_091) | `guard_broker_refusal` stmt | none | grant model; owner-only retention |
+| `budgets`, `budget_pools`, `pool_reservations`, `pending_asks`, `goal_region_reads` | CHECK / unique constraints and RLS only | none on the row | REFERENCES/TRIGGER only | grant model |
+
+Every guard function pins `search_path = pg_catalog`, so the runtime's CREATE on
+the Switchboard schema cannot shadow what a guard calls; the runtime has no TEMP
+privilege. `connector_writer` and other butler roles hold re-granted table
+privileges on some ledger tables, but no RLS policy names them, so they see and
+write no row.
 
 ## Conditional owner-notify catalog eligibility
 

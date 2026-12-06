@@ -9866,3 +9866,15 @@ BEGIN
     END LOOP;
 END
 $rotation_revoke_install$;
+
+-- ── Switchboard goal-ledger grants (sw_090, bu-m1u7zy.21) ──────────────────────
+-- The own-schema grant above hands butler_switchboard_rw TRIGGER and full DML on every
+-- switchboard table, the goal ledger included. Put each ledger table back on its explicit
+-- grants (never TRIGGER, REFERENCES or TRUNCATE). A no-op until sw_090 has run.
+DO $ledger_grants$
+BEGIN
+    IF to_regprocedure('switchboard.apply_ledger_grants()') IS NOT NULL THEN
+        PERFORM switchboard.apply_ledger_grants();
+    END IF;
+END
+$ledger_grants$;

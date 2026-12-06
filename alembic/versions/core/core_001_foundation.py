@@ -705,6 +705,27 @@ def _apply_runtime_acl() -> None:
         _apply_default_privileges(own_schema, role_name)
 
     _apply_connector_writer_role()
+    _reapply_ledger_grants()
+
+
+def _reapply_ledger_grants() -> None:
+    """Put the Switchboard goal-ledger tables back on their explicit grants (sw_090).
+
+    The blanket own-schema grant above hands the Switchboard runtime TRIGGER and full DML on
+    every ledger table whenever this revision runs for another schema. Before sw_090 exists
+    this is a no-op, so every other schema keeps exactly the grants this revision gives it.
+    """
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF to_regprocedure('switchboard.apply_ledger_grants()') IS NOT NULL THEN
+                PERFORM switchboard.apply_ledger_grants();
+            END IF;
+        END
+        $$;
+        """
+    )
 
 
 def upgrade() -> None:

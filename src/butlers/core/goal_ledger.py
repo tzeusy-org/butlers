@@ -43,19 +43,12 @@ class GoalLedger:
         )
         if role["name"] != "butler_switchboard_rw" or role["rolsuper"] or role["rolbypassrls"]:
             raise AdmissionUnavailable("verified Switchboard runtime role required")
+        # Any Switchboard relation, not a list: an owner of any ledger table (sw_047 onward,
+        # owner policy and refusals included) bypasses its RLS and can drop its guards.
         if await self.connection.fetchval(
             "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
-            "WHERE n.nspname='switchboard' AND c.relname=ANY($1::text[]) "
-            "AND pg_has_role(current_user,c.relowner,'MEMBER'))",
-            [
-                "goals",
-                "invocations",
-                "effects",
-                "budgets",
-                "admission_decisions",
-                "goal_inbox",
-                "admission_attempt_bindings",
-            ],
+            "WHERE n.nspname='switchboard' AND c.relkind IN ('r','p') "
+            "AND pg_has_role(current_user,c.relowner,'MEMBER'))"
         ):
             raise AdmissionUnavailable("runtime must not own or assume the ledger owner")
 
