@@ -77,6 +77,38 @@ async def _cancel_reasons(url) -> list[str]:
         await connection.close()
 
 
+async def _plant_rejected_intent(url) -> None:
+    """One intent cancelled as rejected; its foreign keys are dropped first (a whole goal tree)."""
+    connection = await asyncpg.connect(url)
+    try:
+        async with connection.transaction():
+            for row in await connection.fetch(
+                "SELECT conname FROM pg_constraint WHERE contype = 'f' "
+                "AND conrelid = 'switchboard.wake_intents'::regclass"
+            ):
+                await connection.execute(
+                    f'ALTER TABLE switchboard.wake_intents DROP CONSTRAINT "{row["conname"]}"'
+                )
+            await connection.execute(
+                "INSERT INTO switchboard.wake_intents (id, goal_id, envelope_id, generation,"
+                " fire_key, fire_event_id, epoch, state, cancelled_reason) VALUES"
+                " (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 0, gen_random_uuid(),"
+                " gen_random_uuid(), 1, 'cancelled', 'rejected')"
+            )
+    finally:
+        await connection.close()
+
+
+def test_the_downgrade_refuses_while_an_intent_was_cancelled_as_rejected(postgres_container):
+    url = _db(postgres_container)
+    asyncio.run(_plant_rejected_intent(url))
+    config = _build_alembic_config(url, ["switchboard"], target_schema="switchboard")
+    with pytest.raises(Exception, match="Cannot discard wake intents cancelled as rejected"):
+        command.downgrade(config, "switchboard@sw_092")  # pinned-revision: sw_093 rollback
+    (still,) = asyncio.run(_cancel_reasons(url))
+    assert "'rejected'" in still
+
+
 def test_the_cancel_reason_vocabulary_gains_rejected_and_the_downgrade_restores_it(
     postgres_container,
 ):

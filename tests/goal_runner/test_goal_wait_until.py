@@ -390,11 +390,20 @@ async def receipt(h, goal, effect, digest: str | None, outcome: str = "approved"
     )
 
 
+def _at_instants(node: dict) -> list[str]:
+    """The instants of every ``at`` leaf in a stored predicate: the wait names its own clock."""
+    found = [node["instant"]] if node.get("tag") == "at" else []
+    for child in node.get("children", []):
+        found += _at_instants(child)
+    return found
+
+
 async def clock_fire(h, env):
     """The fire the evaluator makes once the wait's ``at`` instant has passed."""
     (instance,) = env["condition_instance_ids"]
     evaluator = ConditionEvaluator(PostgresConditionStore(h.w.broker.pool))
-    fired = await evaluator.evaluate(instance, [], now=datetime.now(UTC) + timedelta(minutes=11))
+    instant = max(datetime.fromisoformat(at) for at in _at_instants(json.loads(env["body"])))
+    fired = await evaluator.evaluate(instance, [], now=instant + timedelta(minutes=1))
     assert fired.intent is not None
     return fired.intent
 
