@@ -264,3 +264,19 @@ async def test_the_wrapper_captures_its_own_refusal():
         "relationship",
         "refused",
     )
+
+
+async def test_the_verifier_captures_a_failed_assertion_refusal_on_its_own():
+    """A forged assertion is refused by the middleware before any wrapper runs."""
+    signer = AssertionSigner("broker-1", Ed25519PrivateKey.generate())
+    forged = AssertionSigner("broker-1", Ed25519PrivateKey.generate())
+    async with _daemon_domain(signer) as forwarder:
+        reserved = _reservation(exposed=False, origin="owner")
+        receipt = await _call(forwarder, forged, reserved)
+        assert receipt.status == "failed"
+    (record,) = peek_runtime_session_tool_calls(_SESSION)
+    assert (record["name"], record["outcome"], record["error"]) == (
+        "relationship_note",
+        "refused",
+        "assertion_refused",
+    )
