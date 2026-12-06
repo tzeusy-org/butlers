@@ -39,7 +39,7 @@ _INSTANCE_COLUMNS = (
     "id, goal_id, predicate::text AS predicate, predicate_digest, grant_digest, "
     "source_boundary, starts_at, expires_at, generation, state, result, "
     "leaves::text AS leaves, floor::text AS floor, version, "
-    "label_version, label_instr, label_data, label_sens"
+    "label_version, label_instr, label_data, label_sens, leaf_labels::text AS leaf_labels"
 )
 _INTENT_COLUMNS = (
     "fire_key, instance_id, generation, event_id, reason, fired_at, snapshot_generation, "
@@ -55,6 +55,16 @@ def _label(row: asyncpg.Record) -> Label:
     return Label.from_row(
         row["label_version"], row["label_instr"], row["label_data"], row["label_sens"]
     )
+
+
+def _leaf_labels_text(labels: Mapping[str, Label]) -> str:
+    return _text({path: label.canonical() for path, label in labels.items()})
+
+
+def _leaf_labels(text: str) -> dict[str, Label]:
+    return {
+        path: Label.from_row(c["v"], c["i"], c["d"], c["c"]) for path, c in json.loads(text).items()
+    }
 
 
 def _intent(row: asyncpg.Record) -> FireIntent:
@@ -105,6 +115,7 @@ class _SqlTx:
             floor=json.loads(row["floor"]),
             version=row["version"],
             label=_label(row),
+            leaf_labels=_leaf_labels(row["leaf_labels"]),
         )
 
     async def get_instance(self, instance_id: str) -> Instance | None:
@@ -121,8 +132,9 @@ class _SqlTx:
                 "INSERT INTO public.condition_instances (id, goal_id, predicate, "
                 "predicate_digest, grant_digest, source_boundary, starts_at, expires_at, "
                 "generation, state, result, leaves, floor, version, label_version, label_instr, "
-                "label_data, label_sens) VALUES ($1, $2, $3::text::jsonb, $4, $5, $6, $7, $8, "
-                "$9, $10, $11, $12::text::jsonb, $13::text::jsonb, $14, $15, $16, $17, $18) "
+                "label_data, label_sens, leaf_labels) VALUES ($1, $2, $3::text::jsonb, $4, $5, "
+                "$6, $7, $8, $9, $10, $11, $12::text::jsonb, $13::text::jsonb, $14, $15, $16, "
+                "$17, $18, $19::text::jsonb) "
                 "ON CONFLICT DO NOTHING RETURNING id",
                 instance.id,
                 instance.goal_id,
@@ -139,6 +151,7 @@ class _SqlTx:
                 _text(instance.floor),
                 instance.version,
                 *instance.label.to_row(),
+                _leaf_labels_text(instance.leaf_labels),
             )
         except asyncpg.CheckViolationError as exc:
             # Only the register path's own id-length CHECKs are a refused row; any other
@@ -170,14 +183,15 @@ class _SqlTx:
     async def save_instance(self, instance: Instance, expected_version: int) -> None:
         updated = await self.c.fetchval(
             "UPDATE public.condition_instances SET state = $2, result = $3, "
-            "leaves = $4::text::jsonb, version = $5 WHERE id = $1 AND version = $6 "
-            "RETURNING id",
+            "leaves = $4::text::jsonb, version = $5, leaf_labels = $7::text::jsonb "
+            "WHERE id = $1 AND version = $6 RETURNING id",
             instance.id,
             instance.state.value,
             instance.result.value,
             _text({k: v.value for k, v in instance.leaves.items()}),
             instance.version,
             expected_version,
+            _leaf_labels_text(instance.leaf_labels),
         )
         if updated is None:
             raise StoreConflict(instance.id)

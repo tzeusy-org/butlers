@@ -6,7 +6,7 @@ Leaf values latch: once ``true`` a leaf stays ``true``; replay and reordering ar
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -122,23 +122,62 @@ class Advance:
 
 
 def _evidence(
-    leaf_list: list[Leaf], values: dict[str, Tri], eligible: list[ConditionEvent], now: datetime
+    leaf_list: list[Leaf],
+    values: dict[str, Tri],
+    eligible: list[ConditionEvent],
+    now: datetime,
+    recorded: Mapping[str, Label] | None = None,
 ) -> tuple[Label, ...] | None:
-    """The labels of the events of this batch that hold each true data leaf.
+    """The labels of the events that hold each true data leaf: this batch's and the recorded.
 
-    Every true leaf other than a clock leaf must be held by at least one event of the batch,
-    and every event holding one must be labelled; otherwise the provenance is missing (None).
-    An event holds a leaf when it alone would make that leaf true.
+    Every true leaf other than a clock leaf must be held by at least one event of the batch or
+    carry the provenance recorded when it latched, and every event holding one must be
+    labelled; otherwise the provenance is missing (None). An event holds a leaf when it alone
+    would make that leaf true. A recorded label is always joined, even when a later event holds
+    the leaf too, so a clean re-hold never launders the event that latched it.
     """
     labels: list[Label] = []
     for leaf in leaf_list:
         if values[leaf.path] is not Tri.TRUE or leaf.tag == "at":
             continue
         holding = [ev for ev in eligible if _event_leaf(leaf, Tri.FALSE, ev, now) is Tri.TRUE]
-        if not holding or any(ev.label is None for ev in holding):
+        kept = (recorded or {}).get(leaf.path)
+        if (not holding and kept is None) or any(ev.label is None for ev in holding):
             return None
         labels.extend(ev.label for ev in holding if ev.label is not None)
+        if kept is not None:
+            labels.append(kept)
     return tuple(labels)
+
+
+def _latched(
+    leaf_list: list[Leaf],
+    before: Mapping[str, Tri],
+    after: Mapping[str, Tri],
+    eligible: list[ConditionEvent],
+    now: datetime,
+    recorded: Mapping[str, Label],
+) -> dict[str, Label]:
+    """``recorded`` widened by the leaves this batch's events latched true, each with its holders.
+
+    A holder with no label records the unknown label: the provenance was missing when it latched.
+    """
+    kept = dict(recorded)
+    for leaf in leaf_list:
+        if after[leaf.path] is not Tri.TRUE or before[leaf.path] is Tri.TRUE or leaf.tag == "at":
+            continue
+        holding = [ev for ev in eligible if _event_leaf(leaf, Tri.FALSE, ev, now) is Tri.TRUE]
+        if not holding:
+            continue
+        label = Label.unknown() if any(ev.label is None for ev in holding) else None
+        for ev in holding:
+            if ev.label is not None and label is None:
+                label = ev.label
+            elif ev.label is not None and label is not None:
+                label = label.join(ev.label)
+        assert label is not None
+        kept[leaf.path] = kept[leaf.path].join(label) if leaf.path in kept else label
+    return kept
 
 
 def advance(
@@ -161,6 +200,7 @@ def advance(
     leaf_list = list(leaves(inst.predicate))
     events = list(events)
     values = dict(inst.leaves)
+    labels: Mapping[str, Label] = inst.leaf_labels
     cursors = dict(inst.cursors)
     trigger: UUID | None = None
     evidence: tuple[Label, ...] | None = None
@@ -180,7 +220,7 @@ def advance(
         # never laundered by the clock. A clock fire on clock leaves alone joins nothing.
         if any(values[leaf.path] is Tri.TRUE and leaf.tag != "at" for leaf in leaf_list):
             eligible = [ev for ev in events if _eligible(inst, ev, now)]
-            evidence = _evidence(leaf_list, values, eligible, now)
+            evidence = _evidence(leaf_list, values, eligible, now, labels)
         else:
             evidence = ()
     else:
@@ -191,20 +231,24 @@ def advance(
                 values[leaf.path] = _event_leaf(leaf, values[leaf.path], ev, now)
             if combine(inst.predicate, values) is Tri.TRUE:
                 trigger, reason = UUID(ev.id), "fired:event"
-                evidence = _evidence(leaf_list, values, eligible, now)
                 break
+        labels = _latched(leaf_list, inst.leaves, values, eligible, now, inst.leaf_labels)
+        if trigger is not None:
+            evidence = _evidence(leaf_list, values, eligible, now, labels)
     new = replace(
         inst,
         leaves=values,
+        leaf_labels=labels,
         cursors=cursors,
         result=combine(inst.predicate, values),
         state=State.FIRED if trigger is not None else inst.state,
     )
-    changed = (new.leaves, new.cursors, new.result, new.state) != (
+    changed = (new.leaves, new.cursors, new.result, new.state, dict(new.leaf_labels)) != (
         inst.leaves,
         inst.cursors,
         inst.result,
         inst.state,
+        dict(inst.leaf_labels),
     )
     if changed:
         new = replace(new, version=inst.version + 1)

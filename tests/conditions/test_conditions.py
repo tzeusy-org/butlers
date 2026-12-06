@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid5
 
@@ -704,12 +705,67 @@ class TestLabelledEvidence:
         out = await evaluator.evaluate("c1", batch, now=NOW)
         assert out.intent is not None and out.intent.label == LABEL.join(OWNER).join(TAINTED)
 
-    async def test_a_leaf_held_only_by_an_earlier_batch_joins_the_unknown_label(self, evaluator):
+    async def test_a_leaf_latched_by_an_earlier_batch_joins_the_label_it_latched_with(
+        self, evaluator
+    ):
         both = {"tag": "all", "children": [DECISION, INPUT]}
         await register(evaluator, both)
         await evaluator.evaluate("c1", [input_ev(label=OWNER)], now=NOW)
         out = await evaluator.evaluate("c1", [decision_ev(position=2, label=OWNER)], now=NOW)
+        assert out.intent is not None and out.intent.label == LABEL.join(OWNER)
+
+    async def test_a_leaf_latched_with_no_recorded_provenance_joins_the_unknown_label(
+        self, evaluator, store
+    ):
+        """An instance that predates the recorded labels (or a latch by a snapshot) is unknown."""
+        both = {"tag": "all", "children": [DECISION, INPUT]}
+        await register(evaluator, both)
+        await evaluator.evaluate("c1", [input_ev(label=OWNER)], now=NOW)
+        store.instances["c1"] = replace(store.instances["c1"], leaf_labels={})
+        out = await evaluator.evaluate("c1", [decision_ev(position=2, label=OWNER)], now=NOW)
         assert out.intent is not None and out.intent.label == self.FIRE
+
+    async def test_a_leaf_latched_by_an_unlabelled_event_stays_unknown(self, evaluator):
+        both = {"tag": "all", "children": [DECISION, INPUT]}
+        await register(evaluator, both)
+        await evaluator.evaluate("c1", [input_ev()], now=NOW)
+        out = await evaluator.evaluate("c1", [decision_ev(position=2, label=OWNER)], now=NOW)
+        assert out.intent is not None and out.intent.label == self.FIRE
+
+    # T: taint sticks. A leaf latched by a tainted event and re-held by a clean one still
+    # carries the taint, because labels only widen.
+    async def test_a_clean_event_re_holding_a_tainted_leaf_does_not_launder_it(self, evaluator):
+        both = {"tag": "all", "children": [DECISION, INPUT]}
+        await register(evaluator, both)
+        await evaluator.evaluate("c1", [input_ev(label=TAINTED)], now=NOW)
+        batch = [input_ev(position=2, label=OWNER), decision_ev(position=3, label=OWNER)]
+        out = await evaluator.evaluate("c1", batch, now=NOW)
+        assert out.intent is not None and out.intent.label == LABEL.join(TAINTED)
+
+    async def test_a_clean_re_hold_does_not_launder_a_clock_fire_either(self, evaluator):
+        await register(evaluator, self.INPUT_AT)
+        await evaluator.evaluate("c1", [input_ev(label=TAINTED)], now=NOW)
+        out = await evaluator.evaluate("c1", [input_ev(position=2, label=OWNER)], now=self.LATER)
+        assert out.intent is not None and out.intent.reason.startswith("fired:clock")
+        assert out.intent.label == LABEL.join(TAINTED)
+
+    async def test_a_leaf_latched_by_two_events_of_one_batch_records_both_labels(
+        self, evaluator, store
+    ):
+        both = {"tag": "all", "children": [DECISION, INPUT]}
+        await register(evaluator, both)
+        batch = [input_ev(label=OWNER), input_ev(position=2, label=TAINTED)]
+        await evaluator.evaluate("c1", batch, now=NOW)
+        assert store.instances["c1"].leaf_labels["1"] == OWNER.join(TAINTED)
+
+    async def test_a_later_event_re_holding_a_latched_leaf_never_narrows_what_was_recorded(
+        self, evaluator, store
+    ):
+        both = {"tag": "all", "children": [DECISION, INPUT]}
+        await register(evaluator, both)
+        await evaluator.evaluate("c1", [input_ev(label=TAINTED)], now=NOW)
+        await evaluator.evaluate("c1", [input_ev(position=2, label=OWNER)], now=NOW)
+        assert store.instances["c1"].leaf_labels["1"] == TAINTED
 
     async def test_one_unlabelled_event_holding_a_leaf_joins_the_unknown_label(self, evaluator):
         both = {"tag": "all", "children": [DECISION, INPUT]}
@@ -761,12 +817,24 @@ class TestLabelledEvidence:
     LATER = NOW + timedelta(minutes=31)
     INPUT_AT = {"tag": "all", "children": [INPUT, AT]}
 
-    async def test_a_clock_fire_over_a_latched_data_leaf_joins_the_unknown_label(self, evaluator):
+    async def test_a_clock_fire_over_a_latched_data_leaf_joins_the_label_it_latched_with(
+        self, evaluator
+    ):
         await register(evaluator, self.INPUT_AT)
         assert (await evaluator.evaluate("c1", [input_ev(label=TAINTED)], now=NOW)).intent is None
         out = await evaluator.evaluate("c1", [], now=self.LATER)
         assert out.intent is not None and out.intent.reason.startswith("fired:clock")
-        assert out.intent.label == self.FIRE and out.receipt.label == self.FIRE
+        assert out.intent.label == LABEL.join(TAINTED) and out.receipt.label == out.intent.label
+
+    async def test_a_clock_fire_over_a_leaf_with_no_recorded_provenance_joins_unknown(
+        self, evaluator, store
+    ):
+        await register(evaluator, self.INPUT_AT)
+        await evaluator.evaluate("c1", [input_ev(label=TAINTED)], now=NOW)
+        store.instances["c1"] = replace(store.instances["c1"], leaf_labels={})
+        out = await evaluator.evaluate("c1", [], now=self.LATER)
+        assert out.intent is not None and out.intent.label == self.FIRE
+        assert out.receipt.label == self.FIRE
 
     @pytest.mark.parametrize("held", [OWNER, TAINTED], ids=["owner", "tainted"])
     async def test_a_clock_fire_joins_the_batch_events_holding_its_data_leaves(

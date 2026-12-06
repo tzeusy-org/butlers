@@ -295,6 +295,22 @@ class StoreContract:
         assert fired.intent is not None and fired.intent.label == LABEL
         assert set(await self.receipt_labels(store)) == {LABEL}
 
+    async def test_per_leaf_labels_round_trip_and_survive_a_later_save(self):
+        """Gate T: a latched leaf keeps the label of the event that latched it, durably."""
+        store = self.make_store()
+        evaluator = ConditionEvaluator(store)
+        both = {"tag": "all", "children": [DECISION, EFFECT_LEAF]}
+        await register(evaluator, both)
+        tainted = Label(
+            frozenset({"owner", "external:mail"}), frozenset({"external:mail"}), frozenset()
+        )
+        await evaluator.evaluate("c1", [decision_ev(label=tainted)], now=NOW)
+        latched = await self.instance(store, "c1")
+        assert latched.leaf_labels == {"0": tainted}
+        # A later batch that only re-holds the leaf keeps what was recorded.
+        await evaluator.evaluate("c1", [decision_ev(position=2, label=Label.owner())], now=NOW)
+        assert (await self.instance(store, "c1")).leaf_labels == {"0": tainted}
+
     async def test_a_label_differing_from_the_registered_one_is_a_changed_boundary(self):
         store, _ = await self.seeded()
         with pytest.raises(RegistrationRefused):

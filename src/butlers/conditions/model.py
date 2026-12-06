@@ -127,6 +127,11 @@ class Instance:
     # every receipt carry exactly this label, never a wider or narrower one. Unknown by default
     # so an unlabelled path is never authoritative.
     label: Label = field(default_factory=Label.unknown)
+    # Per-leaf provenance (bu-dhloi1.305 gate T): the join of the labels of the events that
+    # latched each data leaf true. It only widens, so a later, cleaner event holding the same leaf
+    # never launders the taint of the one that latched it; a fire joins it. A leaf latched
+    # by a registration snapshot or the clock has no entry (the snapshot's own label covers it).
+    leaf_labels: Mapping[str, Label] = field(default_factory=dict)
 
     @property
     def fire_key(self) -> UUID:
