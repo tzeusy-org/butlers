@@ -1351,6 +1351,8 @@ async def test_send_files_keeps_lead_and_uploads_in_one_chat_slot():
     module = _files_module()
     lead_started = asyncio.Event()
     release_lead = asyncio.Event()
+    upload_started = asyncio.Event()
+    release_upload = asyncio.Event()
     same_chat_waiting = asyncio.Event()
     calls: list[tuple[str, str, int | str | None]] = []
 
@@ -1370,6 +1372,9 @@ async def test_send_files_keeps_lead_and_uploads_in_one_chat_slot():
         if message_id == 101:
             lead_started.set()
             await release_lead.wait()
+        elif method == "sendDocument":
+            upload_started.set()
+            await release_upload.wait()
         return httpx.Response(
             200,
             request=httpx.Request("POST", url),
@@ -1402,6 +1407,14 @@ async def test_send_files_keeps_lead_and_uploads_in_one_chat_slot():
                 assert other["result"]["message_id"] == 102
                 assert calls == [("123", "sendMessage", 7), ("456", "sendMessage", None)]
                 release_lead.set()
+                await upload_started.wait()
+                # The batch is parked mid-upload; give the woken contender ample turns
+                # to post if the chat slot were not held across the uploads.
+                for _ in range(20):
+                    await asyncio.sleep(0)
+                assert same_chat_waiting.is_set() and not contender.done()
+                assert ("123", "sendMessage", None) not in calls
+                release_upload.set()
                 batch_result, contender_result = await asyncio.gather(batch, contender)
         finally:
             for task in tasks:
