@@ -259,11 +259,19 @@ class BrokerLedger:
         return True
 
     async def pending_inbox(self, goal_id: UUID, limit: int) -> list[Any]:
-        """The goal's unconsumed inbox rows, oldest first (the goal is locked)."""
+        """The goal's unconsumed inbox rows, oldest first (the goal is locked).
+
+        ``rejected_effect_id`` is the effect a timer wait rode on when the owner rejected it: the
+        wake that row records is that rejection, not a fire of the wait's condition.
+        """
         return await self.connection.fetch(
-            "SELECT id, source_ref, input_kind, reply_effect_id, envelope_id, event_id, created_at "
-            "FROM switchboard.goal_inbox "
-            "WHERE goal_id = $1 AND consumed_at IS NULL ORDER BY created_at, id LIMIT $2",
+            "SELECT i.id, i.source_ref, i.input_kind, i.reply_effect_id, i.envelope_id, "
+            "i.event_id, i.created_at, (SELECT e.approval_effect_id "
+            "FROM switchboard.wait_envelopes e "
+            "JOIN switchboard.effects f ON (f.goal_id, f.id) = (e.goal_id, e.approval_effect_id) "
+            "WHERE e.goal_id = i.goal_id AND e.id = i.envelope_id AND f.status = 'rejected') "
+            "AS rejected_effect_id FROM switchboard.goal_inbox i "
+            "WHERE i.goal_id = $1 AND i.consumed_at IS NULL ORDER BY i.created_at, i.id LIMIT $2",
             goal_id,
             limit,
         )

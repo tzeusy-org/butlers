@@ -300,9 +300,11 @@ class WakeAdmission:
     async def admit_rejection(self, goal_id: UUID, envelope_id: UUID) -> WakeResult | None:
         """Wake a waiting goal because the owner rejected the action its wait rode on.
 
-        The one wake carries the reason ``approval:rejected`` so the successor lead replans knowing
-        the owner declined. It is not a timer fire, so the tap does not gate it. ``None`` when the
-        goal is not waiting on this open envelope (nothing to wake).
+        It is stored as an ordinary wake (inbox kind ``condition_fire``); the in-memory fire's
+        reason ``approval:rejected`` is not persisted. What tells the successor lead the owner
+        declined is ``goal.inbox``, which derives ``rejected_effect_id`` from the envelope's
+        rejected approval effect. It is not a timer fire, so the tap does not gate it. ``None``
+        when the goal is not waiting on this open envelope (nothing to wake).
         """
         goal = await self.connection.fetchrow(
             "SELECT id, status FROM switchboard.goals WHERE id = $1 FOR UPDATE", goal_id

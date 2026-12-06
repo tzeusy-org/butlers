@@ -608,23 +608,46 @@ async def test_a_shown_envelope_for_an_effect_with_no_live_wait_is_stale(broker_
         assert caught.value.reason == "stale"
 
 
-async def reject_wakes(h, goal: UUID, envelope_id: UUID) -> None:
-    """The owner's rejection ended the wait and woke the goal once, with nothing else pending."""
+async def reject_wakes(h, goal: UUID, envelope_id: UUID, effect: UUID, lead) -> None:
+    """The owner's rejection ended the wait and woke the goal once; the lead is told why."""
     assert await h.goal_status(goal) == "admitted"
     assert (await envelope(h, goal))["state"] == "fired"
     intents = await h.w.owner.fetch(
-        "SELECT state, cancelled_reason FROM switchboard.wake_intents WHERE goal_id = $1 "
-        "AND envelope_id = $2",
+        "SELECT state FROM switchboard.wake_intents WHERE goal_id = $1 AND envelope_id = $2",
         goal,
         envelope_id,
     )
     assert [r["state"] for r in intents] == ["pending"]
-    reason = await h.w.owner.fetchval(
+    kind = await h.w.owner.fetchval(
         "SELECT input_kind FROM switchboard.goal_inbox WHERE goal_id = $1 AND envelope_id = $2",
         goal,
         envelope_id,
     )
-    assert reason == "condition_fire"
+    assert kind == "condition_fire"  # the stored row is a wake's; the lead's read tells it apart
+    item = await lead_inbox(h, goal, envelope_id)
+    assert item["rejected_effect_id"] == str(effect)
+    assert set(item) <= {
+        "inbox_id",
+        "source_ref",
+        "kind",
+        "reply_effect_id",
+        "received_at",
+        "envelope_id",
+        "event_id",
+        "rejected_effect_id",
+    }  # ids only: no content
+
+
+async def lead_inbox(h, goal: UUID, envelope_id: UUID) -> dict:
+    """What the successor lead reads for the rejection wake (it launches under its own token)."""
+    await h.runner.supervise_once()  # launches the pending wake's lead
+    successor = await h.launched(2)
+    (item,) = (
+        r
+        for r in (await h.w.broker.goal_inbox(goal, successor.token))["replies"]
+        if r.get("envelope_id") == str(envelope_id)
+    )
+    return item
 
 
 async def test_rejecting_the_effect_ends_the_wait_and_wakes_the_goal(broker_db_url):
@@ -637,7 +660,7 @@ async def test_rejecting_the_effect_ends_the_wait_and_wakes_the_goal(broker_db_u
         rejected = await OwnerDecisions(h.w.broker, live=True).reject(goal, effect, OWNER_CTX)
 
         assert rejected.outcome == "rejected"
-        await reject_wakes(h, goal, env["id"])
+        await reject_wakes(h, goal, env["id"], effect, lead)
         # The timer fire that was already pending can no longer wake it a second time.
         late = await h.runner.admit_wake(fire)
         assert late.state == "not_admitted" and late.reason == "goal_not_waiting"
@@ -664,4 +687,4 @@ async def test_a_set_rejection_ends_the_wait_the_same_way(broker_db_url):
         )
 
         assert [o.status for o in decided.outcomes] == ["rejected", "rejected"]
-        await reject_wakes(h, goal, env["id"])
+        await reject_wakes(h, goal, env["id"], effect, lead)

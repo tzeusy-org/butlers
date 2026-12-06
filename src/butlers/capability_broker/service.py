@@ -857,6 +857,9 @@ class Broker:
                             # Identifiers only: the lead reads what woke it, never a body.
                             item["envelope_id"] = str(row["envelope_id"])
                             item["event_id"] = str(row["event_id"])
+                            if row["rejected_effect_id"] is not None:
+                                # The owner rejected the action the wait rode on: this is no fire.
+                                item["rejected_effect_id"] = str(row["rejected_effect_id"])
                         delivered.append(item)
         if exhausted is not None:
             raise exhausted

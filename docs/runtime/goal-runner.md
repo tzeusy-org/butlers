@@ -611,8 +611,9 @@ the other leaves do not.
 - Rejecting the effect (a single decision or an item of a decision set, one shared helper
   `OwnerDecisionLedger.end_timer_wait`) ends the wait in the receipt's transaction: its unlaunched
   wake intents are cancelled with reason `rejected` (sw_093 widens the vocabulary), and a goal still
-  waiting on the open envelope is woken once with the reason `approval:rejected`, so it replans
-  knowing the owner declined and is never stranded in `waiting`. A goal not waiting on it has the
+  waiting on the open envelope is woken once; the successor lead's `goal.inbox` item for that wake carries `rejected_effect_id`
+  (the effect the owner rejected; ids only) and no timer fire happened, so it replans knowing the
+  owner declined and is never stranded in `waiting`. A goal not waiting on it has the
   envelope cancelled instead. A set decision wakes after the set is marked decided, because the new
   lead epoch supersedes any set still open at an earlier one.
 - Not yet: the card that shows the envelope and supplies the digest, and the supersede that stales
