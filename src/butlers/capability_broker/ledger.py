@@ -314,10 +314,14 @@ class BrokerLedger:
         to the refusal record, in the same transaction.
         """
         recorded = capability if _CATALOG_IDENTITY.fullmatch(capability) else UNPUBLISHED_CAPABILITY
+        # sw_091 keeps one unauthenticated refusal per reason per UTC hour, so a flood from
+        # anyone who can reach the endpoint is bounded; a duplicate is dropped, not an error.
+        dedupe = " ON CONFLICT DO NOTHING" if principal is None else ""
         refusal_id = await self.connection.fetchval(
             "INSERT INTO switchboard.broker_refusals "
-            "(goal_id, invocation_id, capability, reason, effect_id) VALUES ($1, $2, $3, $4, $5) "
-            "RETURNING id",
+            "(goal_id, invocation_id, capability, reason, effect_id) VALUES ($1, $2, $3, $4, $5)"
+            + dedupe
+            + " RETURNING id",
             principal.goal_id if principal else None,
             principal.invocation_id if principal else None,
             recorded,
