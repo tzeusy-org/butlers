@@ -35,10 +35,20 @@ from butlers.module_state import ModuleRuntimeState
 logger = logging.getLogger(__name__)
 
 
-def _refuse_unverified(tool_name: str) -> None:
-    """Raise, so the refusal is an MCP error result, never a committed-looking payload."""
+def _refuse_unverified(tool_name: str, *, module_name: str | None = None) -> None:
+    """Raise, so the refusal is an MCP error result, never a committed-looking payload.
+
+    The refusal is captured first: a refused call must leave a trace in the session's
+    tool-call capture even though it never reaches policy or the handler.
+    """
     refusal = unverified_call_refusal(tool_name)
     if refusal is not None:
+        capture_tool_call(
+            tool_name=tool_name,
+            module_name=module_name,
+            outcome="refused",
+            result_payload=refusal,
+        )
         raise ToolError(json.dumps(refusal, sort_keys=True))
 
 
@@ -307,7 +317,7 @@ class _SpanWrappingMCP:
             async def instrumented(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
                 # First step: with verification enforced, a call no verified
                 # assertion was bound for never reaches policy or handler.
-                _refuse_unverified(resolved_tool_name)
+                _refuse_unverified(resolved_tool_name, module_name=self._module_name)
                 self._log_tool_call(resolved_tool_name)
                 capture_input = _visible_capture_input(
                     kwargs,
@@ -434,7 +444,7 @@ class _ToolCallLoggingMCP:
 
             @functools.wraps(fn)
             async def instrumented(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
-                _refuse_unverified(resolved_tool_name)
+                _refuse_unverified(resolved_tool_name, module_name=self._module_name)
                 self._log_tool_call(resolved_tool_name)
                 capture_input = _visible_capture_input(
                     kwargs,
