@@ -15,7 +15,12 @@ RUN --network=none --mount=from=codex-compiler-artifacts,source=debs,target=/inp
 COPY --from=genai-sdk-artifacts /js-genai/ /inputs/sdk/js-genai/
 COPY --from=google-auth-artifacts /google-auth-library/ /inputs/sdk/google-auth-library/
 COPY scripts/runtime_clis/produce_gemini_component.py scripts/runtime_clis/produce_npm_artifact.py scripts/runtime_clis/produce_codex_artifacts.py scripts/runtime_clis/prepare_vendor.py scripts/runtime_clis/materialize_inputs.py scripts/runtime_clis/runtime_artifacts.py /recipe/scripts/runtime_clis/
-COPY deploy/runtime-clis/ /recipe/deploy/runtime-clis/
+# Only the manifests these producers read; the docs beside them stay out of the recipe
+# so a README edit does not rebuild (or change the cache key of) this context.
+COPY deploy/runtime-clis/builders.json deploy/runtime-clis/debian-system-inputs.json deploy/runtime-clis/runtime-inputs.json deploy/runtime-clis/toolchains.json /recipe/deploy/runtime-clis/
+COPY deploy/runtime-clis/codex/ /recipe/deploy/runtime-clis/codex/
+COPY deploy/runtime-clis/gemini/ /recipe/deploy/runtime-clis/gemini/
+COPY deploy/runtime-clis/npm-artifacts/ /recipe/deploy/runtime-clis/npm-artifacts/
 COPY Dockerfile.gemini-artifacts /recipe/Dockerfile.gemini-artifacts
 WORKDIR /opt/js-build
 

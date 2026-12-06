@@ -65,7 +65,14 @@ reused only when its input fingerprint matches. The fingerprint is a SHA-256 ove
   and content digest, taken from the frozen-source identity);
 - its build arguments, platform and target;
 - the full tree digest (paths, types, permission bits and bytes) of every named
-  context it consumes.
+  context it consumes, except `python-source`, which enters as its dependency
+  inputs only: the snapshot's tracked files other than `src/` (pyproject.toml,
+  uv.lock, the Python helper scripts). The Python context holds the dependency
+  wheelhouse, uv cache and those pins, not the package source; the snapshot's
+  `src/` and HEAD-stamped `source-inputs.json` change on every commit without
+  changing it. The application build re-runs `python_entrypoint.py verify-build`
+  against its own complete source, so a reused context is still checked against
+  the code being deployed.
 
 Base images, toolchains and network fetches are pinned by digest inside those
 files, so equal fingerprints mean the build would read the same inputs. A
@@ -84,6 +91,25 @@ finished, so a retry resumes from the failure. Producers still run serially:
 the owner-signal boundary installs main-thread signal handlers, and the
 nightly `--prune-build-cache` would race concurrent builds. Nightly does not
 pass `--cache`.
+### Input-addressed plan (`--plan`) and partial runs (`--only`)
+
+`--plan --project DIR` prints one JSON object and builds nothing: an
+input-addressed key per producer and one for the base image
+(`Dockerfile.base`, its `COPY` sources, the system context and the runtime
+closure inputs). It differs from the cache fingerprint in one way: a consumed
+context enters as its producer's input key instead of the digest of its bytes,
+so the whole graph is keyed from tracked checkout bytes alone, in seconds.
+Fetched Debian contexts are keyed by their digest-pinned manifest and fetcher.
+Equal keys mean identical recipes and pinned inputs, not identical bytes.
+
+`--only NAME[,NAME...]` runs just the named producers and refuses a set that
+omits a producer one of them consumes. It skips any Debian fetch or Python
+snapshot the selection does not read and skips the runtime closure, and
+publishes a `PARTIAL_CONTEXTS` set. That set is never a base-image input. The
+dev redeploy uses `--only python,go` when the registry already holds a base image
+tagged with the current base key, and skips the CLI producers, the runtime
+closure and the base build.
+
 The three-hour per-producer watchdog accommodates the measured full Codex
 release build (about 85 minutes); it is a bound, not a timing-success claim.
 

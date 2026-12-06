@@ -21,7 +21,14 @@ RUN --network=none --mount=from=codex-compiler-artifacts,source=debs,target=/inp
 # the same Node binary SHA and bundled npm version as toolchains.json.
 COPY --from=node-toolchain /usr/local/ /opt/node/
 COPY scripts/runtime_clis/prepare_vendor.py scripts/runtime_clis/produce_codex_artifacts.py scripts/runtime_clis/produce_npm_artifact.py /recipe/scripts/runtime_clis/
-COPY deploy/runtime-clis/ /recipe/deploy/runtime-clis/
+# Only the manifests these producers read; the docs beside them stay out of the recipe
+# so a README edit does not rebuild (or change the cache key of) this context.
+COPY deploy/runtime-clis/builders.json deploy/runtime-clis/debian-system-inputs.json deploy/runtime-clis/runtime-inputs.json deploy/runtime-clis/toolchains.json /recipe/deploy/runtime-clis/
+COPY deploy/runtime-clis/codex/ /recipe/deploy/runtime-clis/codex/
+COPY deploy/runtime-clis/gemini/ /recipe/deploy/runtime-clis/gemini/
+COPY deploy/runtime-clis/npm-artifacts/ /recipe/deploy/runtime-clis/npm-artifacts/
+COPY deploy/runtime-clis/google-auth-library/ /recipe/deploy/runtime-clis/google-auth-library/
+COPY deploy/runtime-clis/js-genai/ /recipe/deploy/runtime-clis/js-genai/
 COPY Dockerfile.npm-artifacts /recipe/Dockerfile.npm-artifacts
 WORKDIR /opt/js-build
 

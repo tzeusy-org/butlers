@@ -386,6 +386,9 @@ def recipe_project(project):
             "scripts/runtime_clis/runtime_artifacts.py",
             "deploy/runtime-clis/runtime-inputs.json",
             producer.ORCHESTRATOR,
+            # Docs beside the manifests: no recipe may read them.
+            "deploy/runtime-clis/README.md",
+            "deploy/runtime-clis/image-contexts.md",
             *producer.FETCHED.values(),
             *(
                 f"scripts/runtime_clis/{name}.py"
@@ -643,7 +646,7 @@ def test_plan_is_stable_and_reads_no_context(recipe_project):
         ("uv.lock", {"python"}),
         ("whatsapp-bridge/placeholder", {"go"}),
         ("Dockerfile.codex-artifacts", {"codex", "native", "base"}),
-        # The npm, Gemini and OpenCode recipes COPY all of deploy/runtime-clis/.
+        # Every npm, Gemini and OpenCode recipe reads the runtime manifest.
         (
             "deploy/runtime-clis/runtime-inputs.json",
             {
@@ -658,6 +661,8 @@ def test_plan_is_stable_and_reads_no_context(recipe_project):
             },
         ),
         ("Dockerfile.base", {"base"}),
+        ("deploy/runtime-clis/README.md", set()),
+        ("deploy/runtime-clis/image-contexts.md", set()),
         # Fetch flags and the closure's component mapping live in the orchestrator.
         ("scripts/runtime_clis/produce_image_contexts.py", {"base"}),
         ("deploy/runtime-clis/codex/compiler-inputs.json", None),
@@ -758,3 +763,39 @@ def test_the_command_line_passes_only(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", argv)
     producer.main()
     assert seen["only"] == frozenset({"python", "go"})
+
+
+def _serial_tree_digest(root: Path) -> str:
+    import hashlib
+    import stat
+
+    entries = hashlib.sha256()
+    for directory, names, files in os.walk(root):
+        names.sort()
+        for name in sorted(names + files):
+            path = Path(directory) / name
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                kind, value = "link", os.readlink(path)
+            elif stat.S_ISDIR(info.st_mode):
+                kind, value = "dir", ""
+            else:
+                kind, value = "file", hashlib.sha256(path.read_bytes()).hexdigest()
+            entry = [path.relative_to(root).as_posix(), kind, stat.S_IMODE(info.st_mode), value]
+            entries.update(json.dumps(entry).encode() + b"\n")
+    return entries.hexdigest()
+
+
+def test_parallel_tree_digest_equals_the_serial_walk(tmp_path):
+    root = tmp_path / "context"
+    for index in range(40):
+        path = root / f"d{index % 5}" / f"sub{index % 3}" / f"f{index}.bin"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(os.urandom(index * 997))
+    (root / "d1" / "exec").write_bytes(b"#!/bin/sh\n")
+    (root / "d1" / "exec").chmod(0o755)
+    (root / "d2" / "link").symlink_to("../d1/exec")
+    (root / "empty").mkdir()
+    assert producer.tree_digest(root) == _serial_tree_digest(root)
+    (root / "d0" / "sub0" / "f0.bin").write_bytes(b"changed")
+    assert producer.tree_digest(root) == _serial_tree_digest(root)

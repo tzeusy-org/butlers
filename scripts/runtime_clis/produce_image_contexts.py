@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -313,24 +314,34 @@ def copied_sources(recipe: str) -> list[str] | None:
 
 
 def tree_digest(root: Path) -> str:
-    """Digest of every relative path, file type, permission bits and content below root."""
-    entries = hashlib.sha256()
+    """Digest of every relative path, file type, permission bits and content below root.
+
+    File contents hash on a thread pool (hashlib releases the GIL while it reads and
+    hashes), so a multi-gigabyte cached context verifies at disk speed; the entries are
+    still folded in sorted walk order, so the digest is the same as a serial walk's.
+    """
+    walked: list[tuple[str, str, int, Path | str]] = []
     for directory, names, files in os.walk(root):
         names.sort()
         for name in sorted(names + files):
             path = Path(directory) / name
             info = path.lstat()
+            relative = path.relative_to(root).as_posix()
             if stat.S_ISLNK(info.st_mode):
-                kind, value = "link", os.readlink(path)
+                walked.append((relative, "link", stat.S_IMODE(info.st_mode), os.readlink(path)))
             elif stat.S_ISDIR(info.st_mode):
-                kind, value = "dir", ""
+                walked.append((relative, "dir", stat.S_IMODE(info.st_mode), ""))
             elif stat.S_ISREG(info.st_mode):
-                kind, value = "file", digest(path)
+                walked.append((relative, "file", stat.S_IMODE(info.st_mode), path))
             else:
                 raise ValueError("context holds a special file")
-            relative = path.relative_to(root).as_posix()
-            entry = [relative, kind, stat.S_IMODE(info.st_mode), value]
-            entries.update(json.dumps(entry).encode() + b"\n")
+    files = [value for _relative, kind, _mode, value in walked if kind == "file"]
+    with ThreadPoolExecutor(max_workers=min(16, (os.cpu_count() or 1) * 2)) as pool:
+        contents = iter(list(pool.map(digest, files)))
+    entries = hashlib.sha256()
+    for relative, kind, mode, value in walked:
+        entry = [relative, kind, mode, next(contents) if kind == "file" else value]
+        entries.update(json.dumps(entry).encode() + b"\n")
     return entries.hexdigest()
 
 
