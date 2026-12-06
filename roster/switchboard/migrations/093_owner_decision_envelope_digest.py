@@ -10,6 +10,10 @@ showed the wait's envelope. ``owner_decision_items.envelope_digest`` is that rec
 for every decision that showed none. Additive; nothing writes it until the card does (T2), so no
 timer wait can wake before then.
 
+``wait_envelopes`` gains ``ck_envelope_timer_tap``: a ``conditions`` envelope whose predicate holds an
+``at`` or ``transition`` leaf must name its approval effect and carry its approval digest, so the
+tap is enforced from the stored predicate and not from whether the writer remembered to set it.
+
 The receipt tables stay append-only (their existing triggers are untouched). The downgrade refuses
 while any receipt holds a digest.
 """
@@ -31,6 +35,12 @@ def upgrade() -> None:
         ALTER TABLE switchboard.owner_decision_items
             ADD CONSTRAINT ck_owner_decision_envelope_digest
             CHECK (envelope_digest IS NULL OR envelope_digest ~ '^[0-9a-f]{64}$');
+        ALTER TABLE switchboard.wait_envelopes DROP CONSTRAINT IF EXISTS ck_envelope_timer_tap;
+        ALTER TABLE switchboard.wait_envelopes ADD CONSTRAINT ck_envelope_timer_tap CHECK (
+            kind <> 'conditions'
+            OR NOT jsonb_path_exists(
+                predicate, '$.** ? (@.tag == "at" || @.tag == "transition")')
+            OR (approval_effect_id IS NOT NULL AND approval_digest IS NOT NULL));
     """)
 
 
@@ -45,6 +55,7 @@ def downgrade() -> None:
                 RAISE EXCEPTION 'Cannot discard the envelope digests owner approvals recorded';
             END IF;
         END $$;
+        ALTER TABLE switchboard.wait_envelopes DROP CONSTRAINT IF EXISTS ck_envelope_timer_tap;
         ALTER TABLE switchboard.owner_decision_items
             DROP CONSTRAINT IF EXISTS ck_owner_decision_envelope_digest;
         ALTER TABLE switchboard.owner_decision_items DROP COLUMN IF EXISTS envelope_digest;

@@ -502,3 +502,21 @@ async def test_a_transition_with_no_timeline_reader_is_refused_as_policy(broker_
         args = tapped(transition(owner), effect)
         assert await refused(wait_until(h, goal, lead.token, args)) is Reason.POLICY
         await nothing_recorded(h, goal, lead)
+
+
+async def test_a_receipt_for_another_effect_with_the_right_digest_is_not_the_tap(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        other = await h.w.broker.call(
+            goal,
+            lead.token,
+            NOTIFY.identity,
+            {"entity_id": str(uuid4()), "message": "Another", "channel": "telegram"},
+        )
+        assert other.status == "parked"
+        env = await tap_wait(h, goal, lead, effect)
+        fire = await clock_fire(h, env)
+
+        await receipt(h, goal, other.effect_id, env["approval_digest"])
+
+        assert (await h.runner.admit_wake(fire)).state == "held"

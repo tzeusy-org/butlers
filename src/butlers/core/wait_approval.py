@@ -22,7 +22,9 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 #: Leaf tags whose wake a third party or the clock controls: a wait naming one needs the tap.
 TIMER_TAGS = frozenset({"at", "transition"})
@@ -46,7 +48,7 @@ def envelope_digest(
         "v": 1,
         "effect": effect_args_digest,
         "predicate": predicate_digest,
-        "deadline_us": int(deadline.astimezone(UTC).timestamp() * 1_000_000),
+        "deadline_us": (deadline.astimezone(UTC) - _EPOCH) // timedelta(microseconds=1),
         "max_wakes": max_wakes,
         "kinds": sorted(set(tags)),
     }
@@ -55,13 +57,16 @@ def envelope_digest(
     ).hexdigest()
 
 
-#: SQL over a ``wait_envelopes`` row aliased ``e``: true when the envelope needs no tap (it is not
-#: a ``conditions`` wait, or names no approval effect) or the owner approved that effect against
-#: exactly this envelope's digest. "The effect was approved" is never enough: only a receipt that
-#: records the digest counts.
+#: SQL over a ``wait_envelopes`` row aliased ``e``: true when the envelope needs no tap or the owner
+#: approved its effect against exactly this envelope's digest. It needs none only if it is not a
+#: ``conditions`` wait, or names no approval effect *and* its stored predicate holds no timer leaf
+#: (the tap-free arm fails closed on the predicate, not on a column a writer may have left NULL).
+#: "The effect was approved" is never enough: only a receipt that records the digest counts.
 TAPPED_SQL = (
-    "(e.kind <> 'conditions' OR e.approval_effect_id IS NULL OR EXISTS ("
+    "(e.kind <> 'conditions' OR (e.approval_effect_id IS NULL AND NOT jsonb_path_exists("
+    'e.predicate, \'$.** ? (@.tag == "at" || @.tag == "transition")\')) '
+    "OR (e.approval_effect_id IS NOT NULL AND EXISTS ("
     "SELECT 1 FROM switchboard.owner_decision_items i "
     "WHERE i.goal_id = e.goal_id AND i.effect_id = e.approval_effect_id "
-    "AND i.outcome = 'approved' AND i.envelope_digest = e.approval_digest))"
+    "AND i.outcome = 'approved' AND i.envelope_digest = e.approval_digest)))"
 )

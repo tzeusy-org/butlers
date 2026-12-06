@@ -86,3 +86,79 @@ def test_the_downgrade_refuses_while_a_receipt_holds_a_digest(postgres_container
     with pytest.raises(Exception, match="Cannot discard the envelope digests"):
         command.downgrade(config, "switchboard@sw_092")  # pinned-revision: sw_093 rollback
     assert asyncio.run(_has_column(url))
+
+
+async def _envelope(connection, predicate: str, effect: str | None, digest: str | None) -> None:
+    await connection.execute(
+        "INSERT INTO switchboard.wait_envelopes (id, goal_id, kind, original_epoch, plan_version,"
+        " plan_digest, predicate, predicate_digest, source_set, permitted_sources, grant_snapshot,"
+        " grant_digest, label_version, label_instr, label_data, label_sens, deadline, max_wakes,"
+        " approval_effect_id, approval_digest) VALUES (gen_random_uuid(), gen_random_uuid(),"
+        " 'conditions', 1, 1, repeat('a', 64), $1::jsonb, repeat('b', 64), ARRAY['clock'],"
+        " ARRAY['clock'], '[]'::jsonb, repeat('c', 64), 1, ARRAY['owner'], ARRAY['owner'],"
+        " ARRAY[]::text[], now() + interval '1 hour', 1, $2::uuid, $3)",
+        predicate,
+        effect,
+        digest,
+    )
+
+
+async def _drop_envelope_fks(connection) -> None:
+    for row in await connection.fetch(
+        "SELECT conname FROM pg_constraint WHERE contype = 'f' "
+        "AND conrelid = 'switchboard.wait_envelopes'::regclass"
+    ):
+        await connection.execute(
+            f'ALTER TABLE switchboard.wait_envelopes DROP CONSTRAINT "{row["conname"]}"'
+        )
+
+
+async def _timer_tap_cases(url) -> None:
+    connection = await asyncpg.connect(url)
+    try:
+        await _drop_envelope_fks(connection)
+        effect = "00000000-0000-4000-8000-000000000001"
+        nested = '{"tag": "all", "children": [{"tag": "decision"}, {"tag": "at", "zone": "UTC"}]}'
+        for predicate in ('{"tag": "at"}', '{"tag": "transition"}', nested):
+            for given in ((None, None), (effect, None), (None, "d" * 64)):
+                with pytest.raises(asyncpg.CheckViolationError):
+                    await _envelope(connection, predicate, *given)
+            await _envelope(connection, predicate, effect, "d" * 64)  # the tap is named
+        # A goal-own predicate needs none.
+        await _envelope(connection, '{"tag": "decision", "subject_id": "x"}', None, None)
+    finally:
+        await connection.close()
+
+
+def test_a_timer_predicate_cannot_be_stored_without_its_tap(postgres_container):
+    asyncio.run(_timer_tap_cases(_db(postgres_container)))
+
+
+async def _tap_free_arm(url) -> list[bool]:
+    """The wake gate's SQL on synthetic rows: a timer predicate with no effect is never tapped."""
+    from butlers.core.wait_approval import TAPPED_SQL
+
+    connection = await asyncpg.connect(url)
+    try:
+        results = []
+        for predicate, effect in (
+            ('{"tag": "at"}', None),
+            ('{"tag": "all", "children": [{"tag": "transition"}]}', None),
+            ('{"tag": "decision"}', None),
+        ):
+            results.append(
+                await connection.fetchval(
+                    f"SELECT {TAPPED_SQL} FROM (SELECT 'conditions'::text AS kind, "
+                    "gen_random_uuid() AS goal_id, $1::uuid AS approval_effect_id, "
+                    "$2::jsonb AS predicate, NULL::text AS approval_digest) e",
+                    effect,
+                    predicate,
+                )
+            )
+        return results
+    finally:
+        await connection.close()
+
+
+def test_the_tap_free_arm_of_the_wake_gate_fails_closed_on_the_predicate(postgres_container):
+    assert asyncio.run(_tap_free_arm(_db(postgres_container))) == [False, False, True]
