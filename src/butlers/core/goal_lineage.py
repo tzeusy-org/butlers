@@ -82,6 +82,10 @@ class VerifiedLineage:
     # replan exception): unmet, it writes nothing and declines, and the broker
     # parks the call. ``None`` for every unconditional call.
     conditional: str | None = None
+    # Set only by the domain verifier, which checked ``args_digest`` against the raw wire
+    # arguments of this very call before any coercion. A consumer inside the call's own
+    # handler may rely on that match instead of re-deriving a digest from coerced kwargs.
+    wire_verified: bool = False
 
     def __post_init__(self) -> None:
         if self.principal == "goal":
@@ -105,7 +109,9 @@ class VerifiedLineage:
             raise ValueError("unknown lineage principal")
 
     @classmethod
-    def from_payload(cls, payload: dict[str, Any]) -> VerifiedLineage:
+    def from_payload(
+        cls, payload: dict[str, Any], *, wire_verified: bool = False
+    ) -> VerifiedLineage:
         effect = payload.get("effect_id")
         goal, invocation = payload["goal_id"], payload["invocation_id"]
         return cls(
@@ -121,6 +127,7 @@ class VerifiedLineage:
             approval_ref=payload.get("approval_ref"),
             principal=payload["principal"],
             conditional=payload.get("conditional"),
+            wire_verified=wire_verified,
         )
 
     def covers(self, tool_name: str, tool_args: dict[str, Any] | None) -> bool:
@@ -136,6 +143,15 @@ class VerifiedLineage:
     def approves(self, tool_name: str, tool_args: dict[str, Any] | None) -> bool:
         """True when the verified ``approval_ref`` covers this exact call."""
         return self.approval_ref is not None and self.covers(tool_name, tool_args)
+
+    def approves_wire_call(self, tool_name: str) -> bool:
+        """True when the approval covers the call whose raw wire arguments were verified.
+
+        The digest match was made over the raw arguments before coercion, so a tool
+        taking a datetime, an Enum or a coerced number is covered exactly as it was
+        approved; re-deriving a digest from its coerced keyword arguments would not.
+        """
+        return self.approval_ref is not None and self.wire_verified and tool_name == self.capability
 
 
 _current: contextvars.ContextVar[VerifiedLineage | None] = contextvars.ContextVar(
@@ -180,11 +196,28 @@ def approving_lineage(
     lineage = _current.get()
     if lineage is None or tool_name is None or not lineage.approves(tool_name, tool_args):
         return None
+    return lineage if _in_verified_task() else None
+
+
+def approving_wire_lineage(tool_name: str | None) -> VerifiedLineage | None:
+    """The lineage whose approved, wire-verified call is the one running in this task.
+
+    For the gate wrapper of the called tool itself, which sees coerced keyword
+    arguments: the middleware's raw-argument digest match is carried instead of
+    being recomputed.
+    """
+    lineage = _current.get()
+    if lineage is None or tool_name is None or not lineage.approves_wire_call(tool_name):
+        return None
+    return lineage if _in_verified_task() else None
+
+
+def _in_verified_task() -> bool:
     try:
         task = asyncio.current_task()
     except RuntimeError:
-        return None
-    return lineage if task is not None and task is _verified_task.get() else None
+        return False
+    return task is not None and task is _verified_task.get()
 
 
 @contextmanager

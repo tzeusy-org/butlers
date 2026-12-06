@@ -13,7 +13,7 @@ to the broker in the result's ``_meta``, bound to the verified call.
 
 Replay across a restart: the seen-call set lives in memory only, so an
 assertion issued before this process started (``iat = exp - 60 s`` earlier
-than the start second) is refused. The broker's D12 effect idempotency makes
+than the start second, rounded up) is refused. The broker's D12 effect idempotency makes
 the one retry that costs safe (decision recorded on bu-pkuny2).
 
 Keys come from a ``version: 1`` verifier keyring parsed by the runtime-probe
@@ -28,6 +28,7 @@ the default-off ``DomainVerificationSwitch`` is on.
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -85,7 +86,8 @@ class DomainVerifier:
         self.audience = audience
         self._keyring = keyring
         self._clock = clock
-        self.started_at = int(clock()) if started_at is None else started_at
+        # Ceiled: an assertion issued in the fraction of the start second is still pre-start.
+        self.started_at = math.ceil(clock()) if started_at is None else started_at
         self._seen: dict[UUID, int] = {}
 
     def _keys(self, now: int) -> dict[str, Ed25519PublicKey]:
@@ -128,7 +130,7 @@ class DomainVerifier:
             now=now,
             claim_call_id=self._claim(now),
         )
-        return VerifiedLineage.from_payload(payload)
+        return VerifiedLineage.from_payload(payload, wire_verified=True)
 
 
 def service_plane_tool_names() -> frozenset[str]:
