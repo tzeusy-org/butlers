@@ -197,7 +197,7 @@ async def test_the_exposure_cause_is_stored_only_for_an_exposed_lineage(exposed,
         origin_butler="messenger",
     )
     [(sql, args)] = [w for w in writes if "goal_exposure_cause" in w[0]]
-    assert args[-2] == stored
+    assert args[-3] == stored
 
 
 @pytest.mark.parametrize(
@@ -224,7 +224,7 @@ async def test_rule_possible_is_the_brokers_answer_and_prepared_tools_never_qual
         origin_butler="messenger",
     )
     [(sql, args)] = [w for w in writes if "goal_rule_possible" in w[0]]
-    assert args[-1] is possible
+    assert args[-2] is possible
 
 
 @pytest.mark.parametrize(

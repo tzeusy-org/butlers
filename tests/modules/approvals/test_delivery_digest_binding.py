@@ -38,6 +38,7 @@ class _Pool:
             "goal_origin": "third_party",
             "goal_exposure_cause": "read",
             "goal_rule_possible": False,
+            "goal_audience": None,
         }
 
 
