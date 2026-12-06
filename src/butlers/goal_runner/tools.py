@@ -208,6 +208,7 @@ _TOOLS = (
                 "deadline": {"type": "string", "format": "date-time"},
                 "max_wakes": {"type": "integer", "minimum": 1, "maximum": MAX_WAKES},
                 "settle_reply_effect_id": {"type": "string"},
+                "approval_effect_id": {"type": "string"},
             },
             "required": ["predicate", "deadline", "max_wakes"],
             "additionalProperties": False,
@@ -428,7 +429,7 @@ class GoalTools:
 
     async def _wait_until(self, goal_id: UUID, token: str, arguments: Any) -> dict[str, Any]:
         keys = {"predicate", "deadline", "max_wakes"}
-        args = _closed(arguments, keys | {"settle_reply_effect_id"}, keys)
+        args = _closed(arguments, keys | {"settle_reply_effect_id", "approval_effect_id"}, keys)
         status = await self.runner.wait_until(
             goal_id,
             token,
@@ -436,6 +437,7 @@ class GoalTools:
             args["deadline"],
             args["max_wakes"],
             args.get("settle_reply_effect_id"),
+            args.get("approval_effect_id"),
         )
         return {"status": status}
 

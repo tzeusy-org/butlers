@@ -588,14 +588,29 @@ sweep at PR5) keeps those goals' echoes read until the event ends and raises one
 resolves at event end, when the answer is accepted again, or when the owner resolves it, and an
 unavailable read raises and resolves nothing. Nothing is sent.
 
-`at` (a clock instant) is goal-own: it needs no reader and its fire label joins the evidence of
-its data leaves. `transition` (a perception state change) is goal-own for the live owner's subject
-alone; "any subject" or another entity is refused `resource`. It is read from the perception
-timeline through an injected `GoalRunner(timeline=...)` source (`conditions.timeline_reader`, no
-floor, so a late commit counts); with no source it is refused `policy`, and a source that fails
-or cannot finish a stream feeds that leaf as unknown (never false) and reports the
-`perception_timeline` dependency. A leaf's taint is recorded when it latches and joins every
-later fire (`conditions.md`). All of this is dark until `WAIT_UNTIL_LIVE`.
+`at` (a clock instant) and `transition` (a perception state change) are timer and evidence waits:
+the goal schedules a follow-up, so they ride the owner's tap (bu-qlx055 = A; RFC 0038 S2.1) and
+the other leaves do not.
+
+- Binding: the wait names `approval_effect_id`, a parked effect of this goal (`resource` if it is
+  not, `policy` if it is missing or given for a wait that needs none). The envelope stores
+  `approval_effect_id` and `approval_digest`, the SHA-256 over the effect's stored-call digest,
+  the predicate digest, the deadline, the wake cap and the sorted leaf tags
+  (`core/wait_approval.envelope_digest`).
+- Gate: the wait wakes nothing until the effect's *approved* owner-decision item records the same
+  `envelope_digest` (`owner_decision_items.envelope_digest`, sw_091). An approval of the effect on
+  a card that showed no envelope, or a different one, never counts; neither does a rejection.
+  Wake admission returns `held` for such a fire (nothing recorded, the sweep offers it again), and
+  the feed does not read the envelope at all until it is approved (`TAPPED_SQL`).
+- Nothing writes the digest yet: the card that shows the envelope and records it is the next
+  slice (T2), so until then a timer wait registers and never wakes. This is the fail-closed state.
+- `transition` may name only the live owner's subject; "any subject" or another entity is refused
+  `resource`. It is read from the perception timeline through an injected
+  `GoalRunner(timeline=...)` source (`conditions.timeline_reader`, no floor, so a late commit
+  counts); with no source it is refused `policy`, and a source that fails or cannot finish a
+  stream feeds that leaf as unknown (never false) and reports the `perception_timeline`
+  dependency. A leaf's taint is recorded when it latches and joins every later fire
+  (`conditions.md`). All of this is dark until `WAIT_UNTIL_LIVE`.
 
 Also refused `policy`: free text, a `deadline` that is not an ISO 8601 timestamp with an offset,
 one later than 45 days after the goal's admission or not in the future, and `max_wakes` outside 1-6. A decision, effect or

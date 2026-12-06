@@ -659,6 +659,7 @@ class GoalRunner:
         deadline: Any,
         max_wakes: Any,
         settle_reply_effect_id: Any = None,
+        approval_effect_id: Any = None,
     ) -> str:
         """``goal.wait_until`` (S2.2): the lead ends; the goal waits on its own conditions.
 
@@ -676,6 +677,7 @@ class GoalRunner:
         if type(max_wakes) is not int or not 1 <= max_wakes <= MAX_WAKES:
             raise BrokerRefused(Reason.POLICY)
         settle = None if settle_reply_effect_id is None else _uuid(settle_reply_effect_id)
+        approval = None if approval_effect_id is None else _uuid(approval_effect_id)
         with _tracer.start_as_current_span(
             "goal.wait_until", record_exception=False, set_status_on_exception=False
         ) as span:
@@ -684,7 +686,9 @@ class GoalRunner:
                 principal = await broker_ledger.authenticate(goal_id, token)
                 span.set_attribute("invocation_id", str(principal.invocation_id))
                 ledger = RunnerLedger(broker_ledger.connection)
-                waited = await ledger.wait_until(principal, canonical, until, max_wakes, settle)
+                waited = await ledger.wait_until(
+                    principal, canonical, until, max_wakes, settle, approval
+                )
             if isinstance(waited, BrokerRefused):
                 raise waited
             children, woken, settled = waited

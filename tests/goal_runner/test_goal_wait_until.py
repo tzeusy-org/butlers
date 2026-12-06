@@ -20,6 +20,7 @@ from butlers.capability_broker.contracts import Reason
 from butlers.conditions import ConditionEvaluator, ConditionEvent
 from butlers.conditions.sql import PostgresConditionStore, intent_from_row
 from butlers.core.goal_admission import decode_grants, encode_grants, intersect
+from butlers.core.wait_approval import envelope_digest
 from tests.capability_broker.test_broker_ledger import NOTIFY, SEND, TO_OWNER
 from tests.goal_runner.test_goal_runner import SEARCH, _grant, harness, refused
 from tests.goal_runner.test_goal_wake_runner import waiting_on_conditions
@@ -56,7 +57,13 @@ def wait_args(predicate, deadline: str | None = None, max_wakes=1) -> dict:
 async def wait_until(h, goal: UUID, token: str, args: dict) -> dict:
     """The runner's ``goal.wait_until`` path; the tool is dark to leads until PR2 (below)."""
     status = await h.runner.wait_until(
-        goal, token, args.get("predicate"), args.get("deadline"), args.get("max_wakes")
+        goal,
+        token,
+        args.get("predicate"),
+        args.get("deadline"),
+        args.get("max_wakes"),
+        None,
+        args.get("approval_effect_id"),
     )
     return {"status": status}
 
@@ -329,6 +336,14 @@ def transition(subject) -> dict:
     }
 
 
+def at_leaf(minutes: int = 10) -> dict:
+    return {
+        "tag": "at",
+        "instant": (datetime.now(UTC) + timedelta(minutes=minutes)).isoformat(),
+        "zone": "UTC",
+    }
+
+
 class NoRows:
     """A timeline reader that reads nothing and finishes every stream."""
 
@@ -336,31 +351,154 @@ class NoRows:
         return type("Read", (), {"events": [], "incomplete": frozenset()})()
 
 
-async def test_an_at_leaf_is_goal_own_and_waits(broker_db_url):
-    async with harness(broker_db_url) as h:
-        goal, lead, _ = await parked(h)
-        at = {"tag": "at", "instant": (datetime.now(UTC) + timedelta(minutes=10)).isoformat()}
-        at["zone"] = "UTC"
-        assert (await wait_until(h, goal, lead.token, wait_args(at)))["status"] == "waiting"
+def tapped(predicate, effect: UUID, **kw) -> dict:
+    return {**wait_args(predicate, **kw), "approval_effect_id": str(effect)}
 
 
-async def test_a_transition_with_no_timeline_reader_is_refused_as_policy(broker_db_url):
+async def owner_entity(h) -> UUID:
+    return await h.w.owner.fetchval("SELECT id FROM public.entities WHERE 'owner'=ANY(roles)")
+
+
+async def tap_wait(h, goal, lead, effect, predicate=None):
+    """Register a tapped ``at`` wait on ``effect``; returns the envelope row."""
+    args = tapped(predicate or at_leaf(), effect, max_wakes=2)
+    assert (await wait_until(h, goal, lead.token, args))["status"] == "waiting"
+    return await envelope(h, goal)
+
+
+async def receipt(h, goal, effect, digest: str | None, outcome: str = "approved") -> None:
+    row = await h.w.owner.fetchrow(
+        "SELECT approval_ref, args_digest FROM switchboard.effects WHERE id = $1", effect
+    )
+    decision = uuid4()
+    await h.w.owner.execute(
+        "INSERT INTO switchboard.owner_decisions (id, goal_id, decision, decided_by, via) "
+        "VALUES ($1, $2, 'approve', 'owner', 'test')",
+        decision,
+        goal,
+    )
+    await h.w.owner.execute(
+        "INSERT INTO switchboard.owner_decision_items (decision_id, goal_id, effect_id, "
+        "approval_ref, args_digest, outcome, envelope_digest) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+        decision,
+        goal,
+        effect,
+        row["approval_ref"],
+        row["args_digest"],
+        outcome,
+        digest,
+    )
+
+
+async def clock_fire(h, env):
+    """The fire the evaluator makes once the wait's ``at`` instant has passed."""
+    (instance,) = env["condition_instance_ids"]
+    evaluator = ConditionEvaluator(PostgresConditionStore(h.w.broker.pool))
+    fired = await evaluator.evaluate(instance, [], now=datetime.now(UTC) + timedelta(minutes=11))
+    assert fired.intent is not None
+    return fired.intent
+
+
+async def test_an_at_wait_needs_a_parked_effect_of_its_goal_to_approve_it(broker_db_url):
     async with harness(broker_db_url) as h:
-        goal, lead, _ = await parked(h)
-        owner = await h.w.owner.fetchval("SELECT id FROM public.entities WHERE 'owner'=ANY(roles)")
-        reason = await refused(wait_until(h, goal, lead.token, wait_args(transition(owner))))
-        assert reason is Reason.POLICY
+        goal, lead, effect = await parked(h)
+        _, _, foreign = await parked(h, launch=2)
+        cases = [
+            (wait_args(at_leaf()), Reason.POLICY),  # no approval effect at all
+            (tapped(decision(effect), effect), Reason.POLICY),  # a goal-own wait needs none
+            (tapped(at_leaf(), uuid4()), Reason.RESOURCE),  # no such effect
+            (tapped(at_leaf(), foreign), Reason.RESOURCE),  # another goal's effect
+        ]
+        for args, expected in cases:
+            assert await refused(wait_until(h, goal, lead.token, args)) is expected, args
+        await h.w.owner.execute(
+            "UPDATE switchboard.effects SET status = 'approved' WHERE id = $1", effect
+        )  # no longer parked: the owner already decided it without any envelope
+        reason = await refused(wait_until(h, goal, lead.token, tapped(at_leaf(), effect)))
+        assert reason is Reason.RESOURCE
         await nothing_recorded(h, goal, lead)
+
+
+async def test_a_tapped_wait_stores_the_envelope_digest_it_must_be_approved_against(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        env = await tap_wait(h, goal, lead, effect)
+        args_digest = await h.w.owner.fetchval(
+            "SELECT args_digest FROM switchboard.effects WHERE id = $1", effect
+        )
+        assert env["approval_effect_id"] == effect
+        assert env["approval_digest"] == envelope_digest(
+            args_digest, env["predicate_digest"], env["deadline"], 2, {"at"}
+        )
+
+
+async def test_a_tapped_wait_wakes_nothing_without_a_receipt_that_shows_its_envelope(
+    broker_db_url,
+):
+    async with harness(broker_db_url) as h:
+        # Approved on a card that showed no envelope, or a different one: neither is the tap.
+        for launch, digest in ((1, None), (2, "0" * 64)):
+            goal, lead, effect = await parked(h, launch=launch)
+            env = await tap_wait(h, goal, lead, effect)
+            fire = await clock_fire(h, env)
+            await receipt(h, goal, effect, digest)
+            held = await h.runner.admit_wake(fire)
+            assert held.state == "held" and held.reason == "awaiting_owner_approval"
+            assert (await envelope(h, goal))["state"] == "open"
+            assert await h.goal_status(goal) == "waiting"
+        assert (await h.w.owner.fetchval("SELECT count(*) FROM switchboard.wake_intents")) == 0
+
+
+async def test_a_receipt_for_the_exact_digest_admits_the_held_fire_once(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        env = await tap_wait(h, goal, lead, effect)
+        fire = await clock_fire(h, env)
+        assert (await h.runner.admit_wake(fire)).state == "held"
+
+        await receipt(h, goal, effect, env["approval_digest"])
+        admitted = await h.runner.admit_wake(fire)
+        assert admitted.state == "admitted"
+        assert (await h.runner.admit_wake(fire)).replayed
+        assert (await h.w.owner.fetchval("SELECT count(*) FROM switchboard.wake_intents")) == 1
+
+
+async def test_a_rejection_never_satisfies_the_tap(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        env = await tap_wait(h, goal, lead, effect)
+        fire = await clock_fire(h, env)
+        await receipt(h, goal, effect, env["approval_digest"], outcome="rejected")
+        assert (await h.runner.admit_wake(fire)).state == "held"
+
+
+async def test_the_feed_reads_only_approved_timer_waits(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        env = await tap_wait(h, goal, lead, effect)
+        async with h.runner._txn() as ledger:
+            assert await ledger.condition_waits() == []
+            await receipt(h, goal, effect, env["approval_digest"])
+            assert [g for g, _ in await ledger.condition_waits()] == [goal]
 
 
 async def test_a_transition_may_name_only_the_live_owner(broker_db_url):
     async with harness(broker_db_url) as h:
         h.runner.timeline = NoRows()
-        goal, lead, _ = await parked(h)
-        owner = await h.w.owner.fetchval("SELECT id FROM public.entities WHERE 'owner'=ANY(roles)")
+        goal, lead, effect = await parked(h)
+        owner = await owner_entity(h)
         for subject in (None, uuid4()):  # any subject, and another person
-            reason = await refused(wait_until(h, goal, lead.token, wait_args(transition(subject))))
-            assert reason is Reason.RESOURCE, subject
+            args = tapped(transition(subject), effect)
+            assert await refused(wait_until(h, goal, lead.token, args)) is Reason.RESOURCE
         await nothing_recorded(h, goal, lead)
-        waiting = await wait_until(h, goal, lead.token, wait_args(transition(owner)))
-        assert waiting["status"] == "waiting"
+        args = tapped(transition(owner), effect)
+        assert (await wait_until(h, goal, lead.token, args))["status"] == "waiting"
+
+
+async def test_a_transition_with_no_timeline_reader_is_refused_as_policy(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        owner = await owner_entity(h)
+        args = tapped(transition(owner), effect)
+        assert await refused(wait_until(h, goal, lead.token, args)) is Reason.POLICY
+        await nothing_recorded(h, goal, lead)

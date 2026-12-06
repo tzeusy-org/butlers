@@ -42,6 +42,7 @@ from butlers.core.goal_labels import Label, LabelRefused
 from butlers.core.goal_waiting import WaitLedger
 from butlers.core.goal_wake import WakeAdmission
 from butlers.core.spend_pools import SpendPools
+from butlers.core.wait_approval import TAPPED_SQL, envelope_digest, needs_tap
 
 from . import evidence as evidence_rules
 from .contracts import (
@@ -846,6 +847,7 @@ class RunnerLedger:
         deadline: datetime,
         max_wakes: int,
         settle_reply: UUID | None = None,
+        approval_effect: UUID | None = None,
     ) -> tuple[list[UUID], bool, bool] | BrokerRefused:
         """``goal.wait_until``: the lead ends and the goal waits on its own conditions (S2.2).
 
@@ -857,6 +859,11 @@ class RunnerLedger:
         ``conditions`` envelope opens and its condition instance registers against a snapshot
         read under the goal lock. A predicate that already holds (an unread reply counts as
         input) fires at registration and is admitted here as the wait's wake, exactly once.
+        A wait on ``at`` or ``transition`` is a follow-up the goal schedules, so it must name
+        ``approval_effect``, one of this goal's parked effects (RESOURCE otherwise, POLICY when
+        it is missing, or given for a wait that needs none). The envelope then stores the digest
+        of the envelope the owner must see on that effect's card, and wakes nothing until the
+        owner's approval records that digest (``core/wait_approval``, bu-dhloi1.305 T1).
         Returns the stopped children and whether the goal was woken.
         """
         goal = await self.lock(principal.goal_id)
@@ -868,6 +875,19 @@ class RunnerLedger:
         attendees = await self.own_attendees(principal.goal_id)
         owner = await live_owner(self.connection) if named(predicate).subjects else None
         _check_own(principal.goal_id, predicate, effects, attendees, owner)
+        tags = {leaf.tag for leaf in leaves(predicate)}
+        if needs_tap(tags) != (approval_effect is not None):
+            raise BrokerRefused(Reason.POLICY)
+        effect_digest = None
+        if approval_effect is not None:
+            effect_digest = await self.connection.fetchval(
+                "SELECT args_digest FROM switchboard.effects WHERE goal_id = $1 AND id = $2 "
+                "AND status = 'parked' AND approval_ref IS NOT NULL",
+                principal.goal_id,
+                approval_effect,
+            )
+            if effect_digest is None:
+                raise BrokerRefused(Reason.RESOURCE)
         # The settle marker: a committed owner reply of this goal, and a leaf that waits on
         # acceptance alone. Anything else is refused with nothing recorded.
         if settle_reply is not None and not (
@@ -915,6 +935,12 @@ class RunnerLedger:
             instance,
             settle_reply,
             {k: v for k, v in armed.items() if v},
+            approval_effect,
+            None
+            if effect_digest is None
+            else envelope_digest(
+                effect_digest, predicate_digest(predicate), expires, max_wakes, tags
+            ),
         )
         if opened is None:
             raise BrokerRefused(Reason.UNAVAILABLE)
@@ -1639,6 +1665,7 @@ class RunnerLedger:
             "JOIN switchboard.wait_generations g "
             "ON (g.goal_id, g.envelope_id, g.generation) = (e.goal_id, e.id, e.generation) "
             "WHERE e.kind = 'conditions' AND e.state = 'open' AND o.status = 'waiting' "
+            f"AND {TAPPED_SQL} "
             "ORDER BY e.goal_id"
         )
         return [(row["goal_id"], row["instance_id"]) for row in rows]

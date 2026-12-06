@@ -562,9 +562,7 @@ async def test_an_unreadable_timeline_feeds_unmeasurable_events_and_reports_the_
     for timeline in (None, Failing()):
         runner = GoalRunner(MagicMock(), MagicMock(), catalog_pool=MagicMock(), timeline=timeline)
         events = await runner._read_transitions(leaf, evaluator, now)
-        assert [(e.measurable, e.source) for e in events] == [
-            (False, "perception:owner.place")
-        ]
+        assert [(e.measurable, e.source) for e in events] == [(False, "perception:owner.place")]
     assert evaluator.reporter.report.await_count == 2
     runner = GoalRunner(MagicMock(), MagicMock(), catalog_pool=MagicMock())
     assert await runner._read_transitions(decision(), evaluator, now) == []

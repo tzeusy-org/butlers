@@ -13,9 +13,9 @@ goal:
   effect X", which is never the owner, so a wake from it is exposed.
 
 Those leaves need no approval, since they read only rows this goal already owns and can wake it
-on nothing another principal controls. ``at`` and ``transition`` are refused here, before
-anything is recorded: clock and perception subscriptions are third-party evidence that wait on
-their own approval path.
+on nothing another principal controls. ``at`` and ``transition`` are clock and perception
+subscriptions: the goal schedules a follow-up, so the ledger admits them only with the owner's tap
+(``core/wait_approval``, bu-dhloi1.305 T1), and a transition names only the live owner.
 
 The grant and the registration snapshot are derived from the goal's ledger rows, never from the
 model:

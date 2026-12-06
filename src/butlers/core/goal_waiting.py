@@ -437,6 +437,8 @@ class WaitLedger:
         instance_id: str,
         settle_reply_effect_id: UUID | None = None,
         registration_cursor: dict[str, Any] | None = None,
+        approval_effect_id: UUID | None = None,
+        approval_digest: str | None = None,
     ) -> UUID | None:
         """Wait on a closed predicate over the goal's own ledger (``goal.wait_until``, S2.2).
 
@@ -457,6 +459,8 @@ class WaitLedger:
             predicate_digest=predicate_digest,
             settle_reply_effect_id=settle_reply_effect_id,
             registration_cursor=registration_cursor,
+            effect_id=approval_effect_id,
+            approval_digest=approval_digest,
         )
 
     async def _waiting_grants(self, goal_id: UUID, epoch: int) -> list[dict]:

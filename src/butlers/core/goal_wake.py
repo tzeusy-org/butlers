@@ -34,6 +34,7 @@ from butlers.conditions.predicate import leaves
 from butlers.conditions.sql import intent_from_row
 from butlers.core.goal_admission import SourceRef
 from butlers.core.goal_labels import Label
+from butlers.core.wait_approval import TAPPED_SQL
 
 _REFUSAL_REASONS = (
     "stopped",
@@ -50,9 +51,13 @@ _LAUNCHING_KINDS = ("conditions", "owner_answer", "approval", "decision_set")
 
 @dataclass(frozen=True, slots=True)
 class WakeResult:
-    """How a fire ended: ``admitted``, ``not_admitted``, or ``unmapped`` (not a goal's wait)."""
+    """How a fire ended: ``admitted``, ``not_admitted``, or ``unmapped`` (not a goal's wait).
 
-    state: Literal["admitted", "not_admitted", "unmapped"]
+    ``held`` is not an end: the wait is a timer or evidence wait whose owner approval has not
+    recorded its envelope digest, so nothing is recorded and the sweep offers the fire again.
+    """
+
+    state: Literal["admitted", "not_admitted", "unmapped", "held"]
     reason: str | None = None
     goal_id: UUID | None = None
     intent_id: UUID | None = None
@@ -287,7 +292,20 @@ class WakeAdmission:
             )
         if reason is not None:
             return await self._refuse(fire, goal_id, envelope_id, wake_generation, reason)
+        if not await self._tapped(goal_id, envelope_id):
+            return WakeResult("held", "awaiting_owner_approval", goal_id)
         return await self._admit(fire, goal, envelope, wake_generation)
+
+    async def _tapped(self, goal_id: UUID, envelope_id: UUID) -> bool:
+        """Whether the envelope needs no owner tap, or the owner approved exactly its digest."""
+        return bool(
+            await self.connection.fetchval(
+                f"SELECT {TAPPED_SQL} FROM switchboard.wait_envelopes e "
+                "WHERE e.goal_id = $1 AND e.id = $2",
+                goal_id,
+                envelope_id,
+            )
+        )
 
     @staticmethod
     def _refusal(goal: Any, envelope: Any, wake_generation: int) -> str | None:
