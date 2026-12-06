@@ -216,6 +216,10 @@ Scope: v1-mandatory
 - **WHEN** a goal waits for an exact owner answer, or asks approval for an effect plus envelope
 - **THEN** answer-only waiting adds no approval; the latter binds exact digests and only bounded follow-ups, never an exposed extension
 
+#### Scenario: A timer or evidence wait wakes only under the approval whose card showed its envelope
+- **WHEN** a goal waits on a clock instant or a perception transition, a follow-up it schedules itself (owner decision d7, bu-qlx055 = A; RFC 0038 S2.1)
+- **THEN** the envelope binds one parked effect of the goal and a digest over that effect, the predicate, the deadline, the wake cap and the leaf kinds; it wakes nothing until the owner's approval of that effect records exactly that digest, an approval on a card that showed no envelope or another one admits nothing, a rejection cancels the envelope, and the same digest on rearm needs no new approval while any widening is a new envelope
+
 #### Scenario: Stop wins a competing wake
 - **WHEN** Stop and a condition fire race for the goal fence
 - **THEN** a fire committed first is retained honestly; a losing or later wake cannot launch or execute

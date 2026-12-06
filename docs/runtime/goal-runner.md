@@ -602,8 +602,15 @@ the other leaves do not.
   a card that showed no envelope, or a different one, never counts; neither does a rejection.
   Wake admission returns `held` for such a fire (nothing recorded, the sweep offers it again), and
   the feed does not read the envelope at all until it is approved (`TAPPED_SQL`).
-- Nothing writes the digest yet: the card that shows the envelope and records it is the next
-  slice (T2), so until then a timer wait registers and never wakes. This is the fail-closed state.
+- Recording the tap (T2a): `OwnerDecisions.approve(..., shown_envelope=digest)` compares the digest
+  the approved card showed with the live envelope's own, under the goal lock. A different digest,
+  or one for an effect with no live wait, refuses `stale` and decides nothing; the same digest is
+  recorded on the receipt item and is the tap; none still approves the effect but records no
+  digest, so the wait stays held. A rejection cancels the envelope and its unlaunched wake
+  intents. Rearm under an unchanged digest needs no new tap; any widening is a new envelope.
+- Not yet: the card that shows the envelope and supplies the digest, and the supersede that stales
+  an already-sent card (T2b, the domain's delivery layer). Until then nothing supplies a shown
+  digest, so a timer wait registers and never wakes. This is the fail-closed state.
 - `transition` may name only the live owner's subject; "any subject" or another entity is refused
   `resource`. It is read from the perception timeline through an injected
   `GoalRunner(timeline=...)` source (`conditions.timeline_reader`, no floor, so a late commit

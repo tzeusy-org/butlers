@@ -191,11 +191,15 @@ class OwnerDecisionLedger:
         goal_id: UUID,
         owner: OwnerContext,
         decision: str,
-        items: Sequence[tuple[UUID, str, str, str]],
+        items: Sequence[tuple[UUID, str, str, str] | tuple[UUID, str, str, str, str | None]],
         set_id: UUID | None = None,
         set_version: int | None = None,
     ) -> UUID:
-        """Insert one receipt; ``items`` are ``(effect_id, approval_ref, args_digest, outcome)``."""
+        """Insert one receipt; ``items`` are ``(effect_id, approval_ref, args_digest, outcome)``.
+
+        An item may carry a fifth element: the digest of the timer-wait envelope the approved
+        card showed (``core/wait_approval``; None when it showed none).
+        """
         receipt = uuid4()
         await self.connection.execute(
             "INSERT INTO switchboard.owner_decisions (id, goal_id, set_id, set_version, "
@@ -210,8 +214,9 @@ class OwnerDecisionLedger:
         )
         await self.connection.executemany(
             "INSERT INTO switchboard.owner_decision_items (decision_id, goal_id, effect_id, "
-            "approval_ref, args_digest, outcome) VALUES ($1, $2, $3, $4, $5, $6)",
-            [(receipt, goal_id, *item) for item in items],
+            "approval_ref, args_digest, outcome, envelope_digest) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            [(receipt, goal_id, *item[:4], item[4] if len(item) > 4 else None) for item in items],
         )
         return receipt
 
@@ -224,6 +229,33 @@ class OwnerDecisionLedger:
             list(effect_ids),
         )
         return {row["id"]: row for row in rows}
+
+    async def live_envelope(self, goal_id: UUID, effect_id: UUID) -> Any:
+        """The goal's live timer-wait envelope bound to this effect, locked, or None."""
+        return await self.connection.fetchrow(
+            "SELECT id, approval_digest FROM switchboard.wait_envelopes "
+            "WHERE goal_id = $1 AND kind = 'conditions' AND approval_effect_id = $2 "
+            "AND state IN ('open', 'fired') FOR UPDATE",
+            goal_id,
+            effect_id,
+        )
+
+    async def cancel_envelope(self, goal_id: UUID, envelope_id: UUID) -> None:
+        """The owner rejected the effect that carried the wait: it never wakes the goal."""
+        await self.connection.execute(
+            "UPDATE switchboard.wake_intents SET state = 'cancelled', "
+            "cancelled_reason = 'stopped', claimed_by = NULL, claim_expires_at = NULL, "
+            "updated_at = now() WHERE goal_id = $1 AND envelope_id = $2 "
+            "AND state IN ('pending','failed','claimed')",
+            goal_id,
+            envelope_id,
+        )
+        await self.connection.execute(
+            "UPDATE switchboard.wait_envelopes SET state = 'cancelled', updated_at = now() "
+            "WHERE goal_id = $1 AND id = $2 AND state IN ('open', 'fired')",
+            goal_id,
+            envelope_id,
+        )
 
     async def effect_status(self, goal_id: UUID, effect_id: UUID) -> str | None:
         return await self.connection.fetchval(
@@ -284,26 +316,53 @@ class OwnerDecisions:
             raise OwnerDecisionRefused("unavailable")
         self.broker._require_available()
 
-    async def approve(self, goal_id: UUID, effect_id: UUID, owner: OwnerContext) -> ItemOutcome:
-        """The owner approved one parked effect: record, mirror, dispatch its stored call."""
-        return await self._decide_one(goal_id, effect_id, owner, "approve")
+    async def approve(
+        self,
+        goal_id: UUID,
+        effect_id: UUID,
+        owner: OwnerContext,
+        shown_envelope: str | None = None,
+    ) -> ItemOutcome:
+        """The owner approved one parked effect: record, mirror, dispatch its stored call.
+
+        ``shown_envelope`` is the digest of the timer-wait envelope the approved card showed
+        (bu-dhloi1.305 T2), or None when it showed none. When the effect carries a live wait
+        envelope: a shown digest that is not the envelope's refuses ``stale`` (the wait changed or
+        was superseded after the card was shown), the matching digest is recorded on the receipt
+        and is the owner's tap, and None still approves the effect but records no digest, so the
+        wait stays held. A shown digest for an effect with no live envelope refuses ``stale``.
+        """
+        return await self._decide_one(goal_id, effect_id, owner, "approve", shown_envelope)
 
     async def reject(self, goal_id: UUID, effect_id: UUID, owner: OwnerContext) -> ItemOutcome:
         """The owner rejected one parked effect: record it, end it, mirror it."""
         return await self._decide_one(goal_id, effect_id, owner, "reject")
 
     async def _decide_one(
-        self, goal_id: UUID, effect_id: UUID, owner: OwnerContext, decision: str
+        self,
+        goal_id: UUID,
+        effect_id: UUID,
+        owner: OwnerContext,
+        decision: str,
+        shown_envelope: str | None = None,
     ) -> ItemOutcome:
         self.require_live()
         async with self.broker._transaction() as ledger:
-            recorded = await self._record_one(ledger, goal_id, effect_id, owner, decision)
+            recorded = await self._record_one(
+                ledger, goal_id, effect_id, owner, decision, shown_envelope
+            )
         if isinstance(recorded, OwnerDecisionRefused):
             raise recorded
         return await self.drive(recorded)
 
     async def _record_one(
-        self, ledger: Any, goal_id: UUID, effect_id: UUID, owner: OwnerContext, decision: str
+        self,
+        ledger: Any,
+        goal_id: UUID,
+        effect_id: UUID,
+        owner: OwnerContext,
+        decision: str,
+        shown_envelope: str | None = None,
     ) -> _Decided | OwnerDecisionRefused:
         goal = await ledger._lock_goal(goal_id)
         if goal is None:
@@ -317,12 +376,21 @@ class OwnerDecisions:
         if effect["status"] != "parked" or effect["approval_ref"] is None:
             return OwnerDecisionRefused("stale")
         outcome = DECISIONS[decision]
+        envelope = await receipts.live_envelope(goal_id, effect_id)
+        tap: str | None = None
+        if decision == "approve":
+            current = None if envelope is None else envelope["approval_digest"]
+            if shown_envelope is not None and shown_envelope != current:
+                return OwnerDecisionRefused("stale")
+            tap = shown_envelope
         await receipts.record(
             goal_id,
             owner,
             decision,
-            [(effect_id, effect["approval_ref"], effect["args_digest"], outcome)],
+            [(effect_id, effect["approval_ref"], effect["args_digest"], outcome, tap)],
         )
+        if decision == "reject" and envelope is not None:
+            await receipts.cancel_envelope(goal_id, envelope["id"])
         await self._transition(ledger, goal_id, effect, outcome)
         return _Decided(
             goal_id,

@@ -17,6 +17,11 @@ from uuid import UUID, uuid4
 import pytest
 
 from butlers.capability_broker.contracts import Reason
+from butlers.capability_broker.owner_decisions import (
+    OwnerContext,
+    OwnerDecisionRefused,
+    OwnerDecisions,
+)
 from butlers.conditions import ConditionEvaluator, ConditionEvent
 from butlers.conditions.sql import PostgresConditionStore, intent_from_row
 from butlers.core.goal_admission import decode_grants, encode_grants, intersect
@@ -529,3 +534,87 @@ async def test_a_receipt_for_another_effect_with_the_right_digest_is_not_the_tap
         await receipt(h, goal, other.effect_id, env["approval_digest"])
 
         assert (await h.runner.admit_wake(fire)).state == "held"
+
+
+OWNER_CTX = OwnerContext(decided_by="owner:test", via="test")
+
+
+async def receipts(h, effect: UUID):
+    return await h.w.owner.fetch(
+        "SELECT outcome, envelope_digest FROM switchboard.owner_decision_items WHERE effect_id = $1",
+        effect,
+    )
+
+
+async def test_an_approval_that_shows_the_exact_envelope_is_the_tap(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        env = await tap_wait(h, goal, lead, effect)
+        fire = await clock_fire(h, env)
+        assert (await h.runner.admit_wake(fire)).state == "held"
+
+        decided = await OwnerDecisions(h.w.broker, live=True).approve(
+            goal, effect, OWNER_CTX, shown_envelope=env["approval_digest"]
+        )
+
+        assert decided.outcome == "approved"
+        assert [tuple(r) for r in await receipts(h, effect)] == [
+            ("approved", env["approval_digest"])
+        ]
+        assert (await h.runner.admit_wake(fire)).state == "admitted"
+
+
+async def test_an_approval_of_a_card_that_showed_no_envelope_does_not_wake_the_wait(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        env = await tap_wait(h, goal, lead, effect)
+        fire = await clock_fire(h, env)
+
+        decided = await OwnerDecisions(h.w.broker, live=True).approve(goal, effect, OWNER_CTX)
+
+        assert decided.outcome == "approved"  # the call itself was approved as shown
+        assert [tuple(r) for r in await receipts(h, effect)] == [("approved", None)]
+        assert (await h.runner.admit_wake(fire)).state == "held"
+        assert (await envelope(h, goal))["state"] == "open"
+
+
+async def test_a_card_that_showed_another_envelope_is_stale_and_decides_nothing(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        env = await tap_wait(h, goal, lead, effect)
+        decisions = OwnerDecisions(h.w.broker, live=True)
+
+        with pytest.raises(OwnerDecisionRefused) as caught:
+            await decisions.approve(goal, effect, OWNER_CTX, shown_envelope="0" * 64)
+
+        assert caught.value.reason == "stale"
+        assert await receipts(h, effect) == []
+        status = await h.w.owner.fetchval(
+            "SELECT status FROM switchboard.effects WHERE id = $1", effect
+        )
+        assert status == "parked"
+        assert (await envelope(h, goal))["approval_digest"] == env["approval_digest"]
+
+
+async def test_a_shown_envelope_for_an_effect_with_no_live_wait_is_stale(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, _, effect = await parked(h)
+        with pytest.raises(OwnerDecisionRefused) as caught:
+            await OwnerDecisions(h.w.broker, live=True).approve(
+                goal, effect, OWNER_CTX, shown_envelope="a" * 64
+            )
+        assert caught.value.reason == "stale"
+
+
+async def test_rejecting_the_effect_cancels_the_wait_it_carried(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        env = await tap_wait(h, goal, lead, effect)
+        fire = await clock_fire(h, env)
+
+        rejected = await OwnerDecisions(h.w.broker, live=True).reject(goal, effect, OWNER_CTX)
+
+        assert rejected.outcome == "rejected"
+        assert (await envelope(h, goal))["state"] == "cancelled"
+        refused = await h.runner.admit_wake(fire)
+        assert refused.state == "not_admitted" and refused.reason == "envelope_not_open"
