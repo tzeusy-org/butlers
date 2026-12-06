@@ -1,4 +1,4 @@
-"""sw_091: unauthenticated broker refusals are bounded and only the owner may prune them.
+"""sw_092: unauthenticated broker refusals are bounded and only the owner may prune them.
 
 Real PostgreSQL. A flood of unauthenticated refusals, concurrent and across connections, leaves
 one row per reason per UTC hour; authenticated refusals are not deduplicated. The owner prunes

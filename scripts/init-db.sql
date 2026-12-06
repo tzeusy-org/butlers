@@ -9835,10 +9835,10 @@ BEGIN
     END IF;
 END $perception_grant_installer$;
 
--- ── Switchboard goal-ledger grants (sw_090, bu-m1u7zy.21) ──────────────────────
+-- ── Switchboard goal-ledger grants (sw_091, bu-m1u7zy.21) ──────────────────────
 -- The own-schema grant above hands butler_switchboard_rw TRIGGER and full DML on every
 -- switchboard table, the goal ledger included. Put each ledger table back on its explicit
--- grants (never TRIGGER, REFERENCES or TRUNCATE). A no-op until sw_090 has run.
+-- grants (never TRIGGER, REFERENCES or TRUNCATE). A no-op until sw_091 has run.
 DO $ledger_grants$
 BEGIN
     IF to_regprocedure('switchboard.apply_ledger_grants()') IS NOT NULL THEN

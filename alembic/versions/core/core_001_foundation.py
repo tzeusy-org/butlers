@@ -703,12 +703,12 @@ def _apply_runtime_acl() -> None:
 
 
 def _reapply_ledger_grants() -> None:
-    """Put the Switchboard goal-ledger tables back on their explicit grants (sw_090).
+    """Put the Switchboard goal-ledger tables back on their explicit grants (sw_091).
 
     The blanket own-schema grant above hands the Switchboard runtime TRIGGER and full DML on
-    every ledger table whenever this revision runs for another schema. Before sw_090 exists
+    every ledger table whenever this revision runs for another schema. Before sw_091 exists
     this is a no-op, so every other schema keeps exactly the grants this revision gives it.
-    Once sw_090 exists its role guard is fail-closed for every schema: while a runtime role can
+    Once sw_091 exists its role guard is fail-closed for every schema: while a runtime role can
     bypass RLS or assume a ledger owner, this revision raises 42501 whichever butler runs it.
     """
     op.execute(

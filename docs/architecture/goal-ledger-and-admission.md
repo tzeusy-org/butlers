@@ -230,22 +230,22 @@ Three things could defeat a ledger invariant without touching its guard:
 - (c) a connection that is, or can become, the table owner. The owner bypasses
   non-FORCE RLS and can disable or drop any guard.
 
-`sw_090` enforces against all three:
+`sw_091` enforces against all three:
 
 - `switchboard.ledger_grant_model` is the explicit per-table grant model, one
   row per ledger table (runtime table privileges and column-level UPDATE
-  columns), seeded by `sw_090`. It has RLS and no policy, so no runtime role can
+  columns), seeded by `sw_091`. It has RLS and no policy, so no runtime role can
   read or change it. `switchboard.apply_ledger_grants()` applies it: for every
   row it revokes everything from the runtime role and grants back the declared
   privileges, never TRIGGER, REFERENCES or TRUNCATE; it revokes those three
   from every other runtime role and PUBLIC; and it refuses (42501) while any
   `butler_*_rw` or `connector_writer` role is a superuser, bypasses RLS or can
-  assume a ledger table's owner. `sw_090` runs it, and `core_001` and
+  assume a ledger table's owner. `sw_091` runs it, and `core_001` and
   `init-db.sql` call it after their blanket grants, so that refusal now fails
   `core_001` for every butler schema (fail-closed). Called by anyone but the
   owner or a superuser it changes nothing; the runtime holds EXECUTE and is
   refused by the owner check. Every other schema keeps exactly the grants
-  `core_001` gives it (`tests/migrations/test_sw090_ledger_privilege_fence.py`).
+  `core_001` gives it (`tests/migrations/test_sw091_ledger_privilege_fence.py`).
   The owner's default privileges still give every new Switchboard table TRIGGER
   for the runtime (`init-db.sql` sets them and the bootstrap prerequisite check
   requires them), so a new ledger table joins the model in the migration that
@@ -272,11 +272,11 @@ split ([Migrator Login](../data_and_storage/migrator-login.md)): once the shared
 login owns nothing, a reset connection is an ordinary role that RLS and every
 guard still bind.
 
-Inventory, as of `sw_091`. "Rewrite" is exposure (a), "re-grant" (b); "AFTER"
+Inventory, as of `sw_092`. "Rewrite" is exposure (a), "re-grant" (b); "AFTER"
 names the re-check on the final row; "stmt" guards refuse every statement of
 that kind and cannot be outrun by ordering.
 
-| Table | Invariant | Guard | Exposure before sw_090 | Now |
+| Table | Invariant | Guard | Exposure before sw_091 | Now |
 | --- | --- | --- | --- | --- |
 | `goals` | origin, ceiling, admitted label, source fixed; exposure and labels only grow; `thread_id`, `legacy_status` set once; `plan_version`, `wait_generation` monotone | `goal_ledger_immutable` BEFORE+AFTER UPDATE; `goal_label_goal` + `goal_label_settled` | rewrite: already re-checked AFTER (sw_057) | grant model; AFTER kept |
 | `goals.status` | D11 transitions | application only (no DB guard) | n/a | unchanged (follow-up) |
@@ -300,7 +300,7 @@ that kind and cannot be outrun by ordering.
 | `owner_mode_overlay`, `owner_mode_entries` | versioned, loosen needs a step-up | `*_guard` BEFORE INSERT/UPDATE | rewrite of the owner's own write; owner-code | + AFTER twins; TRIGGER revoked |
 | `break_through_hits` | only the lease columns move, published once | `break_through_hits_lease_only` BEFORE UPDATE | rewrite; re-grant widened column UPDATE | + AFTER twin; column grant restored |
 | `effect_echoes` | keys fixed; never removed | `effect_echoes_keyed` BEFORE UPDATE, stmt | rewrite; re-grant widened column UPDATE | + AFTER twin; column grant restored |
-| `broker_refusals` | immutable; bounded (sw_091) | `guard_broker_refusal` stmt | none | grant model; owner-only retention |
+| `broker_refusals` | immutable; bounded (sw_092) | `guard_broker_refusal` stmt | none | grant model; owner-only retention |
 | `budgets`, `budget_pools`, `pool_reservations`, `pending_asks`, `goal_region_reads` | CHECK / unique constraints and RLS only | none on the row | REFERENCES/TRIGGER only | grant model |
 
 Every guard function pins `search_path = pg_catalog`, so the runtime's CREATE on

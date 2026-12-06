@@ -314,7 +314,7 @@ class BrokerLedger:
         to the refusal record, in the same transaction.
         """
         recorded = capability if _CATALOG_IDENTITY.fullmatch(capability) else UNPUBLISHED_CAPABILITY
-        # sw_091 keeps one unauthenticated refusal per reason per UTC hour, so a flood from
+        # sw_092 keeps one unauthenticated refusal per reason per UTC hour, so a flood from
         # anyone who can reach the endpoint is bounded; a duplicate is dropped, not an error.
         dedupe = " ON CONFLICT DO NOTHING" if principal is None else ""
         refusal_id = await self.connection.fetchval(

@@ -720,7 +720,7 @@ the guard, not the table grants, because core_001 and init-db.sql replays
 re-grant own-schema DML on every table. If the record cannot be written, the
 session still gets the same refusal, and the log line is still emitted.
 
-Unauthenticated refusals are bounded (`sw_091`, bu-m1u7zy.20). Anyone who can
+Unauthenticated refusals are bounded (`sw_092`, bu-m1u7zy.20). Anyone who can
 reach the goal endpoint can cause one, so a partial unique index keeps at most
 one row with no goal per reason per UTC hour, and the broker inserts those rows
 with `ON CONFLICT DO NOTHING`. The store enforces the bound, so it holds across

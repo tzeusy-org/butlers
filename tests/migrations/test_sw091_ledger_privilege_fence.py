@@ -1,8 +1,8 @@
-"""sw_090: goal-ledger invariants survive runtime-created triggers and the blanket re-grant.
+"""sw_091: goal-ledger invariants survive runtime-created triggers and the blanket re-grant.
 
 Real PostgreSQL. ``core_001`` (re-run for every butler schema) and ``scripts/init-db.sql``
 replays grant the Switchboard runtime TRIGGER and full DML on every switchboard table. After
-sw_090 each ledger table is back on its explicit grants once either has run, every other
+sw_091 each ledger table is back on its explicit grants once either has run, every other
 schema keeps exactly what ``core_001`` grants it, and a guard holds on the final row even when
 TRIGGER is handed back and the runtime attaches a later-sorting BEFORE trigger that rewrites
 ``NEW``.

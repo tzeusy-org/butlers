@@ -1,7 +1,7 @@
 """Bounded unauthenticated broker refusals and an owner-sanctioned retention path (bu-m1u7zy.20).
 
-Revision ID: sw_091
-Revises: sw_090
+Revision ID: sw_092
+Revises: sw_091
 
 Anyone who can reach the goal endpoint can make the broker refuse an unauthenticated call, and
 each refusal wrote one immutable ``switchboard.broker_refusals`` row, so the table grew with
@@ -26,8 +26,8 @@ unique index. The downgrade drops the function and index and restores the sw_056
 
 from alembic import op
 
-revision = "sw_091"
-down_revision = "sw_090"
+revision = "sw_092"
+down_revision = "sw_091"
 branch_labels = None
 depends_on = None
 

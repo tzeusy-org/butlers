@@ -1,7 +1,7 @@
 """Goal-ledger invariants survive runtime-created triggers and the blanket re-grant (bu-m1u7zy.21).
 
-Revision ID: sw_090
-Revises: sw_089
+Revision ID: sw_091
+Revises: sw_090
 
 Every sw_047+ ledger table is guarded by triggers and non-FORCE RLS, but ``core_001`` (run
 again for every butler schema) and ``scripts/init-db.sql`` replays grant the Switchboard
@@ -35,8 +35,8 @@ widening a privilege back is not a rollback anyone needs.
 
 from alembic import op
 
-revision = "sw_090"
-down_revision = "sw_089"
+revision = "sw_091"
+down_revision = "sw_090"
 branch_labels = None
 depends_on = None
 

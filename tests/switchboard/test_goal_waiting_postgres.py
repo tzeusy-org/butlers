@@ -514,7 +514,7 @@ async def test_runtime_role_writes_waiting_records_but_cannot_delete_them(ledger
             uuid4(),
             thread,
         )
-        # Append-only: sw_090's grant model leaves the runtime role no UPDATE on the registry
+        # Append-only: sw_091's grant model leaves the runtime role no UPDATE on the registry
         # (and RLS would leave it no row to update).
         await refused(
             conn, "UPDATE switchboard.owner_threads SET channel = 'x' WHERE id = $1", thread
