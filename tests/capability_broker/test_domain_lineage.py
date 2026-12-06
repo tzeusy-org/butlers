@@ -244,10 +244,10 @@ async def test_refused_calls_appear_in_the_tool_call_capture():
 
 
 async def test_the_wrapper_captures_its_own_refusal():
-    from butlers.mcp_wrappers import _refuse_unverified
     from fastmcp.exceptions import ToolError
 
     from butlers.core.tool_call_capture import set_current_runtime_session_id
+    from butlers.mcp_wrappers import _refuse_unverified
 
     goal_lineage.set_enforcement(True)
     token = set_current_runtime_session_id(_SESSION)
