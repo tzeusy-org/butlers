@@ -835,11 +835,29 @@ replaces the spawner-derived context:
   reaches: owner parties, or non-owner attendees the approved arguments name (so
   the committed invite records exactly those attendees; RFC 0038 allows a
   standing-rule approval of non-owner communication). A non-owner the call would reach without the arguments
-  naming it, such as an existing attendee of an updated event, is refused. The
+  naming it, such as an existing attendee of an updated event, is covered only
+  by the audience recorded at park time (`pending_actions.goal_audience`, below);
+  any other such party, including one added to the event since the park, is
+  refused. The
   calendar claims the approved action with the gate's atomic UPDATE
   (`goal_claim`), so a duplicate dispatch is refused without touching the first
   run's mutation record. Every refusal raises `approval_unavailable` (recorded
   `failed`, never parked again or reported committed);
+- the audience fence (bu-m1u7zy.24): parking a `calendar_update_event` call reads, from
+  the calendar's own projection (never the provider), every address the update
+  reaches (attendees, organizer, rooms) and stamps it on the parked action as
+  `goal_audience` (migration `approvals_025`). The owner sees it as the "Also
+  reaches" line on both surfaces. It is bound to the approval by the row, not by
+  the arguments digest: the digest binds the raw wire arguments, which the
+  runtime could not change without refusal, and the audience is not among them;
+  a trigger makes the column write-once and refuses to record it once the action
+  is decided, so nothing after the owner decides can widen it. The calendar party
+  gate accepts a party that is owner, named in the approved arguments, or in the
+  recorded audience; a party the live event adds after the park is refused. A
+  standing-rule approval never reaches the recorded audience (a rule judges
+  arguments and cannot pin an attendee they do not name; owner decision 9 gives
+  non-owner communication per-event owner approval or an owner-created rule), so
+  a rule-approved update covers only the parties its arguments name;
 - the domain approval gate runs such a call once instead of parking it again.
   It requires the domain's own action to be `approved`, unsettled, for this
   goal and tool, and to store arguments that digest to the call's

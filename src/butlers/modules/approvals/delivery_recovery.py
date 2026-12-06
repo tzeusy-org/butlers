@@ -413,7 +413,7 @@ class ApprovalDeliveryRepository:
                    pa.id, pa.tool_name, pa.requested_at, pa.expires_at,
                    pa.why, pa.blast_radius, pa.reversibility, pa.tool_args, pa.origin,
                    pa.goal_id, pa.goal_invocation_id, pa.goal_depth, pa.goal_exposed,
-                   pa.goal_origin, pa.goal_exposure_cause, pa.goal_rule_possible
+                   pa.goal_origin, pa.goal_exposure_cause, pa.goal_rule_possible, pa.goal_audience
               FROM approval_delivery_presentations AS p
               JOIN approval_delivery_intents AS i ON i.id = p.intent_id
               JOIN pending_actions AS pa ON pa.id = i.action_id
@@ -453,6 +453,7 @@ class ApprovalDeliveryRepository:
                     "goal_origin": row["goal_origin"],
                     "goal_exposure_cause": row["goal_exposure_cause"],
                     "goal_rule_possible": row["goal_rule_possible"],
+                    "goal_audience": row["goal_audience"],
                 },
                 origin_butler=row["origin_butler"],
             )

@@ -162,6 +162,22 @@ def _action_ids(approval_refs: list[str]) -> list[UUID]:
     return action_ids
 
 
+async def _update_audience(pool: Any, identity: str, args: dict[str, Any]) -> list[str] | None:
+    """The parties a calendar update reaches beyond those it names, or ``None`` for any other call.
+
+    Read from the calendar domain's own projection at park time and recorded on the parked action,
+    so the owner sees it and the domain's party gate accepts exactly those parties (D13).
+    """
+    if identity != "calendar__calendar_update_event":
+        return None
+    from butlers.modules.calendar.goal_audience import goal_event_audience
+
+    try:
+        return await goal_event_audience(pool, args.get("calendar_id"), args.get("event_id"))
+    except Exception:  # noqa: BLE001 - an unreadable audience is an empty one: only named parties
+        return []
+
+
 class ApprovalsParking:
     """Park and cancel through each owning domain's approvals module.
 
@@ -189,8 +205,9 @@ class ApprovalsParking:
 
     async def park(self, reservation, args, assertion) -> ParkReceipt:
         principal, capability = reservation.principal, reservation.capability
+        pool = self._pool(capability.domain)
         outcome = await park_goal_effect(
-            self._pool(capability.domain),
+            pool,
             lineage=GoalLineage(
                 goal_id=principal.goal_id,
                 invocation_id=principal.invocation_id,
@@ -207,6 +224,7 @@ class ApprovalsParking:
             recipient_args=capability.recipient_params.argument_names,
             safety_args=capability.safety_args,
             origin_butler=capability.domain,
+            audience=await _update_audience(pool, capability.identity, args),
         )
         return ParkReceipt(str(outcome.action_id), outcome.rule_id is not None)
 

@@ -11,6 +11,8 @@ never authority: approving or auto-approving is decided elsewhere, per rule.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -34,6 +36,24 @@ _EXPOSED_BY = {
 }
 
 
+_ADDRESS = re.compile(r"[^\s@<>]{1,64}@[^\s@<>]{1,255}")
+_SHOWN_ADDRESSES = 5
+
+
+def _audience_value(audience: list[str]) -> str:
+    """The recorded audience as one owner-readable line (addresses only, capped)."""
+    if not audience:
+        return "Nobody beyond the parties in the arguments"
+    shown = [a for a in audience if _ADDRESS.fullmatch(a)][:_SHOWN_ADDRESSES]
+    rest = len(audience) - len(shown)
+    listed = ", ".join(shown) + (f" and {rest} more" if rest else "")
+    return (
+        f"{len(audience)} on the event today: {listed}"
+        if shown
+        else f"{len(audience)} on the event"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class LineageFact:
     label: str
@@ -49,6 +69,7 @@ class LineageFacts:
     exposed: bool
     exposure_cause: str | None
     rule_possible: bool | None
+    audience: tuple[str, ...] | None
     facts: tuple[LineageFact, ...]
 
 
@@ -80,6 +101,15 @@ def lineage_facts(source: Mapping[str, Any] | Any) -> LineageFacts | None:
     possible = _value(source, "goal_rule_possible", "rule_possible")
     possible = possible if isinstance(possible, bool) else None
     exposed = bool(exposed)
+    audience = _value(source, "goal_audience", "audience")
+    if isinstance(audience, str):
+        try:
+            audience = json.loads(audience)
+        except ValueError:
+            audience = None
+    audience = (
+        tuple(a for a in audience if isinstance(a, str)) if isinstance(audience, list) else None
+    )
 
     if not exposed:
         exposed_by = "Not exposed to outside content"
@@ -101,11 +131,17 @@ def lineage_facts(source: Mapping[str, Any] | Any) -> LineageFacts | None:
         exposed=exposed,
         exposure_cause=cause,
         rule_possible=possible,
+        audience=audience,
         facts=(
             LineageFact("Goal", f"{str(goal_id)[:8]} ({'sub-task' if depth else 'lead'})"),
             LineageFact("Origin", _ORIGIN[origin]),
             LineageFact("Exposed by", exposed_by),
             LineageFact("Standing rule", rule),
+            *(
+                (LineageFact("Also reaches", _audience_value(list(audience))),)
+                if audience is not None
+                else ()
+            ),
         ),
     )
 
@@ -118,6 +154,7 @@ _FIELDS = (
     "goal_origin",
     "goal_exposure_cause",
     "goal_rule_possible",
+    "goal_audience",
 )
 
 __all__ = ["LineageFact", "LineageFacts", "lineage_facts"]

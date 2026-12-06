@@ -85,11 +85,13 @@ def _exposed_eligible(
     return (recipient_is_owner and pinned(named)) or pinned(list(args))
 
 
-async def _set_lineage(connection, lineage: GoalLineage, rule_possible: bool) -> None:
+async def _set_lineage(
+    connection, lineage: GoalLineage, rule_possible: bool, audience: list[str] | None
+) -> None:
     await connection.execute(
         "UPDATE pending_actions SET goal_id = $2, goal_invocation_id = $3, goal_depth = $4, "
         "goal_exposed = $5, goal_origin = $6, goal_exposure_cause = $7, "
-        "goal_rule_possible = $8 WHERE id = $1",
+        "goal_rule_possible = $8, goal_audience = $9 WHERE id = $1",
         lineage.effect_id,
         lineage.goal_id,
         lineage.invocation_id,
@@ -98,6 +100,7 @@ async def _set_lineage(connection, lineage: GoalLineage, rule_possible: bool) ->
         lineage.origin,
         lineage.exposure_cause if lineage.exposed else None,
         rule_possible,
+        audience,
     )
 
 
@@ -112,6 +115,7 @@ async def park_goal_effect(
     recipient_args: tuple[str, ...] = (),
     safety_args: tuple[str, ...] = (),
     origin_butler: str,
+    audience: list[str] | None = None,
 ) -> GoalParkOutcome:
     """Park (or rule-approve) one goal effect with its lineage, atomically."""
     now = datetime.now(UTC)
@@ -147,12 +151,12 @@ async def park_goal_effect(
                     "INSERT INTO pending_actions (id, tool_name, tool_args, status, requested_at, "
                     "approval_rule_id, decided_by, decided_at, goal_id, goal_invocation_id, "
                     "goal_depth, goal_exposed, goal_origin, goal_exposure_cause, "
-                    "goal_rule_possible) "
+                    "goal_rule_possible, goal_audience) "
                     # INSERT ... SELECT does not infer parameter types from the target.
                     "SELECT $1::uuid, $2::text, $5::jsonb, 'approved', $4::timestamptz, "
                     "claimed.id, 'rule:' || claimed.id::text, $4::timestamptz, $6::uuid, "
-                    "$7::uuid, $8::smallint, $9::boolean, $10::text, $11::text, $12::boolean "
-                    "FROM claimed RETURNING id",
+                    "$7::uuid, $8::smallint, $9::boolean, $10::text, $11::text, $12::boolean, "
+                    "$13::jsonb FROM claimed RETURNING id",
                     lineage.effect_id,
                     tool_name,
                     rule_id,
@@ -165,6 +169,7 @@ async def park_goal_effect(
                     lineage.origin,
                     lineage.exposure_cause if lineage.exposed else None,
                     rule_possible,
+                    audience,
                 )
                 if claimed is not None:
                     await record_approval_event(
@@ -189,7 +194,7 @@ async def park_goal_effect(
             origin_butler=origin_butler,
             deduplication_key=f"goal-effect:{lineage.effect_id}",
         )
-        await _set_lineage(connection, lineage, rule_possible)
+        await _set_lineage(connection, lineage, rule_possible, audience)
     return GoalParkOutcome(lineage.effect_id)
 
 

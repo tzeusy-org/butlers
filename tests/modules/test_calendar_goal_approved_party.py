@@ -56,8 +56,15 @@ def _lineage(action_id, goal_id, wire=WIRE) -> VerifiedLineage:
 class _Actions:
     """The domain's pending_actions row with the claim's conditional UPDATE."""
 
-    def __init__(self, stored, *, status="approved", tool=TOOL):
-        self.row = {"tool_name": tool, "tool_args": stored, "status": status}
+    def __init__(self, stored, *, status="approved", tool=TOOL, audience=None, rule=None):
+        self.row = {
+            "tool_name": tool,
+            "tool_args": stored,
+            "status": status,
+            "goal_audience": audience,
+            "approval_rule_id": rule,
+            "decided_by": f"rule:{rule}" if rule else "owner",
+        }
         self.execution_result = None
         self.claims = 0
 
@@ -181,6 +188,66 @@ async def test_a_named_attendee_matches_an_existing_one_regardless_of_case_and_s
     assert await _gate(module, uuid.uuid4(), uuid.uuid4(), attendees=(GUEST,), wire=wire) is None
 
     assert actions.claims == 1
+
+
+EXISTING = "existing@example.test"
+ROOM = "room1@resource.calendar.google.com"
+
+
+async def test_a_recorded_existing_attendee_the_owner_approved_is_notified_once():
+    # The owner approved the update with its park-time audience: the event's other attendees.
+    actions = _Actions(WIRE, audience=[EXISTING, " Organizer@Example.test ", ROOM, GUEST])
+    module = _module(actions)
+
+    assert (
+        await _gate(
+            module,
+            uuid.uuid4(),
+            uuid.uuid4(),
+            attendees=(EXISTING.upper(), "organizer@example.test", ROOM, GUEST),
+        )
+        is None
+    )
+
+    assert actions.claims == 1
+    module._approval_enqueuer.assert_not_awaited()
+
+
+async def test_a_party_added_since_park_is_refused_unclaimed():
+    actions = _Actions(WIRE, audience=[EXISTING, GUEST])
+    module = _module(actions)
+
+    with pytest.raises(ToolError, match="approval_unavailable"):
+        await _gate(
+            module,
+            uuid.uuid4(),
+            uuid.uuid4(),
+            attendees=(EXISTING, GUEST, "added-later@example.test"),
+        )
+
+    assert actions.execution_result is None
+    module._finalize_workspace_mutation.assert_awaited_once()
+
+
+async def test_a_standing_rule_never_widens_the_audience_beyond_the_named_parties():
+    # A rule judged the arguments; the recorded audience is the owner's decision alone.
+    actions = _Actions(WIRE, audience=[EXISTING, GUEST], rule=str(uuid.uuid4()))
+    module = _module(actions)
+
+    with pytest.raises(ToolError, match="approval_unavailable"):
+        await _gate(module, uuid.uuid4(), uuid.uuid4(), attendees=(EXISTING, GUEST))
+    assert actions.execution_result is None
+
+    # The same rule-approved action still runs for the parties its arguments name.
+    assert await _gate(module, uuid.uuid4(), uuid.uuid4(), attendees=(GUEST,)) is None
+
+
+async def test_an_action_with_no_recorded_audience_reaches_only_the_named_parties():
+    actions = _Actions(WIRE, audience=None)
+    module = _module(actions)
+
+    with pytest.raises(ToolError, match="approval_unavailable"):
+        await _gate(module, uuid.uuid4(), uuid.uuid4(), attendees=(EXISTING, GUEST))
 
 
 async def test_a_duplicate_dispatch_runs_the_mutation_exactly_once():

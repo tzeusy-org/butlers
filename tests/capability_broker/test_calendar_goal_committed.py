@@ -55,7 +55,7 @@ ARGS = {
 
 
 @asynccontextmanager
-async def _calendar_domain(w, runs: list):
+async def _calendar_domain(w, runs: list, existing: list[str] | None = None):
     """The calendar domain behind the real forwarder: verified, gated by the real party gate."""
     server = FastMCP("calendar")
     module = SimpleNamespace(
@@ -90,6 +90,28 @@ async def _calendar_domain(w, runs: list):
             return refusal
         runs.append(attendees)
         return {"status": "created", "calendar_id": calendar_id, "event": {"event_id": "evt-1"}}
+
+    @server.tool()
+    async def calendar_update_event(event_id: str, attendees: list[str], calendar_id: str) -> dict:
+        refusal = await gate_calendar_party_mutation(
+            module,
+            tool_name="calendar_update_event",
+            tool_args={"event_id": event_id, "attendees": attendees, "calendar_id": calendar_id},
+            # The parties an update reaches: the event's live attendees plus those it adds.
+            attendees=[*(existing or []), *attendees],
+            calendar_id=calendar_id,
+            action_type="update",
+            request_id=None,
+            idempotency_key="k2",
+            action_payload={},
+            source_id=None,
+            origin_ref=event_id,
+            snapshot_etag="etag",
+        )
+        if refusal is not None:
+            return refusal
+        runs.append(attendees)
+        return {"status": "updated", "calendar_id": calendar_id, "event": {"event_id": event_id}}
 
     public = w.signer.ed25519.public_key().public_bytes_raw()
     keyring = VerifierKeyring(VerifierKey(w.signer.kid, public, datetime(2026, 1, 1, tzinfo=UTC)))
@@ -150,3 +172,78 @@ async def test_an_owner_approved_non_owner_invite_commits_once_and_settles(
         action = await w.action(parked.effect_id)
         assert action["status"] == "executed"  # Settled by the broker's own write-back.
         assert action["execution_result"]["status"] == "committed"
+
+
+EXISTING = "existing@example.test"
+UPDATE = capability(
+    "calendar_update_event",
+    "communicate",
+    "calendar",
+    recipient_params=RecipientParameters(argument_names=("attendees",)),
+)
+UPDATE_ARGS = {"event_id": "evt-1", "attendees": [GUEST], "calendar_id": "owner@example.test"}
+
+
+async def _approved_update(w, monkeypatch, live: list[str], runs: list):
+    """Park the update (audience read from the event as it stood), approve it, and dispatch."""
+    monkeypatch.setattr(
+        "butlers.modules.calendar.goal_audience.goal_event_audience",
+        AsyncMock(return_value=[EXISTING, GUEST]),
+    )
+    broker = Broker(
+        w.broker.pool,
+        StaticCatalog(Catalog("catalog-v1", (UPDATE,))),
+        ApprovalsParking({"calendar": w.domain}, w.forwarder),
+        w.signer,
+        invite_key=KEY,
+    )
+    goal = await w.goal(_grant(UPDATE))
+    _, token = await w.invocation(goal, _grant(UPDATE))
+    parked = await broker.call(goal, token, UPDATE.identity, UPDATE_ARGS)
+    assert parked.status == "parked"
+    row = await w.action(parked.effect_id)
+    assert row["goal_audience"] == [EXISTING, GUEST]  # Stamped at park, never in the arguments.
+    assert row["tool_args"] == UPDATE_ARGS
+    await w.domain.execute(
+        "UPDATE pending_actions SET status = 'approved' WHERE id = $1", parked.effect_id
+    )
+    async with _calendar_domain(w, runs, existing=live):
+        result = await broker.execute_approved(
+            goal, parked.effect_id, parked.approval_ref, row["tool_args"]
+        )
+    return result, parked
+
+
+async def test_an_approved_update_notifies_the_recorded_existing_attendee_once(
+    broker_db_url, monkeypatch
+):
+    monkeypatch.setattr(
+        "butlers.modules.calendar.party.parties_are_owner", AsyncMock(return_value=False)
+    )
+    async with world(broker_db_url, catalog=StaticCatalog(Catalog("catalog-v1", (UPDATE,)))) as w:
+        runs: list = []
+
+        result, parked = await _approved_update(w, monkeypatch, [EXISTING], runs)
+
+        assert result.status == "committed", result
+        assert runs == [[GUEST]]
+        assert (await w.action(parked.effect_id))["status"] == "executed"
+
+
+async def test_a_party_added_to_the_event_since_park_fails_the_effect_unrun(
+    broker_db_url, monkeypatch
+):
+    monkeypatch.setattr(
+        "butlers.modules.calendar.party.parties_are_owner", AsyncMock(return_value=False)
+    )
+    async with world(broker_db_url, catalog=StaticCatalog(Catalog("catalog-v1", (UPDATE,)))) as w:
+        runs: list = []
+
+        result, parked = await _approved_update(
+            w, monkeypatch, [EXISTING, "added-later@example.test"], runs
+        )
+
+        assert result.status == "failed", result
+        assert runs == []
+        action = await w.action(parked.effect_id)
+        assert action["status"] == "approved"  # Never executed, never parked again.

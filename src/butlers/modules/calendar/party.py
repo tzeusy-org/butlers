@@ -16,6 +16,8 @@ from butlers.modules.approvals.execution_context import (
     goal_stored_args_match,
 )
 from butlers.modules.approvals.goal_claim import claim_goal_approval
+from butlers.modules.approvals.models import parse_goal_audience
+from butlers.modules.calendar.goal_audience import normalize_address
 from butlers.modules.calendar_approval import (
     bind_calendar_approval_calendar,
     calendar_approval_args,
@@ -41,16 +43,30 @@ async def calendar_party_binding(module: Any, calendar_id: str) -> dict[str, str
     }
 
 
-async def _approval_names_every_party(pool: Any, attendees: list[str], stored_args: Any) -> bool:
-    """Every non-owner party this call reaches is an attendee the approved arguments name."""
+def _approved_parties(stored_args: Any, row: Any) -> set[str]:
+    """The addresses the owner's decision covers: the ones the arguments name, plus the audience
+    recorded at park time when the owner decided it.
+
+    A standing rule judges arguments, and no rule can pin an existing attendee the arguments never
+    name (RFC 0038 D13: a rule approves the parties the call names), so a rule-approved action
+    covers only the named parties; the recorded audience is the owner's alone.
+    """
     named = stored_args.get("attendees") if isinstance(stored_args, dict) else None
-    named_set = {
-        item.strip().lower()
-        for item in (named if isinstance(named, list) else [])
-        if isinstance(item, str)
+    approved = {
+        item for item in (named if isinstance(named, list) else []) if isinstance(item, str)
     }
+    if row["approval_rule_id"] is None and not str(row["decided_by"] or "").startswith("rule:"):
+        approved.update(parse_goal_audience(row["goal_audience"]) or [])
+    return {normalize_address(item) for item in approved}
+
+
+async def _approval_covers_every_party(
+    pool: Any, attendees: list[str], stored_args: Any, row: Any
+) -> bool:
+    """Every non-owner party this call reaches is one the owner's approval covers."""
+    approved = _approved_parties(stored_args, row)
     for attendee in dict.fromkeys(attendees):
-        if attendee.strip().lower() in named_set:
+        if normalize_address(attendee) in approved:
             continue
         if not await parties_are_owner(pool, [("email", attendee)]):
             return False
@@ -125,7 +141,8 @@ async def gate_calendar_party_mutation(
                     None
                     if pool is None
                     else await pool.fetchrow(
-                        "SELECT tool_name, tool_args, status FROM pending_actions WHERE id=$1",
+                        "SELECT tool_name, tool_args, status, goal_audience, approval_rule_id, "
+                        "decided_by FROM pending_actions WHERE id=$1",
                         context.action_id,
                     )
                 )
@@ -137,7 +154,10 @@ async def gate_calendar_party_mutation(
                     and row["tool_name"] == tool_name
                     and row["status"] == "approved"
                     and goal_stored_args_match(context, stored)
-                    and (owner_only or await _approval_names_every_party(pool, attendees, stored))
+                    and (
+                        owner_only
+                        or await _approval_covers_every_party(pool, attendees, stored, row)
+                    )
                 )
             except Exception:
                 covered = False
