@@ -650,3 +650,27 @@ profile; Compose hotreload selects the separate development profile. Building th
 base is a separate source/artifact operation described in
 [the runtime input contract](../../deploy/runtime-clis/README.md). This input
 contract does not authorize deployment or enable egress enforcement.
+
+#### Skipping an unchanged base on a dev redeploy
+
+`produce_image_contexts.py --plan --project DIR` prints an input-addressed key for
+every producer and for the base image, from tracked checkout bytes alone (seconds,
+nothing built). Its producer cache fingerprint digests consumed contexts by their
+actual bytes. In a plan key, a consumed context enters as its producer's own input
+key, and a fetched Debian context as its digest-pinned manifest. The base key covers
+`Dockerfile.base`, its `COPY` sources, the system context and the runtime closure
+inputs (`runtime_artifacts.py`, `runtime-inputs.json` and the toolchain, native,
+Gemini and OpenCode producers with everything they consume). Equal keys mean
+identical recipes and pinned inputs, not identical bytes.
+
+`--only python,go` runs just those producers and skips any Debian fetch and the
+runtime closure, and publishes a `PARTIAL_CONTEXTS` set that can never be a base
+input. A dev redeploy pushes the base it builds with an extra `inputs-<base key>`
+tag. On a later commit with the same base key it reuses that image by digest and
+runs only `--only python,go` before the application build.
+
+The Python context is the dependency wheelhouse, uv cache and the pins of
+`pyproject.toml`/`uv.lock`, not the package source. Its cache fingerprint and plan
+key therefore cover the snapshot's tracked inputs other than `src/` (and not the
+HEAD-stamped `source-inputs.json`), so ordinary commits reuse it. The application
+build re-runs `python_entrypoint.py verify-build` against its own complete source.

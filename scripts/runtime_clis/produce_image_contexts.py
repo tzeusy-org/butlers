@@ -334,43 +334,141 @@ def tree_digest(root: Path) -> str:
     return entries.hexdigest()
 
 
-def fingerprint(
-    build: Build, identity: dict[str, dict[str, str]], source: Path, stage: Path
-) -> tuple[str, dict] | None:
-    """The producer's complete input record and its digest, or None if uncacheable.
+def _key(record: dict) -> str:
+    return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
-    File entries come from the frozen-source identity, which ``verify_frozen`` re-proves
-    before any context is cached or published.
-    """
+
+def _entries(identity: dict[str, dict[str, str]], names) -> dict[str, list[str]]:
+    return {name: [identity[name]["mode"], identity[name]["content"]] for name in sorted(names)}
+
+
+def recipe_record(build: Build, identity: dict[str, dict[str, str]], source: Path) -> dict | None:
+    """Everything a producer recipe reads from the checkout, or None if uncacheable."""
     entry = identity.get(build.dockerfile)
     if entry is None or entry["mode"] == "120000":
         return None
     sources = copied_sources((source / build.dockerfile).read_text())
     if sources is None:
         return None
-    files = {build.dockerfile: entry}
-    for source in sources:
-        prefix = source.rstrip("/")
+    files = {build.dockerfile}
+    for copied in sources:
+        prefix = copied.rstrip("/")
         matched = {
-            name: value
-            for name, value in identity.items()
+            name
+            for name in identity
             if prefix in {"", "."} or name == prefix or name.startswith(prefix + "/")
         }
         if not matched:
             return None
         files.update(matched)
-    record = {
+    return {
         "schema": CACHE_SCHEMA,
         "producer": build.name,
         "dockerfile": build.dockerfile,
         "platform": "linux/amd64",
         "target": "artifacts",
         "arguments": list(build.arguments),
-        "files": {name: [value["mode"], value["content"]] for name, value in sorted(files.items())},
-        "contexts": {name: tree_digest(stage / dependency) for name, dependency in build.contexts},
+        "files": _entries(identity, files),
     }
-    encoded = json.dumps(record, sort_keys=True).encode()
-    return hashlib.sha256(encoded).hexdigest(), record
+
+
+def python_dependency_inputs(identity: dict[str, dict[str, str]], source: Path) -> dict:
+    """The python-source snapshot's tracked inputs, minus the package's own source.
+
+    The Python context holds only the dependency wheelhouse, the uv cache and the
+    pins of pyproject.toml/uv.lock; the snapshot's ``src/`` tree and its HEAD-stamped
+    ``source-inputs.json`` change on every commit without changing those bytes. The
+    application build re-runs ``python_entrypoint.py verify-build`` against its own
+    complete source, so a reused context is still checked against the deployed code.
+    """
+    path = source / "scripts/runtime_clis/produce_python_artifacts.py"
+    module = types.ModuleType("_image_context_python_inputs")
+    module.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), module.__dict__)
+    paths = module.packaging_paths(source, set(identity))
+    return _entries(identity, [name for name in paths if not name.startswith("src/")])
+
+
+def fetched_key(identity: dict[str, dict[str, str]], manifest: str) -> str:
+    """A fetched Debian context is a pure function of its digest-pinned manifest."""
+    fetcher = "scripts/runtime_clis/fetch_system_artifacts.py"
+    return _key({"schema": CACHE_SCHEMA, "fetched": _entries(identity, (manifest, fetcher))})
+
+
+FETCHED = {
+    "system": "deploy/runtime-clis/debian-system-inputs.json",
+    "compiler": "deploy/runtime-clis/codex/compiler-inputs.json",
+}
+RUNTIME_COMPONENTS = ("toolchains", "native", "gemini", "opencode")
+BASE = Build(
+    "base", "Dockerfile.base", (("system-artifacts", "system"), ("runtime-artifacts", "runtime"))
+)
+
+
+def input_keys(identity: dict[str, dict[str, str]], source: Path) -> dict | None:
+    """Input-addressed keys: every producer's and the base image's, from checkout bytes.
+
+    Unlike ``fingerprint`` (which digests the actual bytes of each consumed context), a
+    consumed context enters here as its own producer's input key, so the whole graph is
+    keyed without building or reading any context. Two checkouts with equal keys build
+    from identical recipes and digest-pinned inputs. None when any recipe is uncacheable.
+    """
+    keys = {name: fetched_key(identity, manifest) for name, manifest in FETCHED.items()}
+    keys["python-source"] = _key(
+        {"schema": CACHE_SCHEMA, "python": python_dependency_inputs(identity, source)}
+    )
+    for build in builds():
+        record = recipe_record(build, identity, source)
+        if record is None:
+            return None
+        record["contexts"] = {name: keys[dependency] for name, dependency in build.contexts}
+        keys[build.name] = _key(record)
+    keys["runtime"] = _key(
+        {
+            "schema": CACHE_SCHEMA,
+            "files": _entries(
+                identity,
+                (
+                    "scripts/runtime_clis/runtime_artifacts.py",
+                    "deploy/runtime-clis/runtime-inputs.json",
+                ),
+            ),
+            "components": {name: keys[name] for name in RUNTIME_COMPONENTS},
+        }
+    )
+    base = recipe_record(BASE, identity, source)
+    if base is None:
+        return None
+    base["contexts"] = {name: keys[dependency] for name, dependency in BASE.contexts}
+    return {
+        "schema": "butlers.image-context-plan/v1",
+        "producers": {build.name: keys[build.name] for build in builds()},
+        "base": _key(base),
+    }
+
+
+def fingerprint(
+    build: Build, identity: dict[str, dict[str, str]], source: Path, stage: Path
+) -> tuple[str, dict] | None:
+    """The producer's complete input record and its digest, or None if uncacheable.
+
+    File entries come from the frozen-source identity, which ``verify_frozen`` re-proves
+    before any context is cached or published. A consumed context enters as the digest of
+    its actual bytes, except python-source, which enters as its dependency inputs only
+    (see ``python_dependency_inputs``).
+    """
+    record = recipe_record(build, identity, source)
+    if record is None:
+        return None
+    record["contexts"] = {
+        name: (
+            python_dependency_inputs(identity, source)
+            if dependency == "python-source"
+            else tree_digest(stage / dependency)
+        )
+        for name, dependency in build.contexts
+    }
+    return _key(record), record
 
 
 def _link_tree(source: Path, target: Path) -> None:
@@ -435,8 +533,13 @@ def produce(
     *,
     prune_build_cache: bool = False,
     cache: Path | None = None,
+    only: frozenset[str] | None = None,
 ) -> dict:
     """Produce every context; ``prune_build_cache`` drops each finished producer's build cache.
+
+    ``only`` produces just the named producers (their producer dependencies must be named
+    too) and skips the six-component runtime closure: the result is a PARTIAL context set
+    for an application build over an already-built base image, never a base input.
 
     No producer reads another's cache (each later build takes the extracted context
     directories), so pruning after each extract only frees disk. The nightly runner needs it:
@@ -447,17 +550,33 @@ def produce(
     still run serially: the owner-signal boundary is main-thread only.
     """
     checked_paths(project, work, output, cache)
+    selected = selection(only)
     work.mkdir(mode=0o755)
     commands = commands or Commands(project, work)
+    arguments = (project, work, output, commands, prune_build_cache, cache, selected, only)
     if isinstance(commands, Commands):
         try:
             with commands.boundary.owner_signals():
-                return _produce(project, work, output, commands, prune_build_cache, cache)
+                return _produce(*arguments)
         except commands.boundary.OwnerSignal as interrupted:
             signal.signal(interrupted.number, signal.SIG_DFL)
             os.kill(os.getpid(), interrupted.number)
             raise SystemExit(128 + interrupted.number) from None
-    return _produce(project, work, output, commands, prune_build_cache, cache)
+    return _produce(*arguments)
+
+
+def selection(only: frozenset[str] | None) -> tuple[Build, ...]:
+    """The producers to run, refusing a subset that omits a producer one of them consumes."""
+    if only is None:
+        return builds()
+    names = {build.name for build in builds()}
+    if not only or not only <= names:
+        raise ValueError("--only must name known producers")
+    selected = tuple(build for build in builds() if build.name in only)
+    for build in selected:
+        if any(dependency in names - only for _name, dependency in build.contexts):
+            raise ValueError("--only must include every producer the selected ones consume")
+    return selected
 
 
 def _produce(
@@ -467,19 +586,21 @@ def _produce(
     commands: Runner,
     prune_build_cache: bool,
     cache: Path | None,
+    selected: tuple[Build, ...],
+    only: frozenset[str] | None,
 ) -> dict:
     source = work / "source"
     identity = freeze(project, source, commands)
     write_json(work / "source-inputs.json", identity)
     output.parent.mkdir(parents=True, exist_ok=True)
+    needed = {dependency for build in selected for _name, dependency in build.contexts}
     with tempfile.TemporaryDirectory(prefix="image-contexts-", dir=output.parent) as temporary:
         stage = Path(temporary) / "contexts"
         stage.mkdir(mode=0o755)
         stage.chmod(0o755)
-        for name, manifest in (
-            ("system", "deploy/runtime-clis/debian-system-inputs.json"),
-            ("compiler", "deploy/runtime-clis/codex/compiler-inputs.json"),
-        ):
+        for name, manifest in FETCHED.items():
+            if only is not None and name not in needed:
+                continue
             commands.run(
                 [
                     sys.executable,
@@ -494,29 +615,30 @@ def _produce(
                 cwd=source,
                 timeout=1800,
             )
-        commands.run(
-            [
-                sys.executable,
-                "-I",
-                "-B",
-                str(source / "scripts/runtime_clis/produce_python_artifacts.py"),
-                "--phase",
-                "snapshot",
-                "--project",
-                str(project),
-                "--work",
-                str(work / "snapshot-work"),
-                "--output",
-                str(stage / "python-source"),
-                "--backend-lock",
-                str(source / "deploy/runtime-clis/python-artifacts/build-lock.toml"),
-            ],
-            cwd=source,
-        )
-        if tracked_inputs(project, commands) != identity:
-            raise ValueError("checkout changed while capturing the Python source snapshot")
+        if only is None or "python-source" in needed:
+            commands.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    str(source / "scripts/runtime_clis/produce_python_artifacts.py"),
+                    "--phase",
+                    "snapshot",
+                    "--project",
+                    str(project),
+                    "--work",
+                    str(work / "snapshot-work"),
+                    "--output",
+                    str(stage / "python-source"),
+                    "--backend-lock",
+                    str(source / "deploy/runtime-clis/python-artifacts/build-lock.toml"),
+                ],
+                cwd=source,
+            )
+            if tracked_inputs(project, commands) != identity:
+                raise ValueError("checkout changed while capturing the Python source snapshot")
         reused = []
-        for build in builds():
+        for build in selected:
             started = time.monotonic()
             for _name, dependency in build.contexts:
                 if not (stage / dependency).is_dir():
@@ -540,6 +662,20 @@ def _produce(
                 "seconds": round(time.monotonic() - started, 1),
             }
             print(json.dumps(summary), flush=True)
+        if only is not None:
+            verify_frozen(source, identity)
+            shutil.copyfile(work / "source-inputs.json", stage / "source-inputs.json")
+            result = {
+                "schema": "butlers.image-contexts/v1",
+                "status": "PARTIAL_CONTEXTS",
+                "source_inputs_sha256": digest(work / "source-inputs.json"),
+                "producers": [build.name for build in selected],
+                "reused": reused,
+                "scope": ("Named producers only; no runtime closure, so never a base-image input."),
+            }
+            write_json(stage / "verification.json", result)
+            stage.rename(output)
+            return result
         components = {
             "node": stage / "toolchains/components/node",
             "uv": stage / "toolchains/components/uv",
@@ -647,10 +783,40 @@ def _build(
         )
 
 
+class _Git:
+    def run(self, argv, *, cwd, timeout=1800, stream=False):
+        return subprocess.run(
+            argv, cwd=cwd, check=True, capture_output=True, text=True, timeout=timeout
+        ).stdout
+
+
+def plan(project: Path) -> dict:
+    """Input keys of the checkout's current tracked bytes; builds and reads no context."""
+    if project.absolute() != project.resolve() or not project.is_dir():
+        raise ValueError("project requires a real absolute directory")
+    identity = tracked_inputs(project, _Git())
+    keys = input_keys(identity, project)
+    if keys is None:
+        raise ValueError("a producer recipe has unfingerprintable inputs")
+    if tracked_inputs(project, _Git()) != identity:
+        raise ValueError("checkout changed while planning")
+    return keys
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("project", "work", "output"):
-        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--project", type=Path, required=True)
+    for name in ("work", "output"):
+        parser.add_argument("--" + name, type=Path)
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="print the input-addressed producer and base keys and exit; nothing is built",
+    )
+    parser.add_argument(
+        "--only",
+        help="comma-separated producers to build (partial context set, no runtime closure)",
+    )
     parser.add_argument(
         "--prune-build-cache",
         action="store_true",
@@ -662,12 +828,18 @@ def main() -> None:
         help="reuse each producer's context across runs while its input fingerprint matches",
     )
     args = parser.parse_args()
+    if args.plan:
+        print(json.dumps(plan(args.project.absolute())))
+        return
+    if args.work is None or args.output is None:
+        parser.error("--work and --output are required unless --plan")
     result = produce(
         args.project.absolute(),
         args.work.absolute(),
         args.output.absolute(),
         prune_build_cache=args.prune_build_cache,
         cache=args.cache.absolute() if args.cache else None,
+        only=frozenset(args.only.split(",")) if args.only is not None else None,
     )
     print(json.dumps(result))
 

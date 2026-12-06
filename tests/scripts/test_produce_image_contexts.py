@@ -216,9 +216,11 @@ def test_without_the_flag_no_cache_is_pruned(project, tmp_path):
 def test_the_command_line_passes_the_prune_flag(monkeypatch, tmp_path, extra, expected):
     seen = {}
 
-    def fake_produce(project, work, output, commands=None, *, prune_build_cache=False, cache=None):
+    def fake_produce(
+        project, work, output, commands=None, *, prune_build_cache=False, cache=None, only=None
+    ):
         seen["prune"] = prune_build_cache
-        assert cache is None
+        assert cache is None and only is None
         return {}
 
     monkeypatch.setattr(producer, "produce", fake_produce)
@@ -353,13 +355,43 @@ def test_actual_command_cancellation_settles_child_removes_stage_and_keeps_signa
 
 @pytest.fixture
 def recipe_project(project):
-    """The fixture checkout plus every real producer Dockerfile and placeholder inputs."""
+    """The fixture checkout plus every real producer Dockerfile and placeholder inputs.
+
+    The Python producer script is real (its packaging rules select the dependency inputs),
+    with a minimal hatchling project for it to read.
+    """
     added = []
-    for build in producer.builds():
+    real = {
+        "scripts/runtime_clis/produce_python_artifacts.py": (
+            ROOT / "scripts/runtime_clis/produce_python_artifacts.py"
+        ).read_text(),
+        "pyproject.toml": (
+            '[project]\nname = "fixture"\nversion = "1"\n\n'
+            '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+        ),
+        "uv.lock": "version = 1\n",
+        "src/butlers/__init__.py": "",
+    }
+    for name, content in real.items():
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(content)
+        added.append(name)
+    for build in (*producer.builds(), producer.BASE):
         dockerfile = project / build.dockerfile
         dockerfile.write_bytes((ROOT / build.dockerfile).read_bytes())
         added.append(build.dockerfile)
-        for source in producer.copied_sources(dockerfile.read_text()):
+        sources = producer.copied_sources(dockerfile.read_text())
+        extra = [
+            "scripts/runtime_clis/fetch_system_artifacts.py",
+            "scripts/runtime_clis/runtime_artifacts.py",
+            "deploy/runtime-clis/runtime-inputs.json",
+            *producer.FETCHED.values(),
+            *(
+                f"scripts/runtime_clis/{name}.py"
+                for name in ("close_python_artifacts", "python_environment", "python_entrypoint")
+            ),
+        ]
+        for source in (*sources, *extra):
             target = project / source.rstrip("/")
             if source.endswith("/"):
                 target = target / "placeholder"
@@ -389,7 +421,7 @@ def run_cached(project, tmp_path, label, cache):
 
 
 def test_every_real_producer_recipe_is_cacheable():
-    for build in producer.builds():
+    for build in (*producer.builds(), producer.BASE):
         assert producer.copied_sources((ROOT / build.dockerfile).read_text())
 
 
@@ -542,7 +574,9 @@ def test_commands_report_wall_time_and_stream_child_output(tmp_path, capfd):
 def test_the_command_line_passes_the_cache_directory(monkeypatch, tmp_path):
     seen = {}
 
-    def fake_produce(project, work, output, commands=None, *, prune_build_cache=False, cache=None):
+    def fake_produce(
+        project, work, output, commands=None, *, prune_build_cache=False, cache=None, only=None
+    ):
         seen["cache"] = cache
         return {}
 
@@ -553,3 +587,171 @@ def test_the_command_line_passes_the_cache_directory(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", argv)
     producer.main()
     assert seen == {"cache": tmp_path / "cache"}
+
+
+# Faster dev redeploys (bu-pduw8b): Python keyed on its dependencies, input-addressed plan
+# keys for skipping a known base image, and partial runs for the application contexts.
+
+
+def edit(project, name, suffix="# changed\n"):
+    (project / name).write_text((project / name).read_text() + suffix)
+
+
+def test_package_source_changes_reuse_the_python_context(recipe_project, tmp_path):
+    cache = tmp_path / "cache"
+    run_cached(recipe_project, tmp_path, "first", cache)
+    edit(recipe_project, "src/butlers/__init__.py")
+    second, _ = run_cached(recipe_project, tmp_path, "second", cache)
+    assert built_producers(second) == []
+
+
+def test_a_changed_lock_rebuilds_only_the_python_context(recipe_project, tmp_path):
+    cache = tmp_path / "cache"
+    run_cached(recipe_project, tmp_path, "first", cache)
+    edit(recipe_project, "uv.lock")
+    second, _ = run_cached(recipe_project, tmp_path, "second", cache)
+    assert built_producers(second) == ["python"]
+
+
+def plan_after(project, name=None):
+    if name is not None:
+        edit(project, name)
+    return producer.plan(project)
+
+
+def changed_keys(before, after):
+    names = {
+        name
+        for name in before["producers"]
+        if before["producers"][name] != after["producers"][name]
+    }
+    return names | ({"base"} if before["base"] != after["base"] else set())
+
+
+def test_plan_is_stable_and_reads_no_context(recipe_project):
+    first = producer.plan(recipe_project)
+    assert first == producer.plan(recipe_project)
+    assert set(first["producers"]) == {build.name for build in producer.builds()}
+    assert re.fullmatch(r"[0-9a-f]{64}", first["base"])
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("src/butlers/__init__.py", set()),
+        ("uv.lock", {"python"}),
+        ("whatsapp-bridge/placeholder", {"go"}),
+        ("Dockerfile.codex-artifacts", {"codex", "native", "base"}),
+        # The npm, Gemini and OpenCode recipes COPY all of deploy/runtime-clis/.
+        (
+            "deploy/runtime-clis/runtime-inputs.json",
+            {
+                "toolchains",
+                "google-auth",
+                "genai",
+                "plugin",
+                "gemini",
+                "opencode",
+                "native",
+                "base",
+            },
+        ),
+        ("Dockerfile.base", {"base"}),
+        ("deploy/runtime-clis/codex/compiler-inputs.json", None),
+    ],
+)
+def test_plan_keys_follow_exactly_what_each_recipe_reads(recipe_project, name, expected):
+    before = producer.plan(recipe_project)
+    after = plan_after(recipe_project, name)
+    if expected is None:
+        # The fetched compiler context feeds Codex, the npm SDKs and everything after them.
+        expected = {"codex", "google-auth", "genai", "gemini", "opencode", "native", "base"}
+    assert changed_keys(before, after) == expected
+
+
+def test_plan_matches_the_content_fingerprint_of_a_producer_without_contexts(
+    recipe_project, tmp_path
+):
+    cache = tmp_path / "cache"
+    run_cached(recipe_project, tmp_path, "first", cache)
+    keys = producer.plan(recipe_project)["producers"]
+    for name in ("toolchains", "go"):
+        (entry,) = (cache / name).iterdir()
+        assert entry.name == keys[name]
+
+
+def test_only_builds_the_named_producers_without_fetch_snapshot_or_closure(
+    recipe_project, tmp_path
+):
+    commands = SyntheticCommands()
+    result = producer.produce(
+        recipe_project,
+        tmp_path / "work",
+        tmp_path / "output",
+        commands,
+        only=frozenset({"python", "go"}),
+    )
+    assert built_producers(commands) == ["python", "go"]
+    argvs = [" ".join(map(str, argv)) for argv, _cwd, _timeout in commands.calls]
+    assert not any("fetch_system_artifacts.py" in argv for argv in argvs)
+    assert not any("runtime_artifacts.py" in argv for argv in argvs)
+    assert any("--phase snapshot" in argv for argv in argvs)
+    assert result["status"] == "PARTIAL_CONTEXTS"
+    assert result["producers"] == ["python", "go"]
+    output = tmp_path / "output"
+    assert sorted(p.name for p in output.iterdir()) == [
+        "go",
+        "python",
+        "python-source",
+        "source-inputs.json",
+        "verification.json",
+    ]
+
+
+def test_only_go_skips_the_python_snapshot(recipe_project, tmp_path):
+    commands = SyntheticCommands()
+    producer.produce(
+        recipe_project, tmp_path / "work", tmp_path / "output", commands, only=frozenset({"go"})
+    )
+    argvs = [" ".join(map(str, argv)) for argv, _cwd, _timeout in commands.calls]
+    assert built_producers(commands) == ["go"]
+    assert not any("--phase snapshot" in argv for argv in argvs)
+
+
+@pytest.mark.parametrize("only", [{"gemini"}, {"native", "codex"}, {"nope"}, set()])
+def test_only_refuses_unknown_names_or_a_missing_producer_dependency(project, tmp_path, only):
+    with pytest.raises(ValueError, match="--only"):
+        producer.produce(
+            project,
+            tmp_path / "work",
+            tmp_path / "output",
+            SyntheticCommands(),
+            only=frozenset(only),
+        )
+    assert not (tmp_path / "work").exists()
+
+
+def test_the_command_line_prints_the_plan_without_work_or_output(
+    recipe_project, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        sys, "argv", ["produce_image_contexts.py", "--plan", "--project", str(recipe_project)]
+    )
+    producer.main()
+    assert json.loads(capsys.readouterr().out) == producer.plan(recipe_project)
+
+
+def test_the_command_line_passes_only(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_produce(project, work, output, commands=None, **options):
+        seen.update(options)
+        return {}
+
+    monkeypatch.setattr(producer, "produce", fake_produce)
+    argv = ["produce_image_contexts.py", "--only", "python,go"]
+    for name in ("project", "work", "output"):
+        argv += ["--" + name, str(tmp_path / name)]
+    monkeypatch.setattr(sys, "argv", argv)
+    producer.main()
+    assert seen["only"] == frozenset({"python", "go"})
