@@ -5,13 +5,18 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import hashlib
+import hmac
 import json
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
 from butlers.core.approved_delivery import approved_delivery_covering
+from butlers.core.capability_json import arguments_digest
 from butlers.core.goal_lineage import approving_lineage
+
+#: The ``ToolError`` text when a verified goal approval cannot run; never says which check failed.
+GOAL_APPROVAL_REFUSED = "approval_unavailable"
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +29,10 @@ class ApprovalExecutionContext:
     tool_name: str
     tool_args_digest: str
     authorized_task: asyncio.Task[Any]
+    # Set only when the approval is a goal lineage's: the JCS digest of the raw wire arguments
+    # the broker approved. The handler's own arguments (coerced, default-filled, calendar-bound)
+    # digest differently, so a stored goal action is judged against this, never re-digested.
+    goal_args_digest: str | None = None
 
 
 _current_execution: contextvars.ContextVar[ApprovalExecutionContext | None] = (
@@ -87,6 +96,7 @@ def get_approval_execution_context(
                 tool_name=tool_name,
                 tool_args_digest=approval_tool_args_digest(tool_args),
                 authorized_task=task,
+                goal_args_digest=lineage.args_digest,
             )
     context = _current_execution.get()
     if context is None or tool_name is None or tool_args is None:
@@ -104,6 +114,20 @@ def get_approval_execution_context(
     return context
 
 
+def goal_stored_args_match(context: ApprovalExecutionContext, stored_args: Any) -> bool:
+    """True when a goal approval's stored action holds the arguments the broker approved.
+
+    The same judgement the approval gate makes: the stored arguments digest (RFC 8785)
+    to the lineage's ``args_digest``. False for a context that is not a goal's.
+    """
+    if context.goal_args_digest is None:
+        return False
+    try:
+        return hmac.compare_digest(arguments_digest(stored_args), context.goal_args_digest)
+    except (TypeError, ValueError):
+        return False
+
+
 def set_approval_execution_context(
     context: ApprovalExecutionContext,
 ) -> contextvars.Token[ApprovalExecutionContext | None]:
@@ -119,9 +143,11 @@ def reset_approval_execution_context(
 
 
 __all__ = [
+    "GOAL_APPROVAL_REFUSED",
     "ApprovalExecutionContext",
     "approval_tool_args_digest",
     "get_approval_execution_context",
+    "goal_stored_args_match",
     "reset_approval_execution_context",
     "set_approval_execution_context",
 ]

@@ -149,6 +149,13 @@ class VerifiedLineage:
         or default-filled arguments digest differently (a datetime, an Enum, a
         filled default) and would park an approved effect a second time. Any other
         lineage is judged by ``covers`` over the arguments given.
+
+        Residual: the carried match binds the capability and the verified task, not
+        the exact arguments of an in-handler check, so trusted handler code could ask
+        about different arguments of the same tool and be told yes. A gate-wrapped
+        tool is backstopped by the gate's claim of the stored action; a tool without
+        the gate (calendar) relies on the broker's single dispatch (``begin_approved``)
+        and on its handler comparing the stored action by ``goal_stored_args_match``.
         """
         if self.approval_ref is None or tool_args is None:
             return False

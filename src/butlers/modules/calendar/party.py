@@ -7,9 +7,13 @@ import json
 import uuid
 from typing import Any
 
+from fastmcp.exceptions import ToolError
+
 from butlers.modules.approvals.execution_context import (
+    GOAL_APPROVAL_REFUSED,
     approval_tool_args_digest,
     get_approval_execution_context,
+    goal_stored_args_match,
 )
 from butlers.modules.calendar_approval import (
     bind_calendar_approval_calendar,
@@ -90,6 +94,38 @@ async def gate_calendar_party_mutation(
                 origin_ref=origin_ref,
             )
             return changed
+
+        if context.goal_args_digest is not None:
+            # A goal-approved call (RFC 0038 D13): the broker parked it with its raw wire
+            # arguments and no party receipt, so the stored action is judged by the wire digest
+            # the lineage carries, not by this handler's default-filled arguments. An owner-only
+            # call runs; anything else is refused as an error so the broker records it failed,
+            # never committed, and never parks it again.
+            try:
+                row = (
+                    None
+                    if pool is None
+                    else await pool.fetchrow(
+                        "SELECT tool_name, tool_args, status FROM pending_actions WHERE id=$1",
+                        context.action_id,
+                    )
+                )
+                stored = row["tool_args"] if row is not None else None
+                if isinstance(stored, str):
+                    stored = json.loads(stored)
+                runs = (
+                    row is not None
+                    and row["tool_name"] == tool_name
+                    and row["status"] == "approved"
+                    and goal_stored_args_match(context, stored)
+                    and owner_only
+                )
+            except Exception:
+                runs = False
+            if runs:
+                return None
+            await refuse_changed()
+            raise ToolError(GOAL_APPROVAL_REFUSED)
 
         try:
             if pool is None:

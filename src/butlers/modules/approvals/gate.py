@@ -43,6 +43,7 @@ from butlers.identity import (
 )
 from butlers.modules.approvals.entity_merge_review import is_entity_merge_tool
 from butlers.modules.approvals.events import ApprovalEventType, record_approval_event
+from butlers.modules.approvals.execution_context import GOAL_APPROVAL_REFUSED
 from butlers.modules.approvals.executor import execute_approved_action
 from butlers.modules.approvals.models import ActionStatus
 from butlers.modules.approvals.notifications import ApprovalPushRuntime
@@ -636,9 +637,6 @@ GOAL_CLAIM_PREDICATE = (
     "(execution_result IS NULL OR execution_result @> "
     '\'{"status": "claimed", "source": "domain_gate"}\'::jsonb)'
 )
-
-#: The ``ToolError`` text when a verified approval cannot be claimed; never says which check failed.
-GOAL_APPROVAL_REFUSED = "approval_unavailable"
 
 
 async def _claim_goal_approval(pool: Any, lineage: VerifiedLineage, tool_name: str) -> bool:

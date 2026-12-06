@@ -8,12 +8,14 @@ from datetime import datetime
 from typing import Any, Literal
 
 import asyncpg
+from fastmcp.exceptions import ToolError
 
 from butlers.calendar_action_result import reconstruct_action_result
 from butlers.core.audit import write_audit_entry
 from butlers.core.permissions import CALENDAR_WRITE_PERMISSION, require_permission
 from butlers.core.temporal.calendar_source_roles import inferred_role_or_none
 from butlers.modules.approvals.execution_context import (
+    GOAL_APPROVAL_REFUSED,
     approval_tool_args_digest,
     get_approval_execution_context,
 )
@@ -363,6 +365,13 @@ class MutationsMixin:
                     "message": "The queued invitation no longer matches this request.",
                     "error": "The queued invitation no longer matches this request.",
                 }
+                goal_context = get_approval_execution_context(
+                    tool_name=tool_name, tool_args=tool_args
+                )
+                if goal_context is not None and goal_context.goal_args_digest is not None:
+                    # A goal approval never resumes a legacy party receipt: refuse as an error
+                    # so the broker records the effect failed, not committed.
+                    raise ToolError(GOAL_APPROVAL_REFUSED)
                 try:
                     if not isinstance(tool_args, dict):
                         return idempotency_key, changed

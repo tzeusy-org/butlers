@@ -796,7 +796,16 @@ replaces the spawner-derived context:
   any coercion or default filling and marks the lineage `wire_verified`; for its
   own capability that match is carried, so handlers' coerced (datetime, Enum) or
   default-filled arguments still match. A lineage that was not wire-verified is
-  judged by re-digesting the arguments given (`covers`);
+  judged by re-digesting the arguments given (`covers`). The carried match binds
+  the capability and the verified task, not the exact arguments of an in-handler
+  check: only trusted handler code can ask about other arguments of the same
+  tool. A gate-wrapped tool is backstopped by the gate's claim of the stored
+  action; a tool without the gate (calendar) relies on the broker's single
+  dispatch (`begin_approved`) and on its handler judging the stored action by the
+  wire digest (`goal_stored_args_match`), never by its own default-filled
+  arguments. A goal-approved calendar mutation therefore runs when every party
+  is the owner, and otherwise raises `approval_unavailable` (recorded `failed`,
+  never parked again or reported committed);
 - the domain approval gate runs such a call once instead of parking it again.
   It requires the domain's own action to be `approved`, unsettled, for this
   goal and tool, and to store arguments that digest to the call's
