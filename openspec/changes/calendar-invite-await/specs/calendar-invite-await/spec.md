@@ -294,7 +294,8 @@ Scope: v1-mandatory
 A `declined` echo SHALL wake one exposed lead when the wait names it; that lead may read free time,
 and any move that names an attendee parks for the owner. A `tentative` echo SHALL fire only a wait
 that names it, and by default a wait keeps waiting through it. A wait with no response by its
-deadline SHALL expire and wake the lead once, as every wait does. A `cancelled` echo SHALL be in the
+deadline SHALL expire as every wait does: its undelivered wake intents are cancelled and the goal
+ends `failed`, or `partial` when an outcome exists, with no lead launched. A `cancelled` echo SHALL be in the
 fire set of every attendee leaf (REQ-004), so a deletion is an ordinary fire that wakes one lead;
 there is no implicit "goal ends" rule.
 
@@ -303,10 +304,10 @@ there is no implicit "goal ends" rule.
 - **WHEN** a wait names only `accepted` and the attendee answers `tentative`
 - **THEN** nothing fires and the goal keeps waiting
 
-#### Scenario: The deadline wakes the lead once
+#### Scenario: The deadline ends the wait
 
 - **WHEN** the deadline passes with no explicit response
-- **THEN** the envelope expires and the lead wakes once
+- **THEN** the envelope expires, no lead wakes, and the goal ends `failed`
 
 #### Scenario: A deleted event wakes one lead
 

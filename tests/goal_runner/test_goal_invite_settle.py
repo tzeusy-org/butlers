@@ -8,7 +8,9 @@ one exposed lead instead. Synthetic ids only; dark with the rest of ``goal__wait
 
 from __future__ import annotations
 
+import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -425,3 +427,22 @@ async def test_an_unavailable_read_alone_opens_no_condition(broker_db_url):
         assert await h.runner.raise_answer_changes() == 0
 
         assert await conditions(h) == []
+
+
+async def test_an_attendee_wait_past_its_deadline_ends_the_goal_and_wakes_no_one(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await invited(h)
+        brief = (datetime.now(UTC) + timedelta(seconds=2)).isoformat()
+        predicate = accepted(effect, 0, "accepted", "declined")
+        assert await h.runner.wait_until(goal, lead.token, predicate, brief, 1) == "waiting"
+        before = len(await wake_epochs(h, goal))
+        await asyncio.sleep(2.5)  # the deadline is immutable once registered
+
+        await h.runner._expire_waits()
+
+        assert await h.goal_status(goal) == "failed"
+        assert await h.w.owner.fetchval(
+            "SELECT state FROM switchboard.wait_envelopes WHERE goal_id = $1", goal
+        ) in ("expired", "cancelled")
+        assert len(await wake_epochs(h, goal)) == before  # REQ-calendar-invite-await-007
+        assert not any(i["state"] == "launched" for i in await wake_epochs(h, goal))

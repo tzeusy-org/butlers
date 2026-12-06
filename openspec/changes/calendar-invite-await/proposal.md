@@ -5,7 +5,7 @@ the goal that sent it has no way to wait for Sarah's answer, so the owner checks
 hand or the goal polls with a model session. The goal runtime can already wait on its own
 decisions, effects and prompts (`goal__wait_until`, RFC 0038 S2.2 and S4, dark). This change lets
 it also wait on the response to **its own invite**: an `accepted` settles the goal with no model
-launch, and a `declined` or a missed deadline wakes one exposed lead.
+launch, and a `declined` or a deletion wakes one exposed lead, and a missed deadline ends the wait as every wait's does.
 
 bu-5ii4gj.8.1 (calendar pursuit run 26, the outbound half of move 8). It is the spec for slices
 S0 to S3. The owner decision it needs is recorded below.
