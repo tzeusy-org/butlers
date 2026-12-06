@@ -736,11 +736,15 @@ SELECT switchboard.prune_broker_refusals(interval '90 days');
 
 It deletes unauthenticated refusals older than the interval (at least 30 days)
 and returns how many. The immutability trigger admits a DELETE only from a
-member of the table owner inside the transaction-local sanction this function
-sets; UPDATE and TRUNCATE stay refused for everyone. The runtime role cannot
-run it or UPDATE, DELETE or TRUNCATE, even with table DML re-granted and the
-sanction set by hand. Authenticated refusals are goal lineage and are never
-pruned. Nothing schedules it.
+member of the table owner inside the transaction-local
+`switchboard.refusal_retention` sanction; UPDATE and TRUNCATE stay refused for
+everyone. The runtime role holds EXECUTE on the function (Switchboard default
+privileges and `core_001`'s re-grant), but the function's owner check refuses it
+(42501), and it still cannot UPDATE, DELETE or TRUNCATE, even with table DML
+re-granted and the sanction set by hand. Any owner session can set the sanction
+by hand, so the owner is trusted here as everywhere: the guarantee that
+authenticated refusals (goal lineage) are never pruned lives in the function's
+`WHERE goal_id IS NULL`, not in the trigger. Nothing schedules it.
 
 `GET /api/approvals/actions?goal_id=<uuid>` lists the actions one goal parked.
 Each action carries a `goal` block (goal, invocation, depth, exposure, origin),

@@ -25,7 +25,6 @@ pytest_plugins = ("tests.switchboard.goal_ledger_fixtures",)
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 ROOT = Path(__file__).resolve().parents[2]
-SW_090 = load_migration(ROOT / "roster/switchboard/migrations/090_ledger_privilege_fence.py")
 RUNTIME = "butler_switchboard_rw"
 PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 # RLS-enabled switchboard tables that predate the goal ledger and are not part of it.
@@ -59,9 +58,17 @@ async def _acl(owner) -> dict[tuple[str, str], str]:
     return {(r["relation"], r["rolname"]): r["held"] for r in await owner.fetch(_ACL, PRIVILEGES)}
 
 
+async def _model(owner) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """The live grant model: the database, not a migration's frozen dict, is the source."""
+    return {
+        r["relation"]: (tuple(r["privileges"]), tuple(r["update_columns"]))
+        for r in await owner.fetch("SELECT * FROM switchboard.ledger_grant_model")
+    }
+
+
 async def _assert_model(owner) -> None:
     acl = await _acl(owner)
-    for table, (privileges, columns) in SW_090.LEDGER_GRANTS.items():
+    for table, (privileges, columns) in (await _model(owner)).items():
         relation = f"switchboard.{table}"
         held = set(filter(None, acl[(relation, RUNTIME)].split(",")))
         assert held == set(privileges), (table, held)
@@ -92,8 +99,9 @@ def _core_001_acl(url, *, hook: bool) -> None:
         core_001._reapply_ledger_grants = lambda: None
     engine = create_engine(url.replace("postgresql://", "postgresql+psycopg2://", 1))
     try:
-        with engine.begin() as connection, Operations.context(
-            MigrationContext.configure(connection)
+        with (
+            engine.begin() as connection,
+            Operations.context(MigrationContext.configure(connection)),
         ):
             core_001._apply_runtime_acl()
     finally:
@@ -110,7 +118,7 @@ async def test_every_ledger_table_since_sw_047_is_in_the_grant_model(ledger):
             "AND NOT c.relispartition"
         )
     }
-    assert fenced - PRE_LEDGER_RLS == set(SW_090.LEDGER_GRANTS)
+    assert fenced - PRE_LEDGER_RLS == set(await _model(owner))
 
 
 async def test_ledger_tables_hold_exactly_their_declared_grants(ledger):
@@ -118,7 +126,9 @@ async def test_ledger_tables_hold_exactly_their_declared_grants(ledger):
     await _assert_model(owner)
 
 
-async def test_core_001_rerun_restores_the_ledger_and_leaves_other_schemas_alone(ledger_url, ledger):
+async def test_core_001_rerun_restores_the_ledger_and_leaves_other_schemas_alone(
+    ledger_url, ledger
+):
     owner, runtime = ledger
     _core_001_acl(ledger_url, hook=False)
     # The gap this closes: the bare blanket grant hands the runtime TRIGGER on the ledger.
@@ -129,7 +139,7 @@ async def test_core_001_rerun_restores_the_ledger_and_leaves_other_schemas_alone
     _core_001_acl(ledger_url, hook=True)
     hooked = await _acl(owner)
     await _assert_model(owner)
-    ledger_relations = {f"switchboard.{t}" for t in SW_090.LEDGER_GRANTS}
+    ledger_relations = {f"switchboard.{t}" for t in await _model(owner)}
     others = {key for key in unhooked if key[0] not in ledger_relations}
     assert others and {k: hooked[k] for k in others} == {k: unhooked[k] for k in others}
     # Other schemas keep core_001's own-schema TRIGGER grant (no regression).
@@ -198,7 +208,7 @@ async def test_every_before_row_guard_on_the_ledger_rechecks_the_final_row(ledge
           JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
          WHERE n.nspname = 'switchboard' AND NOT t.tgisinternal AND c.relname = ANY($1::text[])
         """,
-        list(SW_090.LEDGER_GRANTS),
+        list(await _model(owner)),
     )
     after = {}
     for t in triggers:
@@ -240,7 +250,9 @@ async def test_a_later_before_trigger_cannot_move_invocation_launch_facts(ledger
     owner, runtime = ledger
     goal = (await admit(runtime)).goal_id
     invocation, _ = await effect(owner, goal)
-    before = await owner.fetchval("SELECT max_calls FROM switchboard.invocations WHERE id=$1", invocation)
+    before = await owner.fetchval(
+        "SELECT max_calls FROM switchboard.invocations WHERE id=$1", invocation
+    )
     with pytest.raises(asyncpg.RaiseError, match="launch facts are fixed"):
         await _attack(
             owner,
@@ -250,18 +262,22 @@ async def test_a_later_before_trigger_cannot_move_invocation_launch_facts(ledger
             "UPDATE switchboard.invocations SET used_calls = used_calls WHERE id = $1",
             invocation,
         )
-    assert await owner.fetchval(
-        "SELECT max_calls FROM switchboard.invocations WHERE id=$1", invocation
-    ) == before
+    assert (
+        await owner.fetchval(
+            "SELECT max_calls FROM switchboard.invocations WHERE id=$1", invocation
+        )
+        == before
+    )
 
 
 async def test_a_later_before_trigger_cannot_rewind_an_epoch(ledger):
     owner, runtime = ledger
     goal = (await admit(runtime)).goal_id
     await effect(owner, goal)  # a returned lead: its epoch is finished
-    assert await owner.fetchval(
-        "SELECT state FROM switchboard.goal_epochs WHERE goal_id=$1", goal
-    ) == "finished"
+    assert (
+        await owner.fetchval("SELECT state FROM switchboard.goal_epochs WHERE goal_id=$1", goal)
+        == "finished"
+    )
     with pytest.raises(asyncpg.RaiseError, match="Illegal epoch transition"):
         await _attack(
             owner,
@@ -271,9 +287,10 @@ async def test_a_later_before_trigger_cannot_rewind_an_epoch(ledger):
             "UPDATE switchboard.goal_epochs SET updated_at = clock_timestamp() WHERE goal_id = $1",
             goal,
         )
-    assert await owner.fetchval(
-        "SELECT state FROM switchboard.goal_epochs WHERE goal_id=$1", goal
-    ) == "finished"
+    assert (
+        await owner.fetchval("SELECT state FROM switchboard.goal_epochs WHERE goal_id=$1", goal)
+        == "finished"
+    )
 
 
 async def test_the_runtime_refuses_a_connection_that_can_assume_any_ledger_owner(
@@ -305,10 +322,42 @@ async def test_the_runtime_refuses_a_connection_that_can_assume_any_ledger_owner
                 with pytest.raises(AdmissionUnavailable, match="must not own"):
                     await GoalLedger(connection).verify_role()
         finally:
-            await admin.execute(
-                f'ALTER TABLE switchboard.owner_policy_terms OWNER TO "{previous}"'
-            )
+            await admin.execute(f'ALTER TABLE switchboard.owner_policy_terms OWNER TO "{previous}"')
             await admin.execute(f"DROP OWNED BY {probe}")
             await admin.execute(f"DROP ROLE {probe}")
     finally:
         await admin.close()
+
+
+async def test_a_new_ledger_table_joins_the_live_model_without_trigger(ledger):
+    """The extension recipe: a later migration inserts its model row and applies it."""
+    owner, runtime = ledger
+    await owner.execute(
+        "CREATE TABLE switchboard.zz_fence_probe (id int PRIMARY KEY, note text, seen boolean)"
+    )
+    try:
+        # Default privileges still hand a new table TRIGGER (the bootstrap check requires them).
+        assert await owner.fetchval(
+            "SELECT has_table_privilege($1, 'switchboard.zz_fence_probe', 'TRIGGER')", RUNTIME
+        )
+        await owner.execute("ALTER TABLE switchboard.zz_fence_probe ENABLE ROW LEVEL SECURITY")
+        await owner.execute(
+            "INSERT INTO switchboard.ledger_grant_model (relation, privileges, update_columns) "
+            "VALUES ('zz_fence_probe', ARRAY['SELECT','INSERT'], ARRAY['seen'])"
+        )
+        await owner.execute(f"GRANT ALL ON switchboard.zz_fence_probe TO {RUNTIME}")
+        await owner.execute("SELECT switchboard.apply_ledger_grants()")
+        await _assert_model(owner)
+        # The runtime cannot write the model itself, re-grant or not.
+        await owner.execute(f"GRANT ALL ON switchboard.ledger_grant_model TO {RUNTIME}")
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await runtime.execute(
+                "INSERT INTO switchboard.ledger_grant_model (relation, privileges) "
+                "VALUES ('goals', ARRAY['SELECT'])"
+            )
+    finally:
+        await owner.execute(
+            "DELETE FROM switchboard.ledger_grant_model WHERE relation = 'zz_fence_probe'"
+        )
+        await owner.execute("DROP TABLE IF EXISTS switchboard.zz_fence_probe")
+        await owner.execute("SELECT switchboard.apply_ledger_grants()")

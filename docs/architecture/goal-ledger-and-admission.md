@@ -232,19 +232,26 @@ Three things could defeat a ledger invariant without touching its guard:
 
 `sw_090` enforces against all three:
 
-- `switchboard.apply_ledger_grants()` is the explicit per-table grant model
-  (`LEDGER_GRANTS` in the migration). For every ledger table it revokes
-  everything from the runtime role and grants back the declared table and
-  column privileges, never TRIGGER, REFERENCES or TRUNCATE; it revokes those
-  three from every other runtime role and PUBLIC; and it refuses (42501) while
-  any `butler_*_rw` or `connector_writer` role is a superuser, bypasses RLS or
-  can assume a ledger table's owner. `sw_090` runs it, and `core_001` and
-  `init-db.sql` call it after their blanket grants. Called by anyone but the
-  owner or a superuser it changes nothing. Every other schema keeps exactly the
-  grants `core_001` gives it (`tests/migrations/test_sw090_ledger_privilege_fence.py`).
-  A new ledger table joins the model in the migration that creates it; the
-  same test fails while an RLS-enabled Switchboard table since `sw_047` is
-  missing from it;
+- `switchboard.ledger_grant_model` is the explicit per-table grant model, one
+  row per ledger table (runtime table privileges and column-level UPDATE
+  columns), seeded by `sw_090`. It has RLS and no policy, so no runtime role can
+  read or change it. `switchboard.apply_ledger_grants()` applies it: for every
+  row it revokes everything from the runtime role and grants back the declared
+  privileges, never TRIGGER, REFERENCES or TRUNCATE; it revokes those three
+  from every other runtime role and PUBLIC; and it refuses (42501) while any
+  `butler_*_rw` or `connector_writer` role is a superuser, bypasses RLS or can
+  assume a ledger table's owner. `sw_090` runs it, and `core_001` and
+  `init-db.sql` call it after their blanket grants, so that refusal now fails
+  `core_001` for every butler schema (fail-closed). Called by anyone but the
+  owner or a superuser it changes nothing; the runtime holds EXECUTE and is
+  refused by the owner check. Every other schema keeps exactly the grants
+  `core_001` gives it (`tests/migrations/test_sw090_ledger_privilege_fence.py`).
+  The owner's default privileges still give every new Switchboard table TRIGGER
+  for the runtime (`init-db.sql` sets them and the bootstrap prerequisite check
+  requires them), so a new ledger table joins the model in the migration that
+  creates it ([recipe](../data_and_storage/migration-patterns.md#ordinary-owner-held-goal-ledger));
+  the same test fails while an RLS-enabled Switchboard table since `sw_047` is
+  missing from the live model;
 - every row-level BEFORE INSERT/UPDATE guard on a ledger table also runs as an
   AFTER ROW constraint trigger with the same function (`<function>_settled`),
   so a guard still holds on the final row if TRIGGER comes back through a

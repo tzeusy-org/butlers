@@ -11,19 +11,25 @@ that sorts after a guard can rewrite ``NEW`` once the guard has passed it, or re
 drop a row another trigger derived; and its function runs as whoever writes the row, so a
 trigger on a table the owner writes runs owner code. This revision closes both, two ways:
 
-* ``switchboard.apply_ledger_grants()`` is the explicit per-table grant model. For each ledger
-  table it revokes everything from the runtime role and grants back exactly the declared
-  table and column privileges, never TRIGGER, REFERENCES or TRUNCATE; it revokes those three
-  from every other runtime role and PUBLIC; and it refuses (42501) while any runtime role is a
-  superuser, bypasses RLS or can assume a ledger table's owner. It runs here, and ``core_001``
-  and ``init-db.sql`` call it again after their blanket grants, in the same transaction.
-  Called by anyone but the owner (or a superuser), it changes nothing.
+* ``switchboard.ledger_grant_model`` is the explicit per-table grant model, one row per ledger
+  table: its runtime table privileges and column-level UPDATE columns. It lives in the
+  database, so a later migration that adds a ledger table inserts its row there and calls
+  ``switchboard.apply_ledger_grants()``. That function, for each row, revokes everything from
+  the runtime role and grants back exactly the declared privileges, never TRIGGER, REFERENCES
+  or TRUNCATE; it revokes those three from every other runtime role and PUBLIC; and it
+  refuses (42501) while any runtime role is a superuser, bypasses
+  RLS or can assume a ledger table's owner. It runs here, and ``core_001`` and
+  ``init-db.sql`` call it again after their blanket grants, in the same transaction. Called by
+  anyone but the owner (or a superuser), it changes nothing. The owner's default privileges
+  still give a new switchboard table TRIGGER for the runtime (init-db sets them and the
+  bootstrap prerequisite check requires them), so the model row is what takes it back.
 * Every row-level BEFORE INSERT/UPDATE guard on a ledger table also runs as an AFTER ROW
   constraint trigger on the final row, the sw_057 label pattern, so a guard holds even if a
   stale replay or a manual grant hands TRIGGER back. Pure derivations (defaults and label
   joins) are already re-checked by their own AFTER triggers or CHECKs.
 
-The downgrade drops the AFTER twins and the function and leaves the narrowed grants in place:
+The downgrade drops the AFTER twins, the function and the model table and leaves the narrowed
+grants in place:
 widening a privilege back is not a rollback anyone needs.
 """
 
@@ -37,8 +43,9 @@ depends_on = None
 _RUNTIME = "butler_switchboard_rw"
 
 # Table -> (table privileges, columns the runtime may UPDATE when UPDATE is column-level).
-# The declared intent of each creating migration; nothing here grants TRIGGER, REFERENCES or
-# TRUNCATE. A new ledger table joins this model in the migration that creates it.
+# The declared intent of each creating migration, seeded into switchboard.ledger_grant_model;
+# nothing here grants TRIGGER, REFERENCES or TRUNCATE. This dict is frozen history: a later
+# ledger table joins the model by inserting its row into that table, not by editing this.
 LEDGER_GRANTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     # sw_047
     "goals": (("SELECT", "INSERT", "UPDATE", "DELETE"), ()),
@@ -132,41 +139,60 @@ def _twin_name(function: str) -> str:
     return f"{function}_settled"
 
 
-def _grant_statements() -> list[str]:
-    statements = []
-    for table, (privileges, columns) in LEDGER_GRANTS.items():
-        qualified = f"switchboard.{table}"
-        statements.append(f"REVOKE ALL ON {qualified} FROM {_RUNTIME}")
-        if privileges:
-            statements.append(f"GRANT {', '.join(privileges)} ON {qualified} TO {_RUNTIME}")
-        if columns:
-            statements.append(f"GRANT UPDATE ({', '.join(columns)}) ON {qualified} TO {_RUNTIME}")
-    return statements
+_MODEL = "switchboard.ledger_grant_model"
+
+_MODEL_TABLE = f"""
+    CREATE TABLE IF NOT EXISTS {_MODEL} (
+        relation TEXT PRIMARY KEY,
+        privileges TEXT[] NOT NULL
+            CHECK (privileges <@ ARRAY['SELECT','INSERT','UPDATE','DELETE']::text[]),
+        update_columns TEXT[] NOT NULL DEFAULT '{{}}',
+        -- Column-level UPDATE only where the table-level grant has no UPDATE.
+        CHECK (cardinality(update_columns) = 0 OR NOT ('UPDATE' = ANY(privileges)))
+    );
+    -- No policy: RLS refuses every runtime role every row, whatever a re-grant hands it.
+    ALTER TABLE {_MODEL} ENABLE ROW LEVEL SECURITY;
+    REVOKE ALL ON {_MODEL} FROM PUBLIC, {_RUNTIME};
+"""
 
 
-def _apply_function() -> str:
-    tables = ", ".join(f"'{table}'" for table in LEDGER_GRANTS)
-    grants = "\n".join(f"        EXECUTE '{statement}';" for statement in _grant_statements())
-    return f"""
+def _model_rows() -> str:
+    def array(values: tuple[str, ...]) -> str:
+        return "ARRAY[" + ",".join(f"'{v}'" for v in values) + "]::text[]"
+
+    rows = [
+        f"('{table}', {array(privileges)}, {array(columns)})"
+        for table, (privileges, columns) in {
+            **LEDGER_GRANTS,
+            "ledger_grant_model": ((), ()),
+        }.items()
+    ]
+    return (
+        f"INSERT INTO {_MODEL} (relation, privileges, update_columns) VALUES\n    "
+        + ",\n    ".join(rows)
+        + "\nON CONFLICT (relation) DO NOTHING"
+    )
+
+
+_APPLY = f"""
     CREATE OR REPLACE FUNCTION switchboard.apply_ledger_grants()
     RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $fn$
     DECLARE
-        ledger text[] := ARRAY[{tables}];
         owner_oid oid;
         runtime_roles text[];
         missing text;
-        target text;
+        model record;
         other text;
     BEGIN
         SELECT c.relowner INTO owner_oid FROM pg_class c
-         WHERE c.oid = to_regclass('switchboard.goals');
+         WHERE c.oid = to_regclass('{_MODEL}');
         -- Only the ledger owner (or a superuser, who acts as it) may change these grants;
         -- anyone else, the runtime role included, changes nothing.
         IF owner_oid IS NULL OR NOT pg_has_role(current_user, owner_oid, 'USAGE') THEN
             RETURN;
         END IF;
-        SELECT string_agg(t, ', ') INTO missing FROM unnest(ledger) t
-         WHERE to_regclass('switchboard.' || t) IS NULL;
+        SELECT string_agg(relation, ', ') INTO missing FROM {_MODEL}
+         WHERE to_regclass('switchboard.' || quote_ident(relation)) IS NULL;
         IF missing IS NOT NULL THEN
             RAISE EXCEPTION 'Ledger grant model names missing tables: %', missing;
         END IF;
@@ -174,27 +200,38 @@ def _apply_function() -> str:
          WHERE rolname ~ '^butler_[a-z0-9_]+_rw$' OR rolname = 'connector_writer';
         -- Grants mean nothing if a runtime role can step past RLS or into the owner.
         IF EXISTS (
-            SELECT 1 FROM pg_roles r, unnest(ledger) t
+            SELECT 1 FROM pg_roles r, {_MODEL} m
              WHERE r.rolname = ANY(runtime_roles)
                AND (r.rolsuper OR r.rolbypassrls OR pg_has_role(r.oid,
                     (SELECT relowner FROM pg_class
-                      WHERE oid = to_regclass('switchboard.' || t)), 'MEMBER'))) THEN
+                      WHERE oid = to_regclass('switchboard.' || quote_ident(m.relation))),
+                    'MEMBER'))) THEN
             RAISE EXCEPTION 'A runtime role may not bypass RLS or assume a ledger owner'
                 USING ERRCODE = 'insufficient_privilege';
         END IF;
-        FOREACH target IN ARRAY ledger LOOP
+        FOR model IN SELECT * FROM {_MODEL} ORDER BY relation LOOP
+            EXECUTE format('REVOKE ALL ON switchboard.%I FROM {_RUNTIME}', model.relation);
             EXECUTE format('REVOKE TRIGGER, REFERENCES, TRUNCATE ON switchboard.%I FROM PUBLIC',
-                           target);
+                           model.relation);
             FOREACH other IN ARRAY coalesce(runtime_roles, ARRAY[]::text[]) LOOP
                 EXECUTE format(
                     'REVOKE TRIGGER, REFERENCES, TRUNCATE ON switchboard.%I FROM %I',
-                    target, other);
+                    model.relation, other);
             END LOOP;
+            IF cardinality(model.privileges) > 0 THEN
+                EXECUTE format('GRANT %s ON switchboard.%I TO {_RUNTIME}',
+                               array_to_string(model.privileges, ', '), model.relation);
+            END IF;
+            IF cardinality(model.update_columns) > 0 THEN
+                EXECUTE format('GRANT UPDATE (%s) ON switchboard.%I TO {_RUNTIME}',
+                               (SELECT string_agg(quote_ident(c), ', ')
+                                  FROM unnest(model.update_columns) c),
+                               model.relation);
+            END IF;
         END LOOP;
-{grants}
     END $fn$;
     REVOKE ALL ON FUNCTION switchboard.apply_ledger_grants() FROM PUBLIC;
-    """
+"""
 
 
 def _twins_sql() -> str:
@@ -210,7 +247,9 @@ def _twins_sql() -> str:
 
 
 def upgrade() -> None:
-    op.execute(_apply_function())
+    op.execute(_MODEL_TABLE)
+    op.execute(_model_rows())
+    op.execute(_APPLY)
     op.execute("SELECT switchboard.apply_ledger_grants()")
     op.execute(_twins_sql())
 
@@ -219,3 +258,4 @@ def downgrade() -> None:
     for table, function, _ in AFTER_TWINS:
         op.execute(f"DROP TRIGGER IF EXISTS {_twin_name(function)} ON switchboard.{table}")
     op.execute("DROP FUNCTION IF EXISTS switchboard.apply_ledger_grants()")
+    op.execute(f"DROP TABLE IF EXISTS {_MODEL}")

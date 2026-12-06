@@ -635,11 +635,24 @@ Downgrade refuses durable goals/admission history. `core_273` likewise refuses
 to discard configured admission limits. These migrations do not activate callers.
 
 A new ledger table (RLS-enabled, Switchboard, `sw_047` onward) must join the
-explicit grant model: recreate `switchboard.apply_ledger_grants()` with the table
-in it, and give every row-level BEFORE INSERT/UPDATE guard an AFTER ROW twin with
-the same function. `core_001` and `init-db.sql` re-grant TRIGGER and full DML on
-every Switchboard table; the model is what takes it back.
-`tests/migrations/test_sw090_ledger_privilege_fence.py` fails until both hold. See
+explicit grant model, which lives in the database (`switchboard.ledger_grant_model`,
+seeded by `sw_090`). `core_001` and `init-db.sql` re-grant TRIGGER and full DML on
+every Switchboard table, and the owner's default privileges give a new table
+TRIGGER; the model is what takes it back. In the migration that creates the table,
+after its own grants and policies:
+
+```sql
+INSERT INTO switchboard.ledger_grant_model (relation, privileges, update_columns)
+VALUES ('my_table', ARRAY['SELECT','INSERT'], ARRAY[]::text[]);  -- update_columns: column-level UPDATE
+SELECT switchboard.apply_ledger_grants();
+```
+
+Its downgrade deletes the row before dropping the table (`apply_ledger_grants`
+refuses a row naming a missing table). Give every row-level BEFORE INSERT/UPDATE
+guard on the table an AFTER ROW constraint trigger with the same function. Do not
+edit `sw_090`'s `LEDGER_GRANTS`: it is the frozen seed.
+`tests/migrations/test_sw090_ledger_privilege_fence.py` compares the live model with
+every RLS-enabled Switchboard table and fails until both hold. See
 [goal ledger: privilege fence](../architecture/goal-ledger-and-admission.md#ledger-privilege-fence-bu-m1u7zy21).
 
 ### Served identity evidence
