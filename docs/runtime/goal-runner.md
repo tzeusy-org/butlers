@@ -553,6 +553,20 @@ approval:
   input is a reply no lead of the goal has read yet: an unread reply in the goal's inbox when the
   lead waits makes the leaf true at once, and one a lead already took from `goal__inbox` does not
   count. Unlike `goal__wait_owner`, it composes with the other leaves.
+- `attendee_response {effect_id, attendee_index, response_in}`: an attendee's explicit answer
+  to the goal's own calendar invite (bu-5ii4gj.8.1; the capability spec is `calendar-invite-await`).
+  `effect_id` is a committed calendar create or update of this goal and `attendee_index` is the
+  position in the attendee list the lead sent; `response_in` is a subset of `accepted`, `declined`,
+  `tentative` and `cancelled`, and registration always adds `cancelled`, so a deleted event is an
+  ordinary fire. Only an explicit answer counts: the provider's default does not, and an accept the
+  event's move reset (`reset`) is never true. The owner's own entry and a room were never recorded,
+  so naming one is refused `resource`. The value is the calendar domain's closed enum, read through
+  the broker (`Domains.effect_echoes`) into `switchboard.effect_echoes` with a revision the broker
+  assigns; the feed stamps each echo with the label "attendee #n of effect X" (an `external:`
+  principal, never the owner), so a wake from it starts an exposed lead and any message it sends
+  to a person parks. An unreadable echo (the domain down, no key, a ref written under another key
+  version) is `unknown` and reports `system.dep.conditions`, never "no answer". Dark with the rest
+  of `goal__wait_until`.
 
 `at` and `transition` (clock and perception, third-party evidence) are refused `policy`. So are
 free text, a `deadline` that is not an ISO 8601 timestamp with an offset, one later than 45 days

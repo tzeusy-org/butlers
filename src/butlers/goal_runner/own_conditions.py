@@ -8,6 +8,10 @@ goal:
 * ``owner_input``: the owner's reply to one of its live prompts. Wake admission joins that reply
   to the waiting goal as an unread inbox row, and the feed turns the row into the leaf's event.
 
+* ``attendee_response``: a third party's answer to the goal's own calendar invite, as a closed
+  enum only (bu-5ii4gj.8.1). The echo is stamped at ingestion with the label of "attendee #n of
+  effect X", which is never the owner, so a wake from it is exposed.
+
 Those leaves need no approval, since they read only rows this goal already owns and can wake it
 on nothing another principal controls. ``at`` and ``transition`` are refused here, before
 anything is recorded: clock and perception subscriptions are third-party evidence that wait on
@@ -28,7 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import NAMESPACE_URL, uuid5
 
 from butlers.conditions import ConditionEvent, Grant, PredicateError, Snapshot
@@ -38,7 +42,10 @@ from butlers.core.goal_labels import Label
 #: The most wakes one wait may grant its goal, and how far past admission it may run.
 MAX_WAKES = 6
 HORIZON = timedelta(days=45)
-OWN_TAGS = frozenset({"decision", "effect_settled", "owner_input"})
+OWN_TAGS = frozenset({"decision", "effect_settled", "owner_input", "attendee_response"})
+#: Every attendee leaf also fires on a deletion: the owner removing the event is an ordinary fire
+#: that wakes one lead, never a silent end (REQ-calendar-invite-await-004, 007).
+CANCELLED = "cancelled"
 
 # An approval effect's status as the owner's decision: past ``parked`` the call was approved,
 # whatever its dispatch did since; the domain's ends are the decision itself. ``refused`` is
@@ -106,6 +113,32 @@ class OwnReply:
 
 
 @dataclass(frozen=True, slots=True)
+class OwnAttendee:
+    """A recorded attendee of one of the goal's committed invites and its current echo.
+
+    ``response`` is None until an explicit answer exists. ``measurable`` is False when the echo
+    read could not be matched (a ref written under another key version): its leaf is unknown.
+    """
+
+    effect_id: str
+    index: int
+    response: str | None = None
+    revision: int = 0
+    changed_at: datetime | None = None
+    measurable: bool = True
+
+    @property
+    def key(self) -> str:
+        return f"{self.effect_id}:{self.index}"
+
+    @property
+    def label(self) -> Label:
+        """An opaque external principal, "attendee #n of effect X": no address, never the owner."""
+        principal = frozenset({f"external:attendee-{self.effect_id}-{self.index}"})
+        return Label(principal, principal, frozenset())
+
+
+@dataclass(frozen=True, slots=True)
 class Named:
     """The ledger rows a predicate names, each checked against the goal before recording."""
 
@@ -113,6 +146,7 @@ class Named:
     effects: frozenset[str]
     inputs: frozenset[str]
     goals: frozenset[str]
+    attendees: frozenset[str] = frozenset()
 
 
 def own_predicate(value: object) -> dict:
@@ -121,7 +155,16 @@ def own_predicate(value: object) -> dict:
     for leaf in ast.leaves(canonical):
         if leaf.tag not in OWN_TAGS:
             raise PredicateError(f"{leaf.tag} is not a goal-own leaf")
-    return canonical
+    return _with_cancelled(canonical)
+
+
+def _with_cancelled(node: dict) -> dict:
+    """Every attendee leaf also fires on ``cancelled``, whatever the model named."""
+    if node["tag"] in ("all", "any"):
+        return {**node, "children": [_with_cancelled(child) for child in node["children"]]}
+    if node["tag"] == "attendee_response" and CANCELLED not in node["response_in"]:
+        return {**node, "response_in": [*node["response_in"], CANCELLED]}
+    return node
 
 
 def named(predicate: dict) -> Named:
@@ -135,10 +178,20 @@ def named(predicate: dict) -> Named:
         ),
         inputs=frozenset(body["binding_ref"] for body in inputs),
         goals=frozenset(body["goal_id"] for body in inputs),
+        attendees=frozenset(
+            f"{leaf.body['effect_id']}:{leaf.body['attendee_index']}"
+            for leaf in leaves
+            if leaf.tag == "attendee_response"
+        ),
     )
 
 
-def grant_for(goal_id: str, predicate: dict, effects: Iterable[OwnEffect]) -> Grant:
+def grant_for(
+    goal_id: str,
+    predicate: dict,
+    effects: Iterable[OwnEffect],
+    attendees: Iterable[OwnAttendee] = (),
+) -> Grant:
     """The server-derived subscription grant: the predicate's sources over this goal's rows."""
     effects = tuple(effects)
     return Grant(
@@ -147,11 +200,14 @@ def grant_for(goal_id: str, predicate: dict, effects: Iterable[OwnEffect]) -> Gr
         decisions=frozenset(e.id for e in effects if e.approval),
         effects=frozenset(e.id for e in effects),
         bindings=frozenset(e.id for e in effects if e.prompt),
+        attendees=frozenset(a.key for a in attendees),
     )
 
 
 def events_for(
-    effects: Iterable[tuple[OwnEffect, datetime]], replies: Iterable[OwnReply] = ()
+    effects: Iterable[tuple[OwnEffect, datetime]],
+    replies: Iterable[OwnReply] = (),
+    attendees: Iterable[OwnAttendee] = (),
 ) -> list[ConditionEvent]:
     """The goal's own events, from each effect's current status and its unread replies.
 
@@ -162,7 +218,11 @@ def events_for(
     made once, a settled effect stays settled), so feeding current state never loses or invents
     a fire. The one exception is an approval that becomes an edit once ``execute_approved``
     records it; that flip is a real new fact and may fire (bu-dhloi1.325). A reply's event is
-    its inbox row: one event per row, positioned at its arrival.
+    its inbox row: one event per row, positioned at its arrival. An attendee's event is its
+    current echo at its revision (the id names source, effect, attendee, value and revision, so a
+    redelivery is the same event), positioned at the echo's last change and stamped here, at
+    ingestion, with the "attendee #n of effect X" label, so nothing unlabelled reaches the
+    evaluator. An attendee whose echo could not be matched is an unmeasurable event.
     """
     events: list[ConditionEvent] = []
     for effect, changed_at in effects:
@@ -175,6 +235,34 @@ def events_for(
             events.append(
                 _event(ast.SOURCE_EFFECT, "effect_settled", effect, status, position, changed_at)
             )
+    for attendee in attendees:
+        if attendee.response is None and attendee.measurable:
+            continue  # no explicit answer yet: nothing happened
+        changed = attendee.changed_at or datetime.now(UTC)
+        value = attendee.response or "unknown"
+        events.append(
+            ConditionEvent(
+                id=str(
+                    uuid5(
+                        NAMESPACE_URL,
+                        f"butlers:goal-event:{ast.SOURCE_INVITE}:{attendee.key}:{value}:"
+                        f"{attendee.revision}",
+                    )
+                ),
+                source=ast.SOURCE_INVITE,
+                position=int(changed.timestamp() * 1_000_000),
+                at=changed,
+                tag="attendee_response",
+                data={
+                    "effect_id": attendee.effect_id,
+                    "attendee_index": attendee.index,
+                    "response": value,
+                    "revision": attendee.revision,
+                },
+                measurable=attendee.measurable,
+                label=attendee.label,
+            )
+        )
     for reply in replies:
         events.append(
             ConditionEvent(
@@ -191,7 +279,10 @@ def events_for(
 
 
 def snapshot_label(
-    predicate: dict, effects: Iterable[OwnEffect], replies: Iterable[OwnReply] = ()
+    predicate: dict,
+    effects: Iterable[OwnEffect],
+    replies: Iterable[OwnReply] = (),
+    attendees: Iterable[OwnAttendee] = (),
 ) -> Label | None:
     """The S1 label of the rows a registration snapshot reads for ``predicate``: every effect
     it names and every unread reply to a prompt it names. None when any is unlabelled, or none
@@ -200,6 +291,8 @@ def snapshot_label(
     names = refs.decisions | refs.effects
     rows = [e.label for e in effects if e.id in names]
     rows += [r.label for r in replies if r.binding in refs.inputs and r.goal_id in refs.goals]
+    # An echo already present when the wait registers holds its leaf with its own label.
+    rows += [a.label for a in attendees if a.key in refs.attendees and a.response is not None]
     labels = [label for label in rows if label is not None]
     if not labels or len(labels) != len(rows):
         return None
@@ -234,6 +327,7 @@ def snapshot_for(
     effects: Iterable[OwnEffect],
     inputs: Iterable[str] = (),
     label: Label | None = None,
+    attendees: Iterable[OwnAttendee] = (),
 ) -> Snapshot:
     """The registration snapshot, read under the goal lock: what each effect already shows, and
     ``inputs``, the prompts with an unread reply in the goal's inbox. ``label`` is the label of
@@ -246,5 +340,10 @@ def snapshot_for(
         if (status := _SETTLED.get(effect.status)) is not None:
             settled[effect.id] = status
     return Snapshot(
-        now=now, decisions=decisions, inputs=frozenset(inputs), effects=settled, label=label
+        now=now,
+        decisions=decisions,
+        inputs=frozenset(inputs),
+        effects=settled,
+        attendees={a.key: a.response for a in attendees if a.response is not None},
+        label=label,
     )

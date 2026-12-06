@@ -38,6 +38,8 @@ class Grant:
     effects: frozenset[str] = frozenset()
     bindings: frozenset[str] = frozenset()
     subjects: frozenset[str | None] = frozenset()
+    # ``<effect_id>:<attendee_index>`` of the goal's own recorded invite attendees (bu-5ii4gj.8.1).
+    attendees: frozenset[str] = frozenset()
 
     @property
     def digest(self) -> str:
@@ -50,6 +52,8 @@ class Grant:
             "subjects": sorted(s or "" for s in self.subjects),
             "null_subject": None in self.subjects,
         }
+        if self.attendees:  # absent when empty, so every earlier grant digest is unchanged
+            body["attendees"] = sorted(self.attendees)
         return hashlib.sha256(canonical(body).encode()).hexdigest()
 
 
@@ -61,7 +65,7 @@ class ConditionEvent:
     source: str
     position: int
     at: datetime
-    tag: str  # decision | owner_input | effect_settled | transition
+    tag: str  # decision | owner_input | effect_settled | attendee_response | transition
     data: Mapping[str, object]
     measurable: bool = True
     late: bool = False
@@ -92,6 +96,8 @@ class Snapshot:
     decisions: Mapping[str, str] = field(default_factory=dict)
     inputs: frozenset[str] = frozenset()
     effects: Mapping[str, str] = field(default_factory=dict)
+    # ``<effect_id>:<attendee_index>`` to the attendee's current echo value (bu-5ii4gj.8.1).
+    attendees: Mapping[str, str] = field(default_factory=dict)
     unmeasurable: frozenset[str] = frozenset()  # source names
     generation: int = 0  # source snapshot generation recorded in the receipt
     # The S1 label of the rows read for it; None is missing provenance (the unknown label).

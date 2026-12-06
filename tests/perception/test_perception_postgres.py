@@ -756,6 +756,12 @@ def test_bindings_remain_dark_immutable_finite_and_source_bound(db):
             "effect_id": str(EVIDENCE),
             "status_set": ["succeeded", "failed", "cancelled", "unknown"],
         },
+        {
+            "tag": "attendee_response",
+            "effect_id": str(EVIDENCE),
+            "attendee_index": 0,
+            "response_in": ["accepted", "cancelled"],
+        },
     ]
     for predicate in [
         *leaves,
@@ -777,6 +783,10 @@ def test_bindings_remain_dark_immutable_finite_and_source_bound(db):
                 # the separate non-null UUID variant above must still pass.
                 if predicate["tag"] == "transition" and field == "subject" and invalid is None:
                     continue
+                # An index is an integer: 1 is a legal position, so only the other shapes refuse.
+                if predicate["tag"] == "attendee_response" and field == "attendee_index":
+                    if type(invalid) is int:
+                        continue
                 invalid_predicates.append({**predicate, field: invalid})
         for field in predicate:
             if field not in {"subject", "subject_id", "goal_id", "binding_ref", "effect_id"}:
@@ -784,6 +794,7 @@ def test_bindings_remain_dark_immutable_finite_and_source_bound(db):
             invalid_predicates.append({**predicate, field: "not-a-uuid"})
     invalid_predicates.extend(
         [
+            *[{**leaves[6], "attendee_index": value} for value in (-1, 50, 1.5, "0", [0])],
             {**leaves[1], "from": "not-a-state"},
             {**leaves[1], "to": "not-a-state"},
             {**leaves[3], "outcome": "not-an-outcome"},

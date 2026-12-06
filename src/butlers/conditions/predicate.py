@@ -24,11 +24,15 @@ MAX_BYTES = 8192
 
 DECISION_OUTCOMES = frozenset({"approved", "rejected", "expired", "cancelled"})
 EFFECT_STATUSES = frozenset({"succeeded", "failed", "cancelled", "unknown"})
+# bu-5ii4gj.8.1: a third party's answer to the goal's own invite, as a closed enum only.
+ATTENDEE_RESPONSES = frozenset({"accepted", "declined", "tentative", "cancelled"})
+MAX_ATTENDEE_INDEX = 49
 
 SOURCE_DECISION = "goal.decision"
 SOURCE_INBOX = "goal.inbox"
 SOURCE_EFFECT = "goal.effect"
 SOURCE_CLOCK = "clock"
+SOURCE_INVITE = "goal.invite_echo"
 
 
 class PredicateError(ValueError):
@@ -51,6 +55,8 @@ class Leaf:
             return SOURCE_EFFECT
         if self.tag == "at":
             return SOURCE_CLOCK
+        if self.tag == "attendee_response":
+            return SOURCE_INVITE
         return f"perception:{self.body['kind']}"
 
 
@@ -104,6 +110,20 @@ def _validate(node: object, depth: int) -> int:
             or any(s not in EFFECT_STATUSES for s in statuses)
         ):
             raise PredicateError("effect_settled.status_set must be 1..4 known statuses")
+    elif tag == "attendee_response":
+        _closed(node, {"tag", "effect_id", "attendee_index", "response_in"})
+        _uuid(node["effect_id"], "attendee_response.effect_id")
+        index = node["attendee_index"]
+        if type(index) is not int or not 0 <= index <= MAX_ATTENDEE_INDEX:
+            raise PredicateError("attendee_response.attendee_index must be an integer 0..49")
+        answers = node["response_in"]
+        if (
+            type(answers) is not list
+            or not 1 <= len(answers) <= 4
+            or any(type(a) is not str or a not in ATTENDEE_RESPONSES for a in answers)
+            or len(set(answers)) != len(answers)
+        ):
+            raise PredicateError("attendee_response.response_in must be 1..4 known responses")
     elif tag == "at":
         _closed(node, {"tag", "instant", "zone"})
         try:

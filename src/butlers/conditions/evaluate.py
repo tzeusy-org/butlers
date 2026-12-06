@@ -47,6 +47,9 @@ def initial_leaf(leaf: Leaf, snap: Snapshot) -> Tri:
         return Tri.TRUE if body["binding_ref"] in snap.inputs else Tri.FALSE
     if leaf.tag == "effect_settled":
         return Tri.TRUE if snap.effects.get(body["effect_id"]) in body["status_set"] else Tri.FALSE
+    if leaf.tag == "attendee_response":
+        value = snap.attendees.get(f"{body['effect_id']}:{body['attendee_index']}")
+        return Tri.TRUE if value in body["response_in"] else Tri.FALSE
     if leaf.tag == "at":
         return Tri.TRUE if snap.now >= instant(body["instant"]) else Tri.FALSE
     return Tri.FALSE  # transition is an edge; a snapshot cannot witness one
@@ -86,6 +89,15 @@ def _event_leaf(leaf: Leaf, cur: Tri, ev: ConditionEvent, now: datetime) -> Tri:
         if not ev.measurable:
             return Tri.UNKNOWN
         return Tri.TRUE if data.get("status") in body["status_set"] else Tri.FALSE
+    if leaf.tag == "attendee_response":
+        if (
+            data.get("effect_id") != body["effect_id"]
+            or data.get("attendee_index") != body["attendee_index"]
+        ):
+            return cur
+        if not ev.measurable:
+            return Tri.UNKNOWN
+        return Tri.TRUE if data.get("response") in body["response_in"] else Tri.FALSE
     return cur
 
 

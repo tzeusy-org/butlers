@@ -18,7 +18,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Protocol
@@ -35,6 +35,8 @@ from butlers.conditions import (
     FireIntent,
     PredicateError,
 )
+from butlers.conditions.predicate import SOURCE_INVITE
+from butlers.conditions.service import DEPENDENCY
 from butlers.conditions.sql import PostgresConditionStore
 from butlers.core.decision_sets import DecisionSet
 from butlers.core.goal_labels import Label
@@ -1066,12 +1068,40 @@ class GoalRunner:
             await self.broker.sync_parked(goal_id)
         except BrokerRefused:
             logger.warning("goal runner parked sync unavailable goal=%s", goal_id)
+        # The calendar domain's answers to the goal's own invites. A failed or keyless read is
+        # `unknown` to the evaluator and reported as the conditions dependency, never "no echo".
+        unavailable = False
+        unknown: frozenset[tuple[UUID, int]] = frozenset()
+        try:
+            echoes = await self.broker.sync_echoes(goal_id)
+            unavailable, unknown = echoes.unavailable, echoes.unknown
+        except BrokerRefused:
+            unavailable = True
         async with self._txn() as ledger:
             effects = await ledger.own_effects(goal_id)
             replies = await ledger.own_replies(goal_id)
+            attendees = await ledger.own_attendees(goal_id)
+        attendees = [
+            replace(a, measurable=False) if (UUID(a.effect_id), a.index) in unknown else a
+            for a in attendees
+        ]
+        if unavailable and attendees:
+            logger.warning("goal runner invite echoes unavailable goal=%s", goal_id)
+            if evaluator.reporter is not None:
+                try:
+                    await evaluator.reporter.report(DEPENDENCY, "down", "invite_echoes")
+                except Exception:
+                    logger.warning("goal runner could not report the echo dependency")
+        # Passed only when an echo is unreadable; with no invites evaluate is called as before.
+        extra: dict[str, Any] = (
+            {"unmeasurable": frozenset({SOURCE_INVITE})} if unavailable and attendees else {}
+        )
         try:
             outcome = await evaluator.evaluate(
-                instance_id, events_for(effects, replies), now=datetime.now(UTC)
+                instance_id,
+                events_for(effects, replies, attendees),
+                now=datetime.now(UTC),
+                **extra,
             )
         except ConditionsUnavailable:
             logger.warning("goal runner conditions feed unavailable goal=%s", goal_id)

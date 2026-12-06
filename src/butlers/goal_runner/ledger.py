@@ -55,6 +55,7 @@ from .contracts import (
 from .delegation import DelegationRequest, child_grant
 from .own_conditions import (
     HORIZON,
+    OwnAttendee,
     OwnEffect,
     OwnReply,
     grant_for,
@@ -88,15 +89,23 @@ _PLAN_REF_ROWS = {
 _SET_REFUSALS = {"goal": Reason.GOAL, "resource": Reason.RESOURCE, "policy": Reason.POLICY}
 
 
-def _check_own(goal_id: UUID, predicate: dict, effects: list[OwnEffect]) -> None:
+def _check_own(
+    goal_id: UUID,
+    predicate: dict,
+    effects: list[OwnEffect],
+    attendees: list[OwnAttendee] | None = None,
+) -> None:
     """RESOURCE unless every row the predicate names is this goal's: a decision on one of its
-    approval effects, a settlement of one of its effects, input on one of its live prompts."""
+    approval effects, a settlement of one of its effects, input on one of its live prompts, an
+    answer of one of the attendees recorded for its committed invites (a room, the owner and an
+    unrecorded position are not among them)."""
     refs = named(predicate)
     if (
         not refs.decisions <= {e.id for e in effects if e.approval}
         or not refs.effects <= {e.id for e in effects}
         or not refs.inputs <= {e.id for e in effects if e.prompt}
         or not refs.goals <= {str(goal_id)}
+        or not refs.attendees <= {a.key for a in attendees or ()}
     ):
         raise BrokerRefused(Reason.RESOURCE)
 
@@ -843,7 +852,8 @@ class RunnerLedger:
         if principal.depth != 0:
             raise BrokerRefused(Reason.CAPABILITY)
         effects = await self._own_effect_rows(principal.goal_id)
-        _check_own(principal.goal_id, predicate, effects)
+        attendees = await self.own_attendees(principal.goal_id)
+        _check_own(principal.goal_id, predicate, effects, attendees)
         replies = await self.own_replies(principal.goal_id)
         unread = {reply.binding for reply in replies}
         bounds = await self.connection.fetchrow(
@@ -894,7 +904,7 @@ class RunnerLedger:
             registered = await evaluator.register(
                 instance_id=instance,
                 predicate=predicate,
-                grant=grant_for(str(principal.goal_id), predicate, effects),
+                grant=grant_for(str(principal.goal_id), predicate, effects, attendees),
                 goal_id=str(principal.goal_id),
                 label=Label.from_row(
                     bounds["label_version"],
@@ -907,7 +917,8 @@ class RunnerLedger:
                     bounds["now"],
                     effects,
                     unread,
-                    label=snapshot_label(predicate, effects, replies),
+                    label=snapshot_label(predicate, effects, replies, attendees),
+                    attendees=attendees,
                 ),
                 expires_at=expires,
             )
@@ -965,8 +976,14 @@ class RunnerLedger:
         # Canonical as register makes it, so the check below is the evaluator's own.
         predicate = validate(json.loads(env["predicate"]))
         effects = await self._own_effect_rows(principal.goal_id)
-        _check_own(principal.goal_id, predicate, effects)
-        snapshot = snapshot_for(env["now"], effects, label=snapshot_label(predicate, effects))
+        attendees = await self.own_attendees(principal.goal_id)
+        _check_own(principal.goal_id, predicate, effects, attendees)
+        snapshot = snapshot_for(
+            env["now"],
+            effects,
+            label=snapshot_label(predicate, effects, attendees=attendees),
+            attendees=attendees,
+        )
         if combine(predicate, initial_leaves(predicate, snapshot)) is Tri.TRUE:
             raise BrokerRefused(Reason.POLICY)  # before any charge or end: the lead runs on
         label = await self.connection.fetchrow(
@@ -995,7 +1012,7 @@ class RunnerLedger:
             registered = await evaluator.register(
                 instance_id=instance,
                 predicate=predicate,
-                grant=grant_for(str(principal.goal_id), predicate, effects),
+                grant=grant_for(str(principal.goal_id), predicate, effects, attendees),
                 goal_id=str(principal.goal_id),
                 label=Label.from_row(
                     label["label_version"],
@@ -1596,6 +1613,34 @@ class RunnerLedger:
         """The goal's effects as the conditions feed reads them, with their last change."""
         rows = await self._effect_rows(goal_id)
         return [(_own_effect(row), row["updated_at"]) for row in rows]
+
+    async def own_attendees(self, goal_id: UUID) -> list[OwnAttendee]:
+        """The attendees recorded for the goal's committed invites, with each current echo.
+
+        An attendee is a position of an invite the goal itself sent (a committed calendar create
+        or update); the owner and rooms were never recorded, so none is here. ``response`` is
+        None until an explicit answer exists (bu-5ii4gj.8.1).
+        """
+        rows = await self.connection.fetch(
+            "SELECT a.effect_id::text AS effect_id, a.attendee_index, c.response, c.revision, "
+            "c.changed_at FROM switchboard.effect_attendees a "
+            "JOIN switchboard.effects e ON e.goal_id = a.goal_id AND e.id = a.effect_id "
+            "LEFT JOIN switchboard.effect_echoes c "
+            "ON c.effect_id = a.effect_id AND c.attendee_index = a.attendee_index "
+            "WHERE a.goal_id = $1 AND e.status = 'committed' "
+            "ORDER BY a.effect_id, a.attendee_index",
+            goal_id,
+        )
+        return [
+            OwnAttendee(
+                r["effect_id"],
+                r["attendee_index"],
+                r["response"],
+                r["revision"] or 0,
+                r["changed_at"],
+            )
+            for r in rows
+        ]
 
     async def own_replies(self, goal_id: UUID) -> list[OwnReply]:
         """The owner's replies to the goal's prompts that no lead has read yet, oldest first."""

@@ -1220,6 +1220,14 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         )
         for relation in ("goal_outcome_evidence", "owner_decision_items")
     },
+    **{
+        ("src/butlers/goal_runner/ledger.py", f"switchboard.{relation}"): (
+            "sanctioned:bu-5ii4gj.8.1 S2: a wait on the goal's own invite reads the attendees "
+            "recorded for its committed effects and their closed-enum echoes (sw_088) over the "
+            "Switchboard-owned goal ledger; qualified SQL allocated to goal_runner/ledger.py"
+        )
+        for relation in ("effect_attendees", "effect_echoes")
+    },
     ("src/butlers/perception/mode_overlay.py", "switchboard.owner_mode_overlay"): (
         "sanctioned:RFC-0038: S3.1 owner mode edits (sw_076, bu-u33sb7) live in the "
         "Switchboard-owned overlay beside owner policy, written in the same transaction as "

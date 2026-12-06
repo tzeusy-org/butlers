@@ -125,6 +125,11 @@ def check_registration(
             raise RegistrationRefused("owner input does not belong to the bound goal")
         if leaf.tag == "effect_settled" and body["effect_id"] not in grant.effects:
             raise RegistrationRefused("effect does not belong to the bound goal")
+        if (
+            leaf.tag == "attendee_response"
+            and f"{body['effect_id']}:{body['attendee_index']}" not in grant.attendees
+        ):
+            raise RegistrationRefused("attendee does not belong to the bound goal")
         if leaf.tag == "transition" and body["subject"] not in grant.subjects:
             raise RegistrationRefused("transition subject is outside the grant")
     return canonical

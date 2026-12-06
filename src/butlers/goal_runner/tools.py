@@ -191,9 +191,13 @@ _TOOLS = (
         (0,),
         "End your turn and wait until a condition over this goal's own effects holds: the "
         "owner's decision on an effect parked for approval ({tag: decision, subject_id, "
-        "outcome}), an effect settling ({tag: effect_settled, effect_id, status_set}) or the "
+        "outcome}), an effect settling ({tag: effect_settled, effect_id, status_set}), the "
         "owner's reply to your prompt ({tag: owner_input, goal_id, binding_ref: the prompt's "
-        "effect id}), combined with all/any. The goal ends if the deadline passes first. "
+        "effect id}) or an attendee's answer to your own calendar invite ({tag: "
+        "attendee_response, effect_id: the invite's effect, attendee_index: the attendee's "
+        "position in the list you sent, response_in: accepted, declined, tentative, cancelled}; "
+        "a deleted event always counts), combined with all/any. "
+        "The goal ends if the deadline passes first. "
         "Returns woken when the condition already holds.",
         {
             "type": "object",

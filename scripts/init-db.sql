@@ -9380,6 +9380,20 @@ BEGIN
                 OR jsonb_typeof(p->'binding_ref') IS DISTINCT FROM 'string' THEN RETURN false; END IF;
             PERFORM (p->>'goal_id')::uuid;
             PERFORM (p->>'binding_ref')::uuid;
+        WHEN 'attendee_response' THEN
+            fields:=ARRAY['tag','effect_id','attendee_index','response_in'];
+            IF jsonb_typeof(p->'effect_id') IS DISTINCT FROM 'string'
+                OR jsonb_typeof(p->'attendee_index') IS DISTINCT FROM 'number'
+                OR jsonb_typeof(p->'response_in') IS DISTINCT FROM 'array' THEN RETURN false; END IF;
+            IF NOT COALESCE((p->>'effect_id') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',false)
+                OR NOT COALESCE((p->>'attendee_index') ~ '^(0|[1-9][0-9]?)$'
+                    AND (p->>'attendee_index')::integer BETWEEN 0 AND 49,false) THEN RETURN false; END IF;
+            IF jsonb_array_length(p->'response_in') NOT BETWEEN 1 AND 4
+                OR EXISTS(SELECT 1 FROM jsonb_array_elements(p->'response_in') entries(value)
+                    WHERE jsonb_typeof(value) IS DISTINCT FROM 'string'
+                        OR NOT COALESCE((value#>>'{}') IN ('accepted','declined','tentative','cancelled'),false))
+                OR (SELECT count(DISTINCT value) FROM jsonb_array_elements(p->'response_in') entries(value))
+                    <> jsonb_array_length(p->'response_in') THEN RETURN false; END IF;
         WHEN 'effect_settled' THEN
             fields:=ARRAY['tag','effect_id','status_set'];
             IF jsonb_typeof(p->'effect_id') IS DISTINCT FROM 'string'
@@ -9609,7 +9623,7 @@ SELECT jsonb_build_object('tables',(SELECT jsonb_object_agg(name,value) FROM tab
         -- major reports a different hash. Recompute on a migrated postgres:17 database with
         -- SELECT encode(sha256(convert_to(perception_private.backup_catalog()::text,'UTF8')),'hex')
         -- run as perception_owner.
-        IF encode(sha256(convert_to(catalog::text,'UTF8')),'hex')<>'1fa34ae16009bc205e2b5657cca667b563d48ff3f5e3a7c1ca6c29afef30e94f'
+        IF encode(sha256(convert_to(catalog::text,'UTF8')),'hex')<>'35fc900115456b33b8dff50627a6159fc3315c99743ffece5a8aed473a31babe'
             OR (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                 WHERE n.nspname='perception_private' AND c.relkind IN ('r','v','m','f','p'))<>5
             OR (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
