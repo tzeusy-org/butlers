@@ -589,6 +589,35 @@ def test_a_streamed_command_logs_to_its_work_file_as_it_runs(tmp_path, capfd):
     assert "streamed child line" in capfd.readouterr().out
 
 
+def test_the_echo_drains_output_written_just_before_exit(tmp_path, capfd):
+    # The follower polls; the last bytes land between polls and must still reach stdout
+    # before run() returns, so the next command's lines never interleave with this tail.
+    work = tmp_path / "work"
+    work.mkdir()
+    commands = producer.Commands(ROOT, work)
+    code = (
+        "import sys,time; print('first', flush=True); time.sleep(0.5); "
+        "sys.stdout.write('final tail bytes\\n'); sys.stdout.flush()"
+    )
+    commands.run([sys.executable, "-I", "-c", code], cwd=tmp_path, stream=True)
+    out = capfd.readouterr().out
+    assert "final tail bytes" in out
+    lines = out.splitlines()
+    assert lines.index("final tail bytes") < len(lines) - 1
+    assert json.loads(lines[-1])["exit_code"] == 0
+
+
+def test_the_echo_drains_a_tail_written_while_it_sleeps(tmp_path, capfd):
+    # Bytes written after the follower's last poll must still be echoed before the
+    # block exits: the exit joins the follower and the follower reads once more.
+    log = tmp_path / "command-01.log"
+    log.write_bytes(b"")
+    with producer._echo(log, interval=1.0):
+        time.sleep(0.2)  # the follower has polled an empty log and is now sleeping
+        log.write_bytes("written between polls \u2713\n".encode())
+    assert capfd.readouterr().out == "written between polls \u2713\n"
+
+
 def test_a_build_killed_at_its_deadline_still_leaves_its_log(tmp_path, capfd):
     # bu-kiuh8v.25: a captured build lost all output when its deadline SIGKILLed it.
     work = tmp_path / "work"
@@ -620,6 +649,8 @@ def test_the_python_build_deadline_covers_the_python_producers_own_bounds():
     python = next(build for build in producer.builds() if build.name == "python")
     deadline = producer.build_timeout(python)
     assert deadline >= sum(bounds.values()) + producer.PYTHON_UNBOUNDED_ALLOWANCE
+    # Pinned: 4515 seed + 7215 offline, plus the hour of downloads and export no bound covers.
+    assert deadline >= 11730 + 3600
     assert deadline > producer.BUILD_SECONDS
     others = [build for build in producer.builds() if build.name != "python"]
     assert {producer.build_timeout(build) for build in others} == {producer.BUILD_SECONDS}

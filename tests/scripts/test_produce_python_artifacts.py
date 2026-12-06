@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import ctypes
 import hashlib
 import importlib.util
@@ -19,6 +18,8 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from butlers.testing import source_guard
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/runtime_clis/produce_python_artifacts.py"
@@ -183,6 +184,26 @@ def cancellation_driver(work: Path, signum: int) -> dict:
             ):
                 raise AssertionError("owned cancellation driver did not settle")
     return result
+
+
+NAMED_BOUNDS = frozenset({"PROBE_SECONDS", "COMMAND_SECONDS", "PROFILE_SECONDS"})
+
+
+def command_deadlines(path: Path) -> tuple[int, list[int]]:
+    """Count command run() calls and the lines whose ``timeout=`` is not a named bound."""
+    runs, unnamed = 0, []
+    for _owner, call in source_guard.calls_with_owner(source_guard.parse_file(path)):
+        func = call.func
+        if not (
+            getattr(func, "attr", None) == "run"
+            and getattr(getattr(func, "value", None), "id", None) in {"self", "ops", "operations"}
+        ):
+            continue
+        runs += 1
+        for keyword in call.keywords:
+            if keyword.arg == "timeout" and getattr(keyword.value, "id", None) not in NAMED_BOUNDS:
+                unnamed.append(call.lineno)
+    return runs, unnamed
 
 
 class ProducerTests(unittest.TestCase):
@@ -372,22 +393,21 @@ class ProducerTests(unittest.TestCase):
 
     def test_every_command_deadline_is_a_named_bound(self):
         # A literal deadline on a run() call would drift from command_bounds() unseen.
-        named = {"PROBE_SECONDS", "COMMAND_SECONDS", "PROFILE_SECONDS"}
-        runs = [
-            node
-            for node in ast.walk(ast.parse(SCRIPT.read_text()))
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "run"
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id in {"self", "ops", "operations"}
-        ]
-        self.assertGreaterEqual(len(runs), 4)
-        for call in runs:
-            for keyword in call.keywords:
-                if keyword.arg == "timeout":
-                    self.assertIsInstance(keyword.value, ast.Name, ast.unparse(call))
-                    self.assertIn(keyword.value.id, named, ast.unparse(call))
+        runs, unnamed = command_deadlines(SCRIPT)
+        self.assertGreaterEqual(runs, 4)
+        self.assertEqual(unnamed, [])
+
+    def test_the_deadline_scan_flags_a_literal_timeout(self):
+        scratch = self.root / "literal.py"
+        scratch.write_text(
+            "def phase(ops, self):\n"
+            "    ops.run(['uv'], here, timeout=PROFILE_SECONDS)\n"
+            "    self.run(['uv', '--version'], here, timeout=15)\n"
+            "    ops.run(['uv'], here, timeout=OTHER_SECONDS)\n"
+        )
+        runs, unnamed = command_deadlines(scratch)
+        self.assertEqual(runs, 3)
+        self.assertEqual(len(unnamed), 2)
 
     def test_only_public_seed_primes_url_cache_and_cold_sync_stays_offline(self):
         self.seed()
