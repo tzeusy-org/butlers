@@ -1,6 +1,6 @@
 """RFC 0028 risk map adapted into broker actuate dispositions (bu-m1u7zy.11)."""
 
-from dataclasses import fields
+from dataclasses import fields, replace
 from types import SimpleNamespace
 
 import pytest
@@ -75,29 +75,60 @@ def test_declared_low_risk_actuation_follows_its_approval_policy():
     assert gated == Decision(Disposition.PARK, allow_standing_rule=True)
 
 
-async def test_a_safe_catalog_ha_call_parks_rule_eligible_on_undeterminable_recipients():
-    """Today's catalog declares ``ha_call_service`` recipients undeterminable.
-
-    So the real descriptor never reaches the dispatch branch above: even a safe
-    light call names a party the broker cannot rule out, and parks rule-eligible.
-    """
-    declared = TOOL_PRESENTATION_BY_NAME["ha_call_service"]
-    # The inventory declaration, as the published descriptor carries it.
+def _catalog_capability(name: str, **overrides) -> Capability:
+    declared = TOOL_PRESENTATION_BY_NAME[name]
     descriptor = SimpleNamespace(
         **{item.name: getattr(declared, item.name) for item in fields(declared)},
         description="",
     )
-    cap = Capability.from_descriptor("home", descriptor, {"type": "object"})
-    assert (cap.effect_class, cap.recipient_params.undeterminable) == ("actuate", True)
-    risk = rfc0028_actuation_risk(cap, LIGHT_ON)
-    assert risk == "safe"
+    return replace(Capability.from_descriptor("home", descriptor, {"type": "object"}), **overrides)
 
-    # The undeterminable branch decides before any owner lookup.
-    recipient = await classify_recipients(None, cap, LIGHT_ON)
-    assert recipient == "non_owner"
+
+@pytest.mark.parametrize("name", ["ha_call_service", "ha_activate_scene"])
+async def test_catalog_home_actuation_names_no_party(name):
+    """HA actuation is the owner's own home (RFC 0038 D4, RFC 0028): no recipient to rule out.
+
+    A service that could message a person is absent from the RFC 0028 map, so it is
+    protected and parks per event whatever the recipient.
+    """
+    cap = _catalog_capability(name)
+    assert (cap.effect_class, cap.recipient_params.undeterminable) == ("actuate", False)
+    assert cap.recipient_params.argument_names == ()
+    assert await classify_recipients(None, cap, LIGHT_ON) == "none"
+
+
+async def _catalog_decision(cap, args):
+    risk = rfc0028_actuation_risk(cap, args)
+    recipient = await classify_recipients(None, cap, args)
     grant = Grant(cap.identity)
-    decision = decide(principal(grant), cap, grant, recipient, risk)
-    assert decision == Decision(Disposition.PARK, allow_standing_rule=True)
+    return decide(principal(grant), cap, grant, recipient, risk)
+
+
+async def test_a_safe_catalog_ha_call_dispatches_under_its_approval_policy():
+    cap = _catalog_capability("ha_call_service", approval_gate=False)
+    assert rfc0028_actuation_risk(cap, LIGHT_ON) == "safe"
+    assert await _catalog_decision(cap, LIGHT_ON) == Decision(Disposition.DISPATCH)
+    gated = _catalog_capability("ha_call_service", approval_gate=True)
+    assert await _catalog_decision(gated, LIGHT_ON) == Decision(
+        Disposition.PARK, allow_standing_rule=True
+    )
+
+
+@pytest.mark.parametrize("gate", [False, True])
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("ha_call_service", {"domain": "lock", "service": "unlock"}),  # protected
+        ("ha_call_service", {"domain": "notify", "service": "mobile_app_phone"}),  # unmapped
+        ("ha_call_service", {"domain": "cover", "service": "close_cover"}),  # consequential
+        ("ha_activate_scene", {"entity_id": "scene.movie_night"}),  # consequential
+    ],
+)
+async def test_consequential_and_protected_catalog_calls_still_park_per_event(name, args, gate):
+    cap = _catalog_capability(name, approval_gate=gate)
+    assert await _catalog_decision(cap, args) == Decision(
+        Disposition.PARK, allow_standing_rule=False
+    )
 
 
 @pytest.mark.parametrize(

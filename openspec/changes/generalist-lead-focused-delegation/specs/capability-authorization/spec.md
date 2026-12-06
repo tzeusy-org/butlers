@@ -195,9 +195,10 @@ Scope: v1-mandatory
 - **WHEN** the catalog describes an existing Drive file, folder or move write that can inherit shared-parent recipients
 - **THEN** it declares `communicate` and undeterminable inherited recipients, without inventing a sharing handler or treating unknown parties as the owner
 
-#### Scenario: The Home Assistant gateway and attachments retain conservative declarations
+#### Scenario: The Home Assistant gateway names no party and the attachment reader stays conservative
 - **WHEN** the catalog describes `ha_call_service` and `attachment_view`
-- **THEN** the gateway declares `target` as its resource parameter and `target` and `data` as safety-critical recipient-bearing parameters
+- **THEN** the gateway declares `target` as its resource parameter and `target` and `data` as safety-critical parameters, and declares no recipient parameters and is not undeterminable, as `ha_activate_scene` does, because it actuates the owner's own home and a service that could message a person is absent from the RFC 0028 risk map and so protected
+- **AND** a safe-tier call follows its approval policy, while a consequential, protected or unmapped call parks for per-event owner approval
 - **AND** the attachment reader declares untrusted, sensitive output; arguments outside resource and recipient selectors remain content-bearing by default; an fnmatch pattern on a content argument counts as free text
 
 ### Requirement: Authority ceilings derive from verified origin
