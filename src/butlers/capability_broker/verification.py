@@ -40,13 +40,19 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 
-from butlers.core.goal_lineage import VerifiedLineage, lineage_scope, set_enforcement
+from butlers.core.goal_lineage import (
+    VerifiedLineage,
+    lineage_scope,
+    service_plane_scope,
+    set_enforcement,
+)
 from butlers.core.runtime_probe_control.keys import (
     RuntimeProbeControlKeyError,
     VerifierKeyring,
     load_verifier_keyring,
 )
 from butlers.core.stamp_account import account_scope, attach_report
+from butlers.core.tool_call_capture import capture_tool_call
 
 from .assertions import ASSERTION_HEADER, LIFETIME_SECONDS, verify_assertion
 from .contracts import BrokerRefused, Reason
@@ -125,6 +131,15 @@ class DomainVerifier:
         return VerifiedLineage.from_payload(payload)
 
 
+def service_plane_tool_names() -> frozenset[str]:
+    """Tools declared service-only (``presentable=False``): no model is their caller."""
+    from butlers.core.tool_presentation_inventory import TOOL_PRESENTATION_BY_NAME
+
+    return frozenset(
+        name for name, item in TOOL_PRESENTATION_BY_NAME.items() if not item.llm_presentable
+    )
+
+
 def _assertion_headers() -> list[str]:
     """Every ``X-Butlers-Assertion`` value on the current HTTP request."""
     from fastmcp.server.dependencies import get_http_request
@@ -147,7 +162,7 @@ class AssertionVerificationMiddleware(Middleware):
     async def on_call_tool(self, context: Any, call_next: Any) -> Any:
         name = context.message.name
         if name in self.service_tools:
-            with lineage_scope(None):
+            with service_plane_scope():
                 return await call_next(context)
         values = _assertion_headers()
         try:
@@ -155,6 +170,8 @@ class AssertionVerificationMiddleware(Middleware):
                 raise BrokerRefused(Reason.AUTHENTICATION)
             lineage = self.verifier.verify(values[0], name, dict(context.message.arguments or {}))
         except BrokerRefused:
+            # The wrapper never runs for this call, so leave the capture trace here.
+            capture_tool_call(tool_name=name, outcome="refused", error=REFUSED)
             raise ToolError(REFUSED) from None
         with lineage_scope(lineage), account_scope() as account:
             result = await call_next(context)

@@ -147,6 +147,11 @@ _verified_task: contextvars.ContextVar[asyncio.Task[Any] | None] = contextvars.C
     "verified_goal_lineage_task", default=None
 )
 _enforced = False
+# Explicit service-plane marker (RFC 0038 D7): bound only by the domain
+# verifier around a declared service-only tool, whose caller is not a model.
+_service_plane: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "goal_lineage_service_plane", default=False
+)
 
 
 def current_lineage() -> VerifiedLineage | None:
@@ -196,6 +201,17 @@ def lineage_scope(lineage: VerifiedLineage | None) -> Iterator[None]:
         _current.reset(token)
 
 
+@contextmanager
+def service_plane_scope() -> Iterator[None]:
+    """Mark one call as service-plane: no lineage, and exempt from the unverified refusal."""
+    with lineage_scope(None):
+        token = _service_plane.set(True)
+        try:
+            yield
+        finally:
+            _service_plane.reset(token)
+
+
 def set_enforcement(enabled: bool) -> None:
     """Process-wide switch: refuse model-reachable calls without lineage."""
     global _enforced
@@ -208,7 +224,7 @@ def enforcement_enabled() -> bool:
 
 def unverified_call_refusal(tool_name: str) -> dict[str, Any] | None:
     """The wrapper's first step: refuse when enforcing and the call is unverified."""
-    if not _enforced:
+    if not _enforced or _service_plane.get():
         return None
     lineage = _current.get()
     if lineage is not None and lineage.capability == tool_name:
@@ -359,6 +375,7 @@ __all__ = [
     "event_lineage",
     "lineage_scope",
     "refuse_owner_authority_under_exposure",
+    "service_plane_scope",
     "set_enforcement",
     "taint_stamp",
     "unverified_call_refusal",

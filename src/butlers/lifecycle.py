@@ -611,6 +611,7 @@ async def _startup_core_tools(daemon: Any, state: StartupState) -> None:
     from butlers.capability_broker.verification import (
         DomainVerificationSwitch,
         attach_domain_verification,
+        service_plane_tool_names,
     )
     from butlers.core.owner_creation import OwnerCreationMiddleware
 
@@ -618,7 +619,12 @@ async def _startup_core_tools(daemon: Any, state: StartupState) -> None:
     daemon.mcp.add_middleware(OwnerCreationMiddleware(daemon.config.name))
     # RFC 0038 D7 domain verification: dark until the M6 switch release turns
     # the default-off switch on; off, this installs nothing.
-    attach_domain_verification(daemon.mcp, DomainVerificationSwitch(), audience=daemon.config.name)
+    attach_domain_verification(
+        daemon.mcp,
+        DomainVerificationSwitch(),
+        audience=daemon.config.name,
+        service_tools=service_plane_tool_names(),
+    )
     daemon._register_core_tools()
 
 
