@@ -310,6 +310,10 @@ async def test_chronicler_preparation_is_reused_by_independent_real_clones(
     from tests.chronicler import _private_memory_setup as setup
 
     monkeypatch.delenv(migration._TEMPLATES_ENV, raising=False)
+    # A cold per-process cache: any earlier test that prepared ("chronicler",) would otherwise
+    # warm the template and leave nothing for this test to observe being prepared once.
+    monkeypatch.setattr(migration, "_TEMPLATES", {})
+    monkeypatch.setattr(migration, "_TEMPLATE_LOCKS", {})
     prepared_steps: list[tuple[str, str | None]] = []
     real_migrate = migrations.run_migrations
 
@@ -470,3 +474,67 @@ def test_template_storage_observes_complete_lifecycle(monkeypatch, stage, disk_f
     assert states[0][1] == ("ready" if stage == "success" else "intent")
     assert all(not lock.locked() for lock in migration._TEMPLATE_LOCKS.values())
     assert observer.thread.ident is None
+
+
+@pytest.mark.unit
+def test_a_failing_real_followup_migration_leaves_no_ready_template(monkeypatch):
+    """A follow-up that raises inside the real ``_migrate`` is a failed build, never a template."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from butlers import migrations
+    from butlers.testing import storage
+
+    container = SimpleNamespace(
+        get_connection_url=lambda: "postgresql://synthetic@localhost/synthetic",
+        get_wrapped_container=lambda: SimpleNamespace(id="a" * 64),
+    )
+    monkeypatch.setattr(storage, "identity", lambda: {"worker": "gw0"})
+    observer = storage.StorageObserver(container)
+    monkeypatch.setattr(storage, "_ACTIVE", observer)
+    monkeypatch.setattr(migration, "_TEMPLATES", {})
+    monkeypatch.setattr(migration, "_TEMPLATE_LOCKS", {})
+    monkeypatch.setattr(
+        migration, "create_migration_db", lambda *a: "postgresql://synthetic@localhost/template"
+    )
+
+    class Engine:
+        @contextmanager
+        def connect(self):
+            yield self
+
+        def execute(self, *args):
+            raise AssertionError("a failed build must never be finalized as a template")
+
+        def dispose(self):
+            pass
+
+    monkeypatch.setattr(migration, "create_engine", lambda *a, **k: Engine())
+    failure = RuntimeError("fixed synthetic follow-up failure")
+    ran: list[tuple[str, str | None]] = []
+
+    async def run_migrations(url, *, chain, schema=None, **kwargs):
+        ran.append((chain, schema))
+        if chain == "memory":
+            raise failure
+
+    monkeypatch.setattr(migrations, "run_migrations", run_migrations)
+
+    with pytest.raises(RuntimeError) as raised:
+        migration._migrated_template(
+            container,
+            chains=[],
+            schemas={},
+            revisions={},
+            followup_migrations=(("core", "private"), ("memory", "private")),
+        )
+
+    assert raised.value is failure
+    assert ran == [("core", "private"), ("memory", "private")]
+    assert migration._TEMPLATES == {}
+    assert observer.events == dict(
+        template_created=0, clone_created=0, create_failed=1, storage_error=0
+    )
+    states = list(observer.database_snapshot()[2].values())
+    assert len(states) == 1 and states[0][1] == "intent"
+    assert all(not lock.locked() for lock in migration._TEMPLATE_LOCKS.values())
