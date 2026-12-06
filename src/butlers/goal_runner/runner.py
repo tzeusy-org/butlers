@@ -35,7 +35,6 @@ from butlers.conditions import (
     FireIntent,
     PredicateError,
 )
-from butlers.conditions.predicate import SOURCE_INVITE
 from butlers.conditions.service import DEPENDENCY
 from butlers.conditions.sql import PostgresConditionStore
 from butlers.core.decision_sets import DecisionSet
@@ -1081,8 +1080,13 @@ class GoalRunner:
             effects = await ledger.own_effects(goal_id)
             replies = await ledger.own_replies(goal_id)
             attendees = await ledger.own_attendees(goal_id)
+        # A stored echo is only as good as the read that kept it current: while the read is down
+        # every attendee is unmeasurable, so a stored `accepted` never fires and a stored
+        # `declined` never holds a leaf at a definite false.
         attendees = [
-            replace(a, measurable=False) if (UUID(a.effect_id), a.index) in unknown else a
+            replace(a, measurable=False)
+            if unavailable or (UUID(a.effect_id), a.index) in unknown
+            else a
             for a in attendees
         ]
         if unavailable and attendees:
@@ -1092,16 +1096,11 @@ class GoalRunner:
                     await evaluator.reporter.report(DEPENDENCY, "down", "invite_echoes")
                 except Exception:
                     logger.warning("goal runner could not report the echo dependency")
-        # Passed only when an echo is unreadable; with no invites evaluate is called as before.
-        extra: dict[str, Any] = (
-            {"unmeasurable": frozenset({SOURCE_INVITE})} if unavailable and attendees else {}
-        )
         try:
             outcome = await evaluator.evaluate(
                 instance_id,
                 events_for(effects, replies, attendees),
                 now=datetime.now(UTC),
-                **extra,
             )
         except ConditionsUnavailable:
             logger.warning("goal runner conditions feed unavailable goal=%s", goal_id)

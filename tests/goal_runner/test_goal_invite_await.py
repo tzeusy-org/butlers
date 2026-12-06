@@ -209,13 +209,19 @@ async def test_a_decline_does_not_fire_an_accept_wait_but_a_deletion_does(broker
         assert await h.goal_status(goal) == "admitted"
 
 
+@pytest.mark.parametrize("stored", ["accepted", "declined"])
 @pytest.mark.parametrize("failure", ["down", "unmatched"])
-async def test_an_unreadable_echo_is_unknown_never_an_answer(broker_db_url, failure):
+async def test_an_unreadable_echo_is_unknown_even_beside_a_stored_answer(
+    broker_db_url, failure, stored
+):
+    """A stored echo is not evidence while its read is down: it neither fires nor goes false."""
     async with harness(broker_db_url) as h:
         goal, lead, effect = await invited(h)
         assert await wait_until(h, goal, lead.token, wait_args(accepted(effect))) == {
             "status": "waiting"
         }
+        (instance,) = (await envelope(h, goal))["condition_instance_ids"]
+        await echo_row(h, effect, 0, stored)  # kept from an earlier read, after the wait armed
         if failure == "down":
             serve(h, fail=True)
         else:
@@ -223,8 +229,29 @@ async def test_an_unreadable_echo_is_unknown_never_an_answer(broker_db_url, fail
 
         await h.runner.feed_conditions()
 
-        assert await h.goal_status(goal) == "waiting"
+        assert await h.goal_status(goal) == "waiting"  # a stored accept never fires
         assert (await envelope(h, goal))["state"] == "open"
+        leaves = json.loads(
+            await h.w.owner.fetchval(
+                "SELECT leaves::text FROM public.condition_instances WHERE id = $1", instance
+            )
+        )
+        assert set(leaves.values()) == {"unknown"}  # and a stored decline is not a definite false
+
+
+async def test_a_readable_stored_echo_still_decides_its_leaf(broker_db_url):
+    """The control: with the read working, the same stored accept does fire."""
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await invited(h)
+        assert await wait_until(h, goal, lead.token, wait_args(accepted(effect))) == {
+            "status": "waiting"
+        }
+        await echo_row(h, effect, 0, "accepted")
+        serve(h, {(str(effect), 0): "accepted"})
+
+        await h.runner.feed_conditions()
+
+        assert await h.goal_status(goal) == "admitted"
 
 
 async def test_a_stopped_goal_ignores_a_later_answer(broker_db_url):
