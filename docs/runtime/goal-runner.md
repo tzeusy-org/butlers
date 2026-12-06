@@ -598,7 +598,7 @@ the other leaves do not.
   the predicate digest, the deadline, the wake cap and the sorted leaf tags
   (`core/wait_approval.envelope_digest`).
 - Gate: the wait wakes nothing until the effect's *approved* owner-decision item records the same
-  `envelope_digest` (`owner_decision_items.envelope_digest`, sw_091). An approval of the effect on
+  `envelope_digest` (`owner_decision_items.envelope_digest`, sw_093). An approval of the effect on
   a card that showed no envelope, or a different one, never counts; neither does a rejection.
   Wake admission returns `held` for such a fire (nothing recorded, the sweep offers it again), and
   the feed does not read the envelope at all until it is approved (`TAPPED_SQL`).

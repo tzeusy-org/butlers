@@ -1,7 +1,7 @@
 """An owner approval records the wait envelope its card showed.
 
-Revision ID: sw_091
-Revises: sw_090
+Revision ID: sw_093
+Revises: sw_092
 
 bu-dhloi1.305 PR5c, tap slice T1 (RFC 0038 S2.1, bu-qlx055 = A). A timer or evidence wait is a
 follow-up the goal schedules, so it wakes only under the owner's approval of an effect whose card
@@ -16,8 +16,8 @@ while any receipt holds a digest.
 
 from alembic import op
 
-revision = "sw_091"
-down_revision = "sw_090"
+revision = "sw_093"
+down_revision = "sw_092"
 branch_labels = None
 depends_on = None
 

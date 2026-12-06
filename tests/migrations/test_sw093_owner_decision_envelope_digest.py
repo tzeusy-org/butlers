@@ -1,4 +1,4 @@
-"""sw_091: an owner approval records the wait envelope its card showed (bu-dhloi1.305 T1).
+"""sw_093: an owner approval records the wait envelope its card showed (bu-dhloi1.305 T1).
 
 Real PostgreSQL. The column is additive and checked as a SHA-256 hex digest; the downgrade drops
 it while no receipt holds one and refuses otherwise.
@@ -58,7 +58,7 @@ def _db(postgres_container):
         migration_db_name(),
         ["core", "switchboard"],
         schemas={"core": "switchboard", "switchboard": "switchboard"},
-        revisions={"switchboard": "sw_091"},  # pinned-revision: owns the envelope digest column
+        revisions={"switchboard": "sw_093"},  # pinned-revision: owns the envelope digest column
     )
 
 
@@ -66,9 +66,9 @@ def test_the_column_is_additive_and_the_downgrade_and_upgrade_are_clean(postgres
     url = _db(postgres_container)
     assert asyncio.run(_has_column(url))
     config = _build_alembic_config(url, ["switchboard"], target_schema="switchboard")
-    command.downgrade(config, "switchboard@sw_090")  # pinned-revision: sw_091 rollback
+    command.downgrade(config, "switchboard@sw_092")  # pinned-revision: sw_093 rollback
     assert not asyncio.run(_has_column(url))
-    command.upgrade(config, "switchboard@sw_091")  # pinned-revision: re-apply
+    command.upgrade(config, "switchboard@sw_093")  # pinned-revision: re-apply
     assert asyncio.run(_has_column(url))
 
 
@@ -84,5 +84,5 @@ def test_the_downgrade_refuses_while_a_receipt_holds_a_digest(postgres_container
     asyncio.run(_plant(url, "c" * 64))
     config = _build_alembic_config(url, ["switchboard"], target_schema="switchboard")
     with pytest.raises(Exception, match="Cannot discard the envelope digests"):
-        command.downgrade(config, "switchboard@sw_090")  # pinned-revision: sw_091 rollback
+        command.downgrade(config, "switchboard@sw_092")  # pinned-revision: sw_093 rollback
     assert asyncio.run(_has_column(url))
