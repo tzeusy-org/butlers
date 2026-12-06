@@ -825,7 +825,12 @@ unchanged.
 
 - The runner (token issuance on launch, goal tools, Stop itself) and the M6
   switch that constructs the broker and turns domain verification on.
-- The service-plane tool inventory that domain verification exempts.
+- Reviewing the service-plane tool inventory that domain verification exempts: every
+  tool declared `presentable=False` in `tool_presentation_inventory` is exempt from
+  the assertion requirement (security-relevant, `service_plane_tool_names()`). The
+  exemption is a marker naming that one tool and its task (`service_plane_scope`), so
+  nested or spawned model-reachable calls are still refused. The approved-action
+  replay carries no lineage yet and fails closed under enforcement (bu-m1u7zy.22).
 - The M7 goal tools on the MCP endpoint (`handle.read`, extract, `goal.return`,
   `goal.await`), a production `Extractor`, `quarantine_reads` and an owner
   Contain route (the step-up interface admits `contain` since bu-dhloi1.29).

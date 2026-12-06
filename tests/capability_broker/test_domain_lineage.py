@@ -6,6 +6,7 @@ Every test runs with enforcement on, through the daemon's own guarded MCP app
 
 from __future__ import annotations
 
+import asyncio
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -42,7 +43,14 @@ pytestmark = pytest.mark.unit
 
 _ARGS = {"text": "note this"}
 _SERVICE_TOOL = "service_only_probe"
+_NESTING_TOOL = "service_nesting_probe"
 _SESSION = "runtime-session-domain-lineage"
+_SPAWNED: list[asyncio.Task] = []
+
+
+def _streamable_app(app):
+    """The streamable-HTTP app under the daemon's SSE and runtime-session guards."""
+    return app._app._app
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +93,7 @@ def _assertion(signer: AssertionSigner, reserved: Reservation) -> str:
 
 
 @asynccontextmanager
-async def _daemon_domain(signer: AssertionSigner, *, service_tools=(_SERVICE_TOOL,)):
+async def _daemon_domain(signer: AssertionSigner, *, service_tools=(_SERVICE_TOOL, _NESTING_TOOL)):
     """A domain behind the daemon's guarded, stateful streamable-HTTP app."""
     server = FastMCP("relationship")
     proxy = _SpanWrappingMCP(server, "relationship", module_name="relationship")
@@ -97,6 +105,25 @@ async def _daemon_domain(signer: AssertionSigner, *, service_tools=(_SERVICE_TOO
     @proxy.tool(name=_SERVICE_TOOL)
     async def service_only_probe(text: str) -> dict[str, Any]:
         return {"lineage": goal_lineage.current_lineage() is None}
+
+    async def _refused_or_ran(name: str) -> str:
+        from fastmcp.exceptions import ToolError
+
+        tool = await server.get_tool(name)
+        try:
+            await tool.fn(text="nested")
+        except ToolError:
+            return "refused"
+        return "ran"
+
+    @proxy.tool(name=_NESTING_TOOL)
+    async def service_nesting_probe(text: str) -> dict[str, Any]:
+        # Like the daemon's approved-action replay: a model-reachable handler run in-process.
+        nested = await _refused_or_ran("relationship_note")
+        # A task spawned inside the scope, even for the marked tool itself.
+        spawned_inside = await asyncio.create_task(_refused_or_ran(_NESTING_TOOL))
+        _SPAWNED.append(asyncio.create_task(_refused_or_ran(_NESTING_TOOL)))
+        return {"nested": nested, "spawned_inside": spawned_inside}
 
     keyring = VerifierKeyring(
         VerifierKey(
@@ -112,7 +139,7 @@ async def _daemon_domain(signer: AssertionSigner, *, service_tools=(_SERVICE_TOO
     goal_lineage.set_enforcement(True)
 
     app = ButlerDaemon._build_mcp_http_app(server, butler_name="relationship")
-    streamable = app._app._app  # SSE guard -> runtime-session guard -> streamable app.
+    streamable = _streamable_app(app)
 
     def factory(**kwargs):
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), **kwargs)
@@ -147,11 +174,39 @@ async def test_service_tools_run_and_model_reachable_tools_without_assertion_are
         assert refused.status == "failed" and refused.value is None
 
 
-async def test_the_marker_is_scoped_to_the_service_call():
-    with goal_lineage.service_plane_scope():
-        assert goal_lineage.unverified_call_refusal("anything") is None
+async def test_the_marker_covers_one_tool_in_one_task():
     goal_lineage.set_enforcement(True)
-    assert goal_lineage.unverified_call_refusal("anything") is not None
+    with goal_lineage.service_plane_scope("marked"):
+        assert goal_lineage.unverified_call_refusal("marked") is None
+        assert goal_lineage.unverified_call_refusal("other") is not None
+        spawned = asyncio.create_task(_refusal_of("marked"))
+        assert await spawned is not None  # A child task is not the marked task.
+    assert goal_lineage.unverified_call_refusal("marked") is not None
+
+
+async def _refusal_of(name: str):
+    return goal_lineage.unverified_call_refusal(name)
+
+
+async def test_nested_and_spawned_model_reachable_calls_under_a_service_tool_are_refused():
+    signer = AssertionSigner("broker-1", Ed25519PrivateKey.generate())
+    _SPAWNED.clear()
+    async with _daemon_domain(signer) as forwarder:
+        service = _reservation(exposed=False, origin="owner", name=_NESTING_TOOL)
+        receipt = await forwarder.dispatch(service, _ARGS, "", idempotency_key=None)
+        assert receipt.status == "committed"
+        assert receipt.value == {"nested": "refused", "spawned_inside": "refused"}
+        # A task that outlives the scope is refused too.
+        assert await _SPAWNED[0] == "refused"
+    refused = [
+        c for c in peek_runtime_session_tool_calls(_SESSION) if c.get("outcome") == "refused"
+    ]
+    # The wrapper, not the verifier, refused the nested calls, and left its trace.
+    assert [(c["name"], c["module"]) for c in refused] == [
+        ("relationship_note", "relationship"),
+        (_NESTING_TOOL, "relationship"),
+        (_NESTING_TOOL, "relationship"),
+    ]
 
 
 def test_the_service_tool_list_is_the_declared_service_only_inventory():
@@ -229,11 +284,9 @@ async def test_acceptance_and_refusal_over_the_stateful_transport():
 async def test_refused_calls_appear_in_the_tool_call_capture():
     signer = AssertionSigner("broker-1", Ed25519PrivateKey.generate())
     async with _daemon_domain(signer) as forwarder:
-        # Wrapper refusal: verification middleware is bypassed by a tool it does not cover.
-        goal_lineage.set_enforcement(True)
+        # Verifier refusals: no assertion at all, then a forged one.
         reachable = _reservation(exposed=False, origin="owner")
         await forwarder.dispatch(reachable, _ARGS, "", idempotency_key=None)
-        # Verifier refusal: a forged assertion.
         forged = AssertionSigner("broker-1", Ed25519PrivateKey.generate())
         other = _reservation(exposed=False, origin="owner")
         await _call(forwarder, forged, other)
@@ -275,8 +328,9 @@ async def test_the_verifier_captures_a_failed_assertion_refusal_on_its_own():
         receipt = await _call(forwarder, forged, reserved)
         assert receipt.status == "failed"
     (record,) = peek_runtime_session_tool_calls(_SESSION)
-    assert (record["name"], record["outcome"], record["error"]) == (
+    assert (record["name"], record["module"], record["outcome"], record["error"]) == (
         "relationship_note",
+        "relationship",
         "refused",
         "assertion_refused",
     )

@@ -162,7 +162,7 @@ class AssertionVerificationMiddleware(Middleware):
     async def on_call_tool(self, context: Any, call_next: Any) -> Any:
         name = context.message.name
         if name in self.service_tools:
-            with service_plane_scope():
+            with service_plane_scope(name):
                 return await call_next(context)
         values = _assertion_headers()
         try:
@@ -171,7 +171,13 @@ class AssertionVerificationMiddleware(Middleware):
             lineage = self.verifier.verify(values[0], name, dict(context.message.arguments or {}))
         except BrokerRefused:
             # The wrapper never runs for this call, so leave the capture trace here.
-            capture_tool_call(tool_name=name, outcome="refused", error=REFUSED)
+            capture_tool_call(
+                tool_name=name,
+                module_name=self.verifier.audience,
+                outcome="refused",
+                result_payload={"error": REFUSED},
+                error=REFUSED,
+            )
             raise ToolError(REFUSED) from None
         with lineage_scope(lineage), account_scope() as account:
             result = await call_next(context)

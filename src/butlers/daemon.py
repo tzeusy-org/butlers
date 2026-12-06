@@ -2104,6 +2104,10 @@ class ButlerDaemon:
                                 f"{executable_name}"
                             )
 
+                    # bu-m1u7zy.22: replay carries no D7 lineage yet, and the service-plane
+                    # marker covers only a declared service-only tool. Under domain
+                    # verification enforcement this call therefore fails closed (dark today);
+                    # do not exempt it here, give it a verified lineage.
                     raw_result = original_fn(**tool_args)
                     if inspect.isawaitable(raw_result):
                         raw_result = await raw_result

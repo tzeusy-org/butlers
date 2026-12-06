@@ -2,6 +2,9 @@
 
 The inventory is representation metadata only. It never registers a handler or
 changes FastMCP listing, invocation, approval, module-state, or caller authority.
+One consumer reads it as authority: a tool declared ``presentable=False`` is
+service-plane, and domain verification (``capability_broker.verification``)
+exempts it from the assertion requirement, so a wrong flag opens that tool.
 """
 
 from __future__ import annotations

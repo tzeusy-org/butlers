@@ -147,10 +147,12 @@ _verified_task: contextvars.ContextVar[asyncio.Task[Any] | None] = contextvars.C
     "verified_goal_lineage_task", default=None
 )
 _enforced = False
-# Explicit service-plane marker (RFC 0038 D7): bound only by the domain
-# verifier around a declared service-only tool, whose caller is not a model.
-_service_plane: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "goal_lineage_service_plane", default=False
+# Explicit service-plane marker (RFC 0038 D7): bound only by the domain verifier
+# around a declared service-only tool, whose caller is not a model. It names the
+# one tool and the one task it covers, so a model-reachable call nested in the
+# service tool, or made by a task spawned inside its scope, is still refused.
+_service_plane: contextvars.ContextVar[tuple[str, asyncio.Task[Any] | None] | None] = (
+    contextvars.ContextVar("goal_lineage_service_plane", default=None)
 )
 
 
@@ -202,10 +204,17 @@ def lineage_scope(lineage: VerifiedLineage | None) -> Iterator[None]:
 
 
 @contextmanager
-def service_plane_scope() -> Iterator[None]:
-    """Mark one call as service-plane: no lineage, and exempt from the unverified refusal."""
+def service_plane_scope(tool_name: str) -> Iterator[None]:
+    """Mark one call of ``tool_name`` as service-plane: no lineage, exempt from the refusal.
+
+    The exemption covers exactly that tool, in the task that entered the scope.
+    """
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:
+        task = None
     with lineage_scope(None):
-        token = _service_plane.set(True)
+        token = _service_plane.set((tool_name, task))
         try:
             yield
         finally:
@@ -224,8 +233,16 @@ def enforcement_enabled() -> bool:
 
 def unverified_call_refusal(tool_name: str) -> dict[str, Any] | None:
     """The wrapper's first step: refuse when enforcing and the call is unverified."""
-    if not _enforced or _service_plane.get():
+    if not _enforced:
         return None
+    marker = _service_plane.get()
+    if marker is not None and marker[0] == tool_name:
+        try:
+            task = asyncio.current_task()
+        except RuntimeError:
+            task = None
+        if task is marker[1]:
+            return None
     lineage = _current.get()
     if lineage is not None and lineage.capability == tool_name:
         return None
