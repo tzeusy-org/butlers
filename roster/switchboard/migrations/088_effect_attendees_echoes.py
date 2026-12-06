@@ -20,8 +20,9 @@ to tie its effect to the attendees it invited and the provider event it produced
   the current value, not a log, and it is where the revision stays monotonic across restarts.
 
 Both are readable and writable only by the Switchboard runtime role under row-level security.
-``effect_attendees`` is insert-only; ``effect_echoes`` may change only its response, revision and
-change time. ``event_ends_at`` is the event's end instant as the calendar reader last reported it
+``effect_attendees`` is insert-only; ``effect_echoes`` may change only its response, revision, end
+instant and change time. Per-command policies and column grants say so, and durability triggers keep
+it true after ``scripts/init-db.sql`` re-grants table-wide DML on a replay. ``event_ends_at`` is the event's end instant as the calendar reader last reported it
 (a timestamp, no text); it lets the post-settle pass know when to stop watching without ever
 reading the internal event reference. Each attendee row references its effect, so these rows pin the
 ``effects`` row: any future retention of the goal ledger has to handle them first. The downgrade
@@ -78,12 +79,55 @@ def upgrade() -> None:
         GRANT SELECT, INSERT ON switchboard.effect_attendees TO {_RUNTIME};
         GRANT SELECT, INSERT ON switchboard.effect_echoes TO {_RUNTIME};
         GRANT UPDATE (response, revision, event_ends_at, changed_at) ON switchboard.effect_echoes TO {_RUNTIME};
-        CREATE POLICY effect_attendees_rw ON switchboard.effect_attendees
-            FOR ALL TO {_RUNTIME} USING (current_user = '{_RUNTIME}')
+        CREATE POLICY effect_attendees_read ON switchboard.effect_attendees
+            FOR SELECT TO {_RUNTIME} USING (current_user = '{_RUNTIME}');
+        CREATE POLICY effect_attendees_insert ON switchboard.effect_attendees
+            FOR INSERT TO {_RUNTIME} WITH CHECK (current_user = '{_RUNTIME}');
+        CREATE POLICY effect_echoes_read ON switchboard.effect_echoes
+            FOR SELECT TO {_RUNTIME} USING (current_user = '{_RUNTIME}');
+        CREATE POLICY effect_echoes_insert ON switchboard.effect_echoes
+            FOR INSERT TO {_RUNTIME} WITH CHECK (current_user = '{_RUNTIME}');
+        CREATE POLICY effect_echoes_update ON switchboard.effect_echoes
+            FOR UPDATE TO {_RUNTIME} USING (current_user = '{_RUNTIME}')
             WITH CHECK (current_user = '{_RUNTIME}');
-        CREATE POLICY effect_echoes_rw ON switchboard.effect_echoes
-            FOR ALL TO {_RUNTIME} USING (current_user = '{_RUNTIME}')
-            WITH CHECK (current_user = '{_RUNTIME}');
+
+        -- scripts/init-db.sql re-grants table-wide DML on every replay, so the privilege set above
+        -- does not survive it. These triggers do: an attendee is never changed or removed, and an
+        -- echo is never removed nor re-keyed.
+        CREATE FUNCTION switchboard.effect_attendees_durable()
+        RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+        BEGIN
+            RAISE EXCEPTION 'Invite attendees are durable'
+                USING ERRCODE = 'insufficient_privilege';
+        END $$;
+        CREATE TRIGGER effect_attendees_durable
+            BEFORE UPDATE OR DELETE OR TRUNCATE ON switchboard.effect_attendees
+            FOR EACH STATEMENT EXECUTE FUNCTION switchboard.effect_attendees_durable();
+
+        CREATE FUNCTION switchboard.effect_echoes_durable()
+        RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+        BEGIN
+            RAISE EXCEPTION 'Invite echoes are durable'
+                USING ERRCODE = 'insufficient_privilege';
+        END $$;
+        CREATE TRIGGER effect_echoes_durable
+            BEFORE DELETE OR TRUNCATE ON switchboard.effect_echoes
+            FOR EACH STATEMENT EXECUTE FUNCTION switchboard.effect_echoes_durable();
+
+        CREATE FUNCTION switchboard.effect_echoes_keyed()
+        RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+        BEGIN
+            IF NEW.goal_id IS DISTINCT FROM OLD.goal_id
+               OR NEW.effect_id IS DISTINCT FROM OLD.effect_id
+               OR NEW.attendee_index IS DISTINCT FROM OLD.attendee_index THEN
+                RAISE EXCEPTION 'Invite echo keys are fixed'
+                    USING ERRCODE = 'insufficient_privilege';
+            END IF;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER effect_echoes_keyed
+            BEFORE UPDATE ON switchboard.effect_echoes
+            FOR EACH ROW EXECUTE FUNCTION switchboard.effect_echoes_keyed();
     """)
 
 
@@ -97,4 +141,7 @@ def downgrade() -> None:
         END $$;
         DROP TABLE IF EXISTS switchboard.effect_echoes;
         DROP TABLE IF EXISTS switchboard.effect_attendees;
+        DROP FUNCTION IF EXISTS switchboard.effect_attendees_durable();
+        DROP FUNCTION IF EXISTS switchboard.effect_echoes_durable();
+        DROP FUNCTION IF EXISTS switchboard.effect_echoes_keyed();
     """)

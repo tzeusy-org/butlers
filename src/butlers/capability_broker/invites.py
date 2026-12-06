@@ -26,6 +26,7 @@ from butlers.core.invite_ref import MAX_ATTENDEES, InviteKey, is_resource_addres
 INVITE_CAPABILITIES = frozenset(
     {"calendar__calendar_create_event", "calendar__calendar_update_event"}
 )
+APPLIED = frozenset({"created", "updated"})
 ANSWERS = frozenset({"accepted", "declined", "tentative", "cancelled"})
 NEEDS_ACTION = "needs_action"
 _EXPLICIT = ("accepted", "declined", "tentative")
@@ -71,10 +72,12 @@ def invite_record(
     listed = args.get("attendees")
     if not isinstance(listed, list) or not listed:
         return None
+    # Only a result the domain applied records anything: an update can answer ``deferred``, a
+    # decline or an error that still carries an ``event_id``, none of which changed the event.
+    if value.get("status") not in APPLIED:
+        return None
     event = value.get("event")
     event_ref = event.get("event_id") if isinstance(event, dict) else None
-    if event_ref is None:
-        event_ref = value.get("event_id") or args.get("event_id")
     calendar_ref = value.get("calendar_id") or args.get("calendar_id")
     if not isinstance(event_ref, str) or not isinstance(calendar_ref, str):
         return None
@@ -231,7 +234,13 @@ def validate_echoes(
             or type(index) is not int
             or index not in recorded.get(effect, ())
             or not (end is None or (isinstance(end, datetime) and end.tzinfo is not None))
-            or not (answer is None or answer in ANSWERS or answer in (NEEDS_ACTION, "unknown"))
+            or not (
+                answer is None
+                or (
+                    isinstance(answer, str)
+                    and (answer in ANSWERS or answer in (NEEDS_ACTION, "unknown"))
+                )
+            )
         ):
             dropped += 1
         elif answer == "unknown":

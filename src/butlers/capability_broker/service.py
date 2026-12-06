@@ -1015,6 +1015,8 @@ class Broker:
             raise
         except Exception:
             return EchoSync(unavailable=True)
+        if not isinstance(echoes, list):
+            return EchoSync(unavailable=True)
         readings, unknown, dropped = validate_echoes(echoes, recorded)
         async with self._transaction() as ledger:
             changed = await apply_answers(ledger.connection, goal_id, readings)

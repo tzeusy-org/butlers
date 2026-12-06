@@ -9,11 +9,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
-import asyncpg
 import pytest
 
 from butlers.capability_broker.contracts import Catalog
-from butlers.capability_broker.domains import DomainReceipt, EchoUnavailable
+from butlers.capability_broker.domains import ApprovalsParking, DomainReceipt, EchoUnavailable
 from butlers.capability_broker.invites import (
     apply_answers,
     invite_record,
@@ -25,8 +24,10 @@ from butlers.capability_broker.service import Broker
 from butlers.core.invite_ref import InviteKey
 from tests.capability_broker.helpers import capability
 from tests.capability_broker.test_broker_ledger import (
+    OWNER,
     StaticCatalog,
     _grant,
+    _law,
     docker_available,
     world,
 )
@@ -64,6 +65,30 @@ def test_a_room_and_the_owner_are_never_recorded_and_positions_are_the_lead_s_ow
     assert record.key_version == KEY.version
     assert [i for i, _ in record.attendees] == [2]  # 0 is the owner, 1 is a room
     assert record.attendees[0][1] == KEY.ref("priya@example.test")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"status": "deferred", "event_id": "evt-1", "calendar_id": "owner@example.test"},
+        {"status": "declined", "event_id": "evt-1", "calendar_id": "owner@example.test"},
+        {"status": "error", "event_id": "evt-1", "calendar_id": "owner@example.test"},
+        {"calendar_id": "owner@example.test", "event": {"event_id": "evt-1"}},
+        {"status": "created", "calendar_id": "owner@example.test", "event_id": "evt-1"},
+    ],
+)
+def test_a_result_the_domain_did_not_apply_records_nothing(value) -> None:
+    # The event ref comes only from the applied event payload, never a bare ``event_id``.
+    args = {**ARGS, "event_id": "evt-1"}
+    assert invite_record("calendar__calendar_update_event", args, value, KEY) is None
+
+
+def test_an_applied_update_records_its_attendees() -> None:
+    value = {"status": "updated", "calendar_id": "owner@example.test", "event": {"event_id": "e9"}}
+    record = invite_record("calendar__calendar_update_event", ARGS, value, KEY)
+
+    assert record is not None and record.event_ref == "e9"
+    assert [i for i, _ in record.attendees] == [0, 2]
 
 
 def test_no_key_or_no_attendees_or_another_capability_records_nothing() -> None:
@@ -122,7 +147,9 @@ def test_a_reply_is_validated_against_the_recorded_attendees_and_never_coerced()
     assert readings == [(effect, 0, "accepted", END)]
     assert unknown == {(effect, 2)}
     assert dropped == 8
-    assert validate_echoes("garbage", recorded) == ([], set(), 0)
+    # A response that is a list or a dict is dropped, not a TypeError from the set lookup.
+    for odd in ([], {}, ["accepted"], {"a": 1}):
+        assert validate_echoes([_echo(effect, 0, odd)], recorded) == ([], set(), 1)
 
 
 class _Domains:
@@ -227,7 +254,6 @@ async def test_a_failed_effect_records_no_attendee(broker_db_url) -> None:
         await broker.call(goal, token, INVITE.identity, ARGS)
 
         assert await w.owner.fetchval("SELECT count(*) FROM switchboard.effect_attendees") == 0
-        _ = asyncpg
 
 
 async def _committed(w, key, domains=None):
@@ -283,3 +309,95 @@ async def test_a_reply_about_a_foreign_effect_is_dropped_and_unknown_is_reported
         assert sync.unknown == {(effect, 2)}
         stored = await w.owner.fetch("SELECT attendee_index FROM switchboard.effect_echoes")
         assert [r["attendee_index"] for r in stored] == [0]
+
+
+@pg
+@pytest.mark.parametrize("reply", ["garbage", {"effect_id": "x"}, 7])
+async def test_a_reply_that_is_not_a_list_is_unavailable_never_no_echo(
+    broker_db_url, reply
+) -> None:
+    async with world(broker_db_url, catalog=Catalog("catalog-v1", (INVITE,))) as w:
+        broker, goal, _ = await _committed(w, KEY, _Domains(lambda invites: reply))
+
+        sync = await broker.sync_echoes(goal)
+
+        assert sync.unavailable and sync.changed == 0 and sync.dropped == 0
+        assert await w.owner.fetchval("SELECT count(*) FROM switchboard.effect_echoes") == 0
+
+
+@pg
+async def test_an_unhashable_response_in_a_reply_is_dropped_not_raised(broker_db_url) -> None:
+    async with world(broker_db_url, catalog=Catalog("catalog-v1", (INVITE,))) as w:
+        probe = _Domains(lambda invites: [])
+        broker, goal, result = await _committed(w, KEY, probe)
+        probe.reply = lambda invites: [
+            _echo(result.effect_id, 0, ["accepted"]),
+            _echo(result.effect_id, 2, {"accepted": 1}),
+        ]
+
+        sync = await broker.sync_echoes(goal)
+
+        assert (sync.changed, sync.dropped, sync.unavailable) == (0, 2, False)
+
+
+@pg
+async def test_the_owner_s_own_address_is_not_recorded_on_a_real_database(broker_db_url) -> None:
+    async with world(broker_db_url, catalog=Catalog("catalog-v1", (INVITE,))) as w:
+        await w.owner.execute(
+            "INSERT INTO relationship.entity_facts (subject, predicate, object, object_kind, src,"
+            " conf, observed_at, validity, content_authority, verified) VALUES ($1, 'has-email',"
+            " 'owner@example.test', 'literal', 'relationship', 1.0, now(), 'active', 'owner', true)",
+            OWNER,
+        )
+        broker = Broker(
+            w.broker.pool,
+            StaticCatalog(Catalog("catalog-v1", (INVITE,))),
+            w.broker.domains,
+            w.signer,
+            invite_key=KEY,
+        )
+        w.forwarder.receipt = DomainReceipt("committed", "r", RESULT)
+        goal = await w.goal(_grant(INVITE))
+        _, token = await w.invocation(goal, _grant(INVITE))
+        args = {**ARGS, "attendees": ["sarah@example.test", "Owner@Example.test"]}
+
+        result = await broker.call(goal, token, INVITE.identity, args)
+
+        rows = await w.owner.fetch(
+            "SELECT attendee_index FROM switchboard.effect_attendees WHERE effect_id = $1",
+            result.effect_id,
+        )
+        assert [r["attendee_index"] for r in rows] == [0]
+
+
+@pg
+async def test_a_parked_invite_records_its_attendees_when_approved_and_committed(
+    broker_db_url,
+) -> None:
+    async with world(broker_db_url, catalog=Catalog("catalog-v1", (INVITE,))) as w:
+        broker = Broker(
+            w.broker.pool,
+            StaticCatalog(Catalog("catalog-v1", (INVITE,))),
+            ApprovalsParking({"calendar": w.domain}, w.forwarder),
+            w.signer,
+            invite_key=KEY,
+        )
+        await _law(w, "capability", INVITE.identity, "always_ask")
+        goal = await w.goal(_grant(INVITE))
+        _, token = await w.invocation(goal, _grant(INVITE))
+
+        parked = await broker.call(goal, token, INVITE.identity, ARGS)
+
+        assert parked.status == "parked"
+        assert await w.owner.fetchval("SELECT count(*) FROM switchboard.effect_attendees") == 0
+        w.forwarder.receipt = DomainReceipt("committed", "r-2", RESULT)
+        assert parked.effect_id is not None and parked.approval_ref is not None
+        done = await broker.execute_approved(goal, parked.effect_id, parked.approval_ref, ARGS)
+
+        assert done.status == "committed"
+        rows = await w.owner.fetch(
+            "SELECT attendee_index, event_ref FROM switchboard.effect_attendees"
+            " WHERE effect_id = $1 ORDER BY 1",
+            parked.effect_id,
+        )
+        assert [(r["attendee_index"], r["event_ref"]) for r in rows] == [(0, "evt-1"), (2, "evt-1")]
