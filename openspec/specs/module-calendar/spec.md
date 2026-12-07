@@ -1164,7 +1164,7 @@ Scope: v1-mandatory
 
 #### Scenario: Existing rows are stamped
 
-- **WHEN** an event projected before this change comes from an organizer matched by a connector block rule and the sweep runs
+- **WHEN** an event projected before verdict stamping existed comes from an organizer matched by a connector block rule and the sweep runs
 - **THEN** its metadata carries `organizer_verdict = blocked` and the current `verdict_version`
 
 #### Scenario: The sweep is idempotent and bounded
@@ -1622,7 +1622,9 @@ cannot be read or is stale. Declined and transparent events SHALL be ignored. Th
 rolls over at local midnight. An unreadable or stale calendar SHALL NOT produce a free claim, and
 with no last-known value (or one older than six hours) it SHALL read "Unknown (calendar ...)" with
 no time in it. The last-known value is held per process and in memory only. No text SHALL carry an
-event title, and a non-owner audience SHALL get no door to the event.
+event title, and a non-owner audience SHALL get no door to the event. `/now` is dark behind
+`perception.flags.NOW_LIVE` (Owner /now Situation Card in dashboard-api), so the line is served
+only once that flag is on.
 
 #### Scenario: In a meeting
 
@@ -1713,7 +1715,8 @@ ID: REQ-module-calendar-060
 Source: bu-5ii4gj.5 (run 26 move 5), slice P4b
 Scope: v1-mandatory
 
-When the owner clock is live, the overcommitment radar SHALL raise one `off_hours_in_local_zone`
+When the owner clock is live (`perception.flags.OWNER_CLOCK_LIVE`, off today, so this condition is
+dark), the overcommitment radar SHALL raise one `off_hours_in_local_zone`
 owner condition for each timed owner meeting that touches local 23:00 to 07:00 in the projected
 zone, only when that zone is known from a confirmed booking and is not the home zone. The
 condition's text and metadata SHALL record the zone, the basis and the local start, and SHALL
