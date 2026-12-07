@@ -493,12 +493,11 @@ Each presented card records `args_digest` (SHA-256 of the canonical JSON of the
 stored call) on its `approval_delivery_presentations` row, written under the
 action's row lock when the handoff starts; the handoff does not start if the
 stored call changed since it was rendered, and a card never records a NULL
-digest. A connector-authenticated Telegram tap carries only the action id, so the
-approve endpoint refuses it with 409 "changed since shown" when any presented
-digest differs from the stored call, and the tap edits the message to say nothing
-was executed. This check applies to card taps only: a dashboard approval binds to
-the call the dashboard displayed, and dashboard edits are the owner's explicit
-change. The dashboard dossier and summary review dialog expose only a complete registered
+digest. An `od1` card tap is bound by `POST /api/owner-delivery/actions`, which ties
+the token to the presentation's generation and digest, so a tap after the stored call
+changed executes nothing and the card says so. A dashboard approval binds to the call
+the dashboard displayed, and dashboard edits are the owner's explicit
+change. The connector credential cannot reach `/api/approvals`. The dashboard dossier and summary review dialog expose only a complete registered
 owner-safe `call_preview`, including the tool identity and argument digest from the
 same stored row. Both approval API routes require that `displayed_call` and
 compare it under the pending-row lock before any owner edit, status/audit write

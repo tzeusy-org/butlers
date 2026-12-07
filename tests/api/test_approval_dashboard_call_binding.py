@@ -606,8 +606,8 @@ async def test_unshowable_merge_is_refused_even_with_a_matching_digest(binding_h
 
 async def test_connector_callback_never_approves_a_merge(binding_http):
     # REQ-module-approvals-009 "Dashboard support does not unlock notification decisions":
-    # the callback route passes require_displayed_call=False
-    # (test_approval_presented_digest proves that wiring); the decision refuses here.
+    # the only route left that passes require_displayed_call=False is
+    # /owner-delivery/actions (owner_delivery.py:277); the decision refuses here.
     from fastapi import HTTPException
 
     from butlers.api.models.approval import DisplayedApprovalCall
