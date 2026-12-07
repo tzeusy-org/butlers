@@ -26,7 +26,7 @@ Each specialist butler's briefing contribution SHALL be a JSON object conforming
 ID: REQ-cross-butler-briefing-contribution-002
 Source: bu-5ii4gj.5.1 (run 26 move 5)
 Scope: v1-mandatory
-Each specialist butler SHALL write its daily briefing contribution to its state store under the key `briefing/daily/<YYYY-MM-DD>` where the date is the current date in the owner's configured timezone (falling back to SGT (UTC+8) when none is usable) at the time of job execution.
+Each specialist butler SHALL write its daily briefing contribution to its state store under the key `briefing/daily/<YYYY-MM-DD>` where the date is the current date in the owner's configured timezone (falling back to SGT (UTC+8) only when the owner never saved one; a failed or invalid zone read skips the run) at the time of job execution.
 
 #### Scenario: Key written on normal execution
 - **WHEN** the `daily_briefing_contribution` job runs
@@ -41,7 +41,7 @@ Each specialist butler's `daily_briefing_contribution` job SHALL delete contribu
 
 #### Scenario: Old entries cleaned up
 - **WHEN** the `daily_briefing_contribution` job completes its contribution write
-- **THEN** it deletes all state entries matching `briefing/daily/*` where the date suffix is more than 7 days before today (SGT)
+- **THEN** it deletes all state entries matching `briefing/daily/*` where the date suffix is more than 7 days before the contribution's own owner-zone date
 
 #### Scenario: No old entries to clean
 - **WHEN** there are no contribution entries older than 7 days
@@ -54,7 +54,7 @@ Source: bu-5ii4gj.5.1 (run 26 move 5)
 Scope: v1-mandatory
 The Health butler's `daily_briefing_contribution` job SHALL query its own `facts` rows (scope `health`) to extract: today's missed doses, today's doses due later, the number of non-skipped doses taken today, and the latest weight measurement from the window running from 7 days before owner-local midnight up to now.
 
-"Today" and the current time SHALL be taken in the owner's configured timezone (the shared `settings.general` timezone), falling back to SGT (UTC+8) only when the owner has no usable timezone configured. The day window runs from owner-local midnight to the next owner-local midnight, and the missed / due-later split uses the owner-local current time. The contribution key and envelope `date` are the same owner-zone date, so every contributor and the aggregation job key a day identically.
+"Today" and the current time SHALL be taken in the owner's configured timezone (the shared `settings.general` timezone), falling back to SGT (UTC+8) only when the owner never saved a timezone; a failed or invalid zone read skips the run. The day window runs from owner-local midnight to the next owner-local midnight, and the missed / due-later split uses the owner-local current time. The contribution key and envelope `date` are the same owner-zone date, so every contributor and the aggregation job key a day identically.
 
 A dose is **missed** when its scheduled time today has already passed (at or before now, to the minute) in owner-local time and no non-skipped dose has been logged to cover it; a dose is **due later today** when its scheduled time is still ahead in owner-local time. A medication's scheduled doses come from its `frequency` and `schedule`: as-needed medications and frequencies whose phase cannot be derived never produce a missed or due-later dose, a weekly medication counts only on a weekday named in its schedule (with no time, it is due later until 21:00 owner-local on that weekday, then missed while untaken), and a daily-type dose with no derivable time is due later until 21:00 owner-local, then counts as missed while untaken. Logged non-skipped doses cover the earliest due doses first. A medication with no dose logged since midnight is therefore NOT automatically missed.
 
@@ -76,7 +76,7 @@ The contribution SHALL carry these highlights, each only when it applies: missed
 #### Scenario: Day window follows the owner timezone
 - **WHEN** the owner's configured timezone is not SGT
 - **THEN** doses are counted between owner-local midnight and the next owner-local midnight, and the missed / due-later split uses the owner-local current time
-- **AND** when no usable owner timezone is configured, the same computation uses SGT
+- **AND** when the owner never saved a timezone, the same computation uses SGT
 
 #### Scenario: No health data
 - **WHEN** the Health butler has no missed or due-later doses and no weight measurement in the past 7 days
@@ -161,11 +161,11 @@ The Home butler's `daily_briefing_contribution` job SHALL query its domain table
 The Lifestyle butler's `daily_briefing_contribution` job SHALL query its memory tables to extract today's taste and consumption activity: volatile consumption facts recorded today under `watches`, `reads`, `plays`, and `listens_to` predicates, plus newly captured stable taste preferences under `likes_genre`, `likes_artist`, `likes_cuisine`, `favorite_restaurant`, `favorite_recipe`, `hobby`, `food_preference`, `food_dislike`, `routine`, `listening_pattern`, `purpose`, and `context`.
 
 #### Scenario: Consumption activity today
-- **WHEN** the user has recorded new volatile consumption facts since midnight SGT
+- **WHEN** the user has recorded new volatile consumption facts since owner-local midnight
 - **THEN** the contribution includes one highlight per fact with category "consumption" and priority "low"
 
 #### Scenario: Taste preference captured today
-- **WHEN** the user has recorded new stable taste preferences since midnight SGT
+- **WHEN** the user has recorded new stable taste preferences since owner-local midnight
 - **THEN** the contribution includes one highlight per fact with category "taste-updates" and priority "low"
 
 #### Scenario: No lifestyle highlights

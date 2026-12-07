@@ -73,7 +73,7 @@ ID: REQ-calendar-overlay-aggregation-006
 Source: bu-5ii4gj.5.1 (run 26 move 5)
 Scope: v1-mandatory
 
-Each contributing specialist butler MUST write its daily overlay contribution as a JSON envelope with fields `butler` (string, butler name), `date` (string, ISO date YYYY-MM-DD), `has_entries` (boolean), and `entries` (array of entry objects), under a state key matching `calendar/overlay/<YYYY-MM-DD>` where the date is the target calendar date in the owner's configured timezone (falling back to SGT (UTC+8) when none is usable). Each entry object SHALL have `kind` (string), `label` (string), and `priority` (one of `"high"`, `"medium"`, `"low"`), plus an optional kind-specific `meta` object. The v1 envelope MUST NOT contain a generated-prose `summary` field (the narrative layer is deferred).
+Each contributing specialist butler MUST write its daily overlay contribution as a JSON envelope with fields `butler` (string, butler name), `date` (string, ISO date YYYY-MM-DD), `has_entries` (boolean), and `entries` (array of entry objects), under a state key matching `calendar/overlay/<YYYY-MM-DD>` where the date is the target calendar date in the owner's configured timezone (falling back to SGT (UTC+8) only when the owner never saved one; a failed or invalid zone read skips the run). Each entry object SHALL have `kind` (string), `label` (string), and `priority` (one of `"high"`, `"medium"`, `"low"`), plus an optional kind-specific `meta` object. The v1 envelope MUST NOT contain a generated-prose `summary` field (the narrative layer is deferred).
 
 #### Scenario: Envelope with entries written under the date key
 - **WHEN** a contributing specialist has domain-relevant events for a target date

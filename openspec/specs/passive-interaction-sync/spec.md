@@ -177,7 +177,7 @@ Scope: v1-mandatory
   - `occurred_at` = the event's `starts_at` timestamp
   - `direction` = `'mutual'`
   - `metadata` = `{"source": "interaction_sync", "event_id": "<uuid>", "event_title": "<title>"}`
-- **AND** existing `calendar_event` interactions SHALL NOT be rewritten or retracted by this change
+- **AND** existing `calendar_event` interactions logged before participant records were read SHALL NOT be rewritten or retracted
 
 #### Scenario: Declined events are excluded
 

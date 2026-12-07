@@ -34,7 +34,7 @@ This view is a sanctioned exception to schema isolation (RFC 0006). Constraints:
 ID: REQ-cross-butler-briefing-aggregation-001
 Source: bu-5ii4gj.5.1 (run 26 move 5)
 Scope: v1-mandatory
-The General butler SHALL have a `collect_briefing_contributions` deterministic job that reads all specialist contributions for today's date in the owner's configured timezone (falling back to SGT) via the `v_briefing_contributions` view, merges them into a combined payload, and writes the result to General's state store under key `briefing/combined/<YYYY-MM-DD>`.
+The General butler SHALL have a `collect_briefing_contributions` deterministic job that reads all specialist contributions for today's date in the owner's configured timezone (falling back to SGT only when the owner never saved one; a failed or invalid zone read skips the run) via the `v_briefing_contributions` view, merges them into a combined payload, and writes the result to General's state store under key `briefing/combined/<YYYY-MM-DD>`.
 
 #### Scenario: All specialists contributed
 - **WHEN** the aggregation job runs and all 7 specialist contributions exist for today
@@ -64,7 +64,7 @@ The combined briefing payload written by the aggregation job SHALL be a JSON obj
 - **AND** each entry in `contributions` conforms to the contribution schema (has `butler`, `date`, `has_updates`, `highlights`, `summary`)
 
 ### Requirement: Aggregation Job Scheduling
-The General butler SHALL have a `collect_briefing_contributions` entry in its `butler.toml` with `dispatch_mode="job"`, `job_name="collect_briefing_contributions"`, and cron `58 6 * * *` (06:58 UTC = 14:58 SGT).
+The General butler SHALL have a `collect_briefing_contributions` entry in its `butler.toml` with `dispatch_mode="job"`, `job_name="collect_briefing_contributions"`, and cron `58 6 * * *` (06:58 owner-local: hour-pinned crons are evaluated in the owner's timezone).
 
 #### Scenario: Schedule entry present
 - **WHEN** the General butler daemon starts and syncs TOML schedules
