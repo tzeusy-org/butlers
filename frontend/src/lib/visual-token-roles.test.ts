@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -23,20 +23,6 @@ const SPEC_PATH = fileURLToPath(
   ),
 );
 const SPEC = readFileSync(SPEC_PATH, "utf8");
-const ACTIVE_SPEC_PATH = fileURLToPath(
-  new URL(
-    "../../../openspec/changes/consolidate-dispatch-visual-primitives/specs/dashboard-design-language/spec.md",
-    import.meta.url,
-  ),
-);
-const ACTIVE_SPEC = existsSync(ACTIVE_SPEC_PATH)
-  ? readFileSync(ACTIVE_SPEC_PATH, "utf8")
-  : "";
-const EFFECTIVE_SPEC = ACTIVE_SPEC.includes(
-  "### Requirement: Semantic Visual Role Matrix",
-)
-  ? ACTIVE_SPEC
-  : SPEC;
 const FRONTEND_TOPOLOGY_PATH = fileURLToPath(
   new URL("../../../about/lay-and-land/frontend.md", import.meta.url),
 );
@@ -68,7 +54,7 @@ function tokenName(cssVariable: string): string {
 }
 
 function specStateTokens(): Set<string> {
-  const row = EFFECTIVE_SPEC.split("\n").find((line) =>
+  const row = SPEC.split("\n").find((line) =>
     line.startsWith("| Operational state |"),
   );
   if (!row) throw new Error("Could not find the operational-state role row");
@@ -94,7 +80,7 @@ function specRoleTokens(role: "Local category" | "Chart series"): Set<string> {
 
 function specVisualRoleRows(): Map<string, readonly [string, string, string]> {
   const rows = new Map<string, readonly [string, string, string]>();
-  const matrix = EFFECTIVE_SPEC.split("### Requirement: Semantic Visual Role Matrix")[1]
+  const matrix = SPEC.split("### Requirement: Semantic Visual Role Matrix")[1]
     ?.split("### Requirement:")[0];
   if (!matrix) throw new Error("Could not find the semantic visual role matrix");
   for (const line of matrix.split("\n")) {
