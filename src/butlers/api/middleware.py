@@ -41,11 +41,13 @@ logger = logging.getLogger(__name__)
 
 
 def _is_approval_callback_route(request: Request) -> bool:
-    """Return whether the request is one of the connector's callback routes.
+    """Return whether the request is one of the connector's owner-delivery routes.
 
     The connector credential is deliberately narrower than the dashboard API
-    key: it can read one approval detail or transition it through the established
-    approve/deny routes, and nothing else under ``/api``.
+    key: it reaches only the owner-delivery card actions and retractions, and
+    nothing else under ``/api``. It no longer reaches ``/api/approvals``: only the
+    retired ``apr1`` card needed that, and it bypassed ``od1``'s single-use,
+    generation and digest binding.
     """
     segments = request.url.path.split("/")
     if segments[:3] == ["", "api", "owner-delivery"]:
@@ -61,23 +63,7 @@ def _is_approval_callback_route(request: Request) -> bool:
         except ValueError:
             return False
         return True
-    if len(segments) not in {4, 5} or segments[:3] != ["", "api", "approvals"]:
-        return False
-    try:
-        UUID(segments[3])
-    except ValueError:
-        return False
-    if request.method == "GET":
-        return len(segments) == 4
-    return (
-        request.method == "POST"
-        and len(segments) == 5
-        and segments[4]
-        in {
-            "approve",
-            "deny",
-        }
-    )
+    return False
 
 
 async def _handle_butler_unreachable(

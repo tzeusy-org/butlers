@@ -1,4 +1,4 @@
-"""A connector card tap is bound to the digest of the call the card showed."""
+"""The card-digest check and the approve route that no longer requests it."""
 
 from __future__ import annotations
 
@@ -45,10 +45,10 @@ async def test_non_list_presented_rows_fail_closed() -> None:
     assert caught.value.status_code == 409
 
 
-@pytest.mark.parametrize("authenticated", [True, False])
-async def test_only_connector_authenticated_approvals_run_the_card_check(
-    monkeypatch: pytest.MonkeyPatch, authenticated: bool
+async def test_the_approve_route_never_runs_the_card_check_and_always_binds_the_displayed_call(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The connector no longer reaches the route, so its card-digest check is not requested."""
     seen: dict[str, Any] = {}
 
     async def fake_owning(**kwargs: Any) -> str:
@@ -60,24 +60,28 @@ async def test_only_connector_authenticated_approvals_run_the_card_check(
 
     monkeypatch.setattr(approvals_router, "approve_owning_action", fake_owning)
     monkeypatch.setattr(approvals_router, "_find_action_pool", fake_find)
-    request = type(
-        "Request",
-        (),
-        {"state": type("State", (), {"approval_callback_authenticated": authenticated})()},
-    )()
 
     result = await approvals_router.approve_approval(
         str(uuid.uuid4()),
-        request,  # type: ignore[arg-type]
         approvals_router.ApprovalApproveRequest(),
         db_mgr=object(),  # type: ignore[arg-type]
         mcp_mgr=object(),  # type: ignore[arg-type]
-        callback_actor=approvals_router._TELEGRAM_CALLBACK_ACTOR if authenticated else None,
+        callback_actor=None,
     )
 
     assert result == "ok"
-    assert seen["check_presented_digests"] is authenticated
-    # Connector taps use durable card digests; ordinary decisions must compare
-    # their own displayed snapshot inside the owning transaction.
-    assert seen["require_displayed_call"] is (not authenticated)
+    assert "check_presented_digests" not in seen
+    assert seen["require_displayed_call"] is True
     assert seen["displayed_call"] is None
+
+
+async def test_connector_provenance_without_callback_authentication_is_refused() -> None:
+    with pytest.raises(HTTPException) as caught:
+        await approvals_router.approve_approval(
+            str(uuid.uuid4()),
+            approvals_router.ApprovalApproveRequest(),
+            db_mgr=object(),  # type: ignore[arg-type]
+            mcp_mgr=object(),  # type: ignore[arg-type]
+            callback_actor=approvals_router._TELEGRAM_CALLBACK_ACTOR,
+        )
+    assert caught.value.status_code == 401

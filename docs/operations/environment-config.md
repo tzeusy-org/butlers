@@ -41,7 +41,7 @@ and dashboard API load them independently from that store.
 | Key | Purpose |
 |-----|---------|
 | `APPROVAL_CALLBACK_SECRET` | HMAC secret that binds an inline Telegram button to its pending approval action. |
-| `APPROVAL_CALLBACK_CONNECTOR_TOKEN` | Dedicated connector credential for only `GET /api/approvals/{id}` and `POST /api/approvals/{id}/approve|deny`, sent as `X-Butlers-Approval-Callback-Token`. |
+| `APPROVAL_CALLBACK_CONNECTOR_TOKEN` | Dedicated connector credential for the owner-delivery routes (`POST /api/owner-delivery/actions` and the retractions routes) and the `/reach` and confirm callbacks; it no longer reaches `/api/approvals`. Sent as `X-Butlers-Approval-Callback-Token`. |
 
 Owner authentication (passkey, or `DASHBOARD_API_KEY` in configured-key mode) continues to protect
 every other dashboard API route. The callback connector token is not a substitute for it and does

@@ -21,9 +21,6 @@ def _request(method: str, path: str) -> Request:
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("GET", f"/api/approvals/{_ID}"),
-        ("POST", f"/api/approvals/{_ID}/approve"),
-        ("POST", f"/api/approvals/{_ID}/deny"),
         ("POST", "/api/owner-delivery/actions"),
         ("GET", "/api/owner-delivery/retractions"),
         ("POST", f"/api/owner-delivery/retractions/{_ID}"),
@@ -46,6 +43,9 @@ def test_callback_routes_are_admitted(method, path) -> None:
         ("POST", "/api/decisions/prompts/not-a-uuid/choose"),
         ("POST", f"/api/decisions/prompts/{_ID}/choose/extra"),
         ("GET", "/api/approvals"),
+        ("GET", f"/api/approvals/{_ID}"),
+        ("POST", f"/api/approvals/{_ID}/approve"),
+        ("POST", f"/api/approvals/{_ID}/deny"),
         ("POST", f"/api/approvals/{_ID}/execute"),
         ("GET", "/api/owner-delivery/actions"),
         ("POST", "/api/owner-delivery/retractions"),

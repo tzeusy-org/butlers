@@ -3549,7 +3549,6 @@ async def _dashboard_owner_delivery_card(pool: Any, action_id: UUID) -> OwnerDel
 @router.get("/{action_id}")
 async def get_approval_detail(
     action_id: str,
-    http_request: Request,
     review_source: str | None = None,
     present: bool = True,
     *,
@@ -3643,14 +3642,9 @@ async def get_approval_detail(
                     failed_code=failed_code,
                     external_review=external_review,
                 )
-                # Only the owner's own dashboard session is a dashboard presentation;
-                # a connector read (apr1 verification) or a review source never is.
-                if (
-                    review_source is None
-                    and present
-                    and pa.status.value == "pending"
-                    and not getattr(http_request.state, "approval_callback_authenticated", False)
-                ):
+                # Only the owner's own dashboard session reaches here; a review source
+                # is never a dashboard presentation.
+                if review_source is None and present and pa.status.value == "pending":
                     detail.owner_delivery = await _dashboard_owner_delivery_card(pool, pa.id)
                 return ApiResponse(data=detail)
         except Exception as exc:
@@ -3668,7 +3662,6 @@ async def get_approval_detail(
 @router.post("/{action_id}/approve")
 async def approve_approval(
     action_id: str,
-    http_request: Request,
     request: Annotated[ApprovalApproveRequest, _optional_body(ApprovalApproveRequest)],
     *,
     db_mgr: Db,
@@ -3684,18 +3677,7 @@ async def approve_approval(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid action_id: {action_id}") from exc
 
-    callback_authenticated = bool(
-        getattr(http_request.state, "approval_callback_authenticated", False)
-    )
-    actor_id = _decision_actor_id(
-        callback_actor,
-        callback_authenticated=callback_authenticated,
-    )
-    if callback_authenticated and request.edits:
-        raise HTTPException(
-            status_code=403,
-            detail="Connector decisions cannot edit approval arguments.",
-        )
+    actor_id = _decision_actor_id(callback_actor, callback_authenticated=False)
 
     found = await _find_action_pool(db_mgr, parsed_id)
     if found is None:
@@ -3710,9 +3692,8 @@ async def approve_approval(
         target_pool=target_pool,
         db_mgr=db_mgr,
         mcp_mgr=mcp_mgr,
-        check_presented_digests=callback_authenticated,
         displayed_call=request.displayed_call,
-        require_displayed_call=not callback_authenticated,
+        require_displayed_call=True,
     )
 
 
@@ -4172,7 +4153,6 @@ async def approve_owning_action(
 @router.post("/{action_id}/deny")
 async def deny_approval(
     action_id: str,
-    http_request: Request,
     request: Annotated[ApprovalDenyRequest, _optional_body(ApprovalDenyRequest)],
     *,
     db_mgr: Db,
@@ -4184,18 +4164,7 @@ async def deny_approval(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid action_id: {action_id}") from exc
 
-    callback_authenticated = bool(
-        getattr(http_request.state, "approval_callback_authenticated", False)
-    )
-    actor_id = _decision_actor_id(
-        callback_actor,
-        callback_authenticated=callback_authenticated,
-    )
-    if callback_authenticated and request.reason:
-        raise HTTPException(
-            status_code=403,
-            detail="Connector decisions cannot add a denial reason.",
-        )
+    actor_id = _decision_actor_id(callback_actor, callback_authenticated=False)
 
     found = await _find_action_pool(db_mgr, parsed_id)
     if found is None:

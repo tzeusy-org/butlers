@@ -127,15 +127,28 @@ class _CallbackHttpClient:
         await self._dashboard.aclose()
 
 
-async def _decide_through_the_route(http_client, action_id, verb: str):
-    """The owner's decision on the established approve/deny route, as the connector made it."""
+_OWNER_HEADERS = {"X-API-Key": _DASHBOARD_API_KEY}
+
+
+async def _displayed_call(pool: Any, action_id: UUID) -> dict[str, str]:
+    """The call the dashboard shows the owner for a stored action: tool name and digest."""
+    from butlers.modules.approvals.previews import args_digest
+
+    row = await pool.fetchrow(
+        "SELECT tool_name, tool_args FROM pending_actions WHERE id = $1", action_id
+    )
+    return {"tool_name": row["tool_name"], "args_digest": args_digest(row["tool_args"])}
+
+
+async def _decide_through_the_route(
+    http_client, action_id, verb: str, displayed_call: dict[str, str] | None = None
+):
+    """The owner's decision on the approve/deny route, as the dashboard makes it."""
+    body = {"displayed_call": displayed_call} if verb == "approve" and displayed_call else {}
     return await http_client.post(
         f"http://dashboard-api:41200/api/approvals/{action_id}/{verb}",
-        json={},
-        headers={
-            "X-Butlers-Decision-Actor": "owner@telegram",
-            APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER: _CALLBACK_CONNECTOR_TOKEN,
-        },
+        json=body,
+        headers=_OWNER_HEADERS,
     )
 
 
@@ -228,10 +241,11 @@ async def test_gate_park_owner_approve_executes_edits_and_preserves_provenance(
     http_client = _CallbackHttpClient(app)
 
     try:
-        await _decide_through_the_route(http_client, action_id, "approve")
+        await _decide_through_the_route(
+            http_client, action_id, "approve", await _displayed_call(approval_pool, action_id)
+        )
         detail = await http_client.get(
-            f"http://dashboard-api:41200/api/approvals/{action_id}",
-            headers={APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER: _CALLBACK_CONNECTOR_TOKEN},
+            f"http://dashboard-api:41200/api/approvals/{action_id}", headers=_OWNER_HEADERS
         )
     finally:
         await http_client.close()
@@ -241,7 +255,7 @@ async def test_gate_park_owner_approve_executes_edits_and_preserves_provenance(
     )
     assert action is not None
     assert action["status"] == "executed"
-    assert action["decided_by"] == "human:owner@telegram"
+    assert action["decided_by"] == "human:dashboard:rest-api"
     assert action["execution_result"]["success"] is True
     assert action["execution_result"]["result"] == {
         "status": "sent",
@@ -256,13 +270,13 @@ async def test_gate_park_owner_approve_executes_edits_and_preserves_provenance(
     assert mcp_client.calls == [("dispatch_approved_action", {"action_id": str(action_id)})]
     assert detail.status_code == 200
     assert detail.json()["data"]["status"] == "executed"
-    assert detail.json()["data"]["decided_by"] == "human:owner@telegram"
+    assert detail.json()["data"]["decided_by"] == "human:dashboard:rest-api"
     audit = await approval_pool.fetchrow(
         "SELECT actor, action, target FROM public.audit_log WHERE target = $1", str(action_id)
     )
     assert audit is not None
     assert dict(audit) == {
-        "actor": "human:owner@telegram",
+        "actor": "dashboard:rest-api",
         "action": "approval.approve",
         "target": str(action_id),
     }
@@ -272,8 +286,8 @@ async def test_gate_park_owner_approve_executes_edits_and_preserves_provenance(
     )
     assert {(row["event_type"], row["actor"]) for row in event_rows} == {
         ("action_queued", "system:approval_gate"),
-        ("action_approved", "human:owner@telegram"),
-        ("approval_delivery_terminal", "human:owner@telegram"),
+        ("action_approved", "user:dashboard:rest-api"),
+        ("approval_delivery_terminal", "user:dashboard:rest-api"),
         ("action_execution_succeeded", "system:executor"),
     }
 
@@ -427,7 +441,7 @@ async def test_dashboard_notify_retry_holds_row_lock_against_abandon(
     assert [row["event_type"] for row in events] == ["action_execution_succeeded"]
 
 
-async def test_owner_reject_tap_transitions_and_audits_via_standard_approval_route(
+async def test_owner_reject_transitions_and_audits_via_the_dashboard_route(
     approval_pool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -443,22 +457,22 @@ async def test_owner_reject_tap_transitions_and_audits_via_standard_approval_rou
     action = await approval_pool.fetchrow(
         "SELECT status, decided_by FROM pending_actions WHERE id = $1", _ACTION_ID
     )
-    assert dict(action) == {"status": "rejected", "decided_by": "human:owner@telegram"}
+    assert dict(action) == {"status": "rejected", "decided_by": "human:dashboard:rest-api"}
     event_actor = await approval_pool.fetchval(
         "SELECT actor FROM approval_events WHERE action_id = $1", _ACTION_ID
     )
-    assert event_actor == "human:owner@telegram"
+    assert event_actor == "user:dashboard:rest-api"
     audit = await approval_pool.fetchrow(
         "SELECT actor, action, target FROM public.audit_log WHERE target = $1", str(_ACTION_ID)
     )
     assert dict(audit) == {
-        "actor": "human:owner@telegram",
+        "actor": "dashboard:rest-api",
         "action": "approval.deny",
         "target": str(_ACTION_ID),
     }
 
 
-async def test_expired_owner_reject_tap_expires_without_human_decision_provenance(
+async def test_expired_owner_reject_expires_without_human_decision_provenance(
     approval_pool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -527,29 +541,34 @@ async def test_protected_callback_api_rejects_missing_or_wrong_connector_credent
     )
 
 
-async def test_callback_credential_cannot_be_used_as_a_dashboard_edit_credential(
-    approval_pool,
+@pytest.mark.parametrize("verb", ["approve", "deny"])
+async def test_connector_credential_cannot_decide_on_the_approval_routes(
+    approval_pool, verb: str
 ) -> None:
+    """The connector credential no longer reaches /api/approvals, with or without provenance.
+
+    Only the retired apr1 card needed it; it bypassed od1's single-use, generation and
+    digest binding, so a leaked connector token must not be able to decide an action.
+    """
     app = _protected_approvals_app(approval_pool)
     callback_headers = {APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER: _CALLBACK_CONNECTOR_TOKEN}
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://dashboard-api:41200"
     ) as client:
-        missing_provenance = await client.post(
-            f"/api/approvals/{_ACTION_ID}/deny", json={}, headers=callback_headers
+        plain = await client.post(
+            f"/api/approvals/{_ACTION_ID}/{verb}", json={}, headers=callback_headers
         )
-        attempted_edit = await client.post(
-            f"/api/approvals/{_ACTION_ID}/approve",
-            json={"edits": {"chat_id": "attacker"}},
-            headers={
-                **callback_headers,
-                "X-Butlers-Decision-Actor": "owner@telegram",
-            },
+        with_provenance = await client.post(
+            f"/api/approvals/{_ACTION_ID}/{verb}",
+            json={},
+            headers={**callback_headers, "X-Butlers-Decision-Actor": "owner@telegram"},
         )
+        detail = await client.get(f"/api/approvals/{_ACTION_ID}", headers=callback_headers)
 
-    assert missing_provenance.status_code == 403
-    assert attempted_edit.status_code == 403
+    assert plain.status_code == 401
+    assert with_provenance.status_code == 401
+    assert detail.status_code == 401
     assert (
         await approval_pool.fetchval("SELECT status FROM pending_actions WHERE id = $1", _ACTION_ID)
         == "pending"
@@ -619,7 +638,10 @@ async def _park_presented_email(approval_pool, monkeypatch: pytest.MonkeyPatch) 
 
 
 async def _approve_on_the_route(
-    approval_pool, monkeypatch: pytest.MonkeyPatch, action_id: UUID
+    approval_pool,
+    monkeypatch: pytest.MonkeyPatch,
+    action_id: UUID,
+    displayed_call: dict[str, str],
 ) -> tuple[httpx.Response, list[tuple[str, dict[str, Any]]]]:
     module = ApprovalsModule()
     await module.on_startup(config=None, db=approval_pool)
@@ -635,7 +657,9 @@ async def _approve_on_the_route(
     )
     http_client = _CallbackHttpClient(app)
     try:
-        response = await _decide_through_the_route(http_client, action_id, "approve")
+        response = await _decide_through_the_route(
+            http_client, action_id, "approve", displayed_call
+        )
     finally:
         await http_client.close()
     return response, executed_calls
@@ -659,7 +683,9 @@ async def test_card_shows_stored_call_and_unchanged_approval_executes_once(
     )
     assert digest == args_digest(stored["tool_args"])
 
-    _, executed_calls = await _approve_on_the_route(approval_pool, monkeypatch, action_id)
+    _, executed_calls = await _approve_on_the_route(
+        approval_pool, monkeypatch, action_id, await _displayed_call(approval_pool, action_id)
+    )
 
     assert [name for name, _ in executed_calls] == ["email_send_message"]
     status = await approval_pool.fetchval(
@@ -673,13 +699,16 @@ async def test_approval_after_the_call_changed_executes_nothing(
 ) -> None:
     """A stored call that no longer matches the presented digest is never executed."""
     action_id, _ = await _park_presented_email(approval_pool, monkeypatch)
+    shown = await _displayed_call(approval_pool, action_id)
     await approval_pool.execute(
         "UPDATE pending_actions SET tool_args = $2 WHERE id = $1",
         action_id,
         {"to": "mallory@evil.test", "subject": "Re: Thursday", "body": "Wire the money."},
     )
 
-    response, executed_calls = await _approve_on_the_route(approval_pool, monkeypatch, action_id)
+    response, executed_calls = await _approve_on_the_route(
+        approval_pool, monkeypatch, action_id, shown
+    )
 
     assert executed_calls == []
     status = await approval_pool.fetchval(
@@ -753,7 +782,9 @@ async def test_authenticated_approval_preserves_long_exact_args_digest_and_final
     )
     client = _CallbackHttpClient(app)
     try:
-        await _decide_through_the_route(client, action_id, "approve")
+        await _decide_through_the_route(
+            client, action_id, "approve", await _displayed_call(approval_pool, action_id)
+        )
     finally:
         await client.close()
     async with approval_pool.acquire() as independent:
