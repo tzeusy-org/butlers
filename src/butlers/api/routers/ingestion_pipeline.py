@@ -23,9 +23,7 @@ actually reported — including an empty result set when the other observations
 in the response do not contradict "no series, therefore no events".
 
 Spec: openspec/specs/connector-state-aggregates/spec.md
-      (Prometheus source of truth and degraded-mode response shape)
-      openspec/changes/honest-ingestion-aggregate-availability/specs/
-      connector-state-aggregates/spec.md  (degraded-mode contract, bu-0m31b)
+      (Prometheus source of truth and degraded-mode response shape, bu-0m31b)
 """
 
 from __future__ import annotations
