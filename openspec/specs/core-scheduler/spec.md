@@ -10,14 +10,18 @@ Provides cron-driven task dispatch for butlers, supporting TOML-configured and r
 All cron expressions SHALL use 5-field format (minute hour day month day-of-week).
 During daemon startup synchronization, `sync_schedules()` SHALL calculate
 `next_run_at` for a new or changed TOML schedule using the startup-resolved
-owner general timezone. Startup synchronization does not read the stored per-row
-`timezone` value, and an otherwise unchanged TOML row retains its existing
-`next_run_at` even if the owner timezone has changed.
+owner general timezone, unless the TOML entry declares its own `timezone` (an IANA
+name), which `sync_schedules()` SHALL use instead and store on the row. Startup
+synchronization does not read the stored per-row `timezone` value of an existing row
+when computing the replacement `next_run_at`, and an otherwise unchanged TOML row
+retains its existing `next_run_at` even if the owner timezone has changed. An unknown
+TOML `timezone` is a configuration error.
 
 During `tick()` evaluation, cron fields SHALL use an effective timezone: the
 scheduler loop's resolved owner general timezone is the default; a stored
 `timezone` of `UTC`, `NULL`, or empty is a default sentinel that follows that
-default; and a non-UTC `timezone` is an explicit per-schedule override.
+default; and a non-UTC `timezone` is an explicit per-schedule override. Because the
+literal `UTC` is that sentinel, a schedule pins real UTC with the alias `Etc/UTC`.
 If the owner default or effective timezone is invalid, the scheduler SHALL fall
 back to UTC. The `croniter` library validates and computes the next occurrence
 in the applicable timezone; the scheduler SHALL convert the occurrence to UTC
@@ -37,7 +41,7 @@ for `next_run_at` and then apply deterministic staggering as specified below.
 - **WHEN** a daemon creates or updates a TOML schedule during
   `sync_schedules()`
 - **THEN** the cron fields SHALL be interpreted in the startup-resolved
-  owner-general timezone
+  owner-general timezone unless the TOML entry declares `timezone`
 - **AND** startup synchronization SHALL NOT inspect a retained per-row
   `timezone` override when computing that row's replacement `next_run_at`
 - **AND** if the owner timezone cannot be resolved, the cron fields SHALL be
@@ -71,6 +75,16 @@ for `next_run_at` and then apply deterministic staggering as specified below.
 #### Scenario: Invalid cron expression
 - **WHEN** a schedule is created or updated with an invalid cron expression
 - **THEN** a `ValueError` is raised with a descriptive message
+
+#### Scenario: A TOML timezone pins the schedule to that zone
+- **WHEN** a TOML schedule declares `timezone = "Etc/UTC"` and the owner timezone is `Asia/Singapore`
+- **THEN** `sync_schedules()` SHALL compute `next_run_at` from the cron fields in `Etc/UTC` and store `Etc/UTC` on the row
+- **AND** `tick()` SHALL keep interpreting the cron fields in `Etc/UTC` because it is an explicit override
+
+#### Scenario: Roster schedules fire at the time they state
+- **WHEN** a roster schedule's own prompt or comment names an owner-local time
+- **THEN** the schedule SHALL fire at that local hour, either as an owner-local cron with that hour or as a cron pinned to a zone in which it reaches the same instant
+- **AND** a roster schedule commented with a UTC time SHALL declare `timezone = "Etc/UTC"`
 
 ### Requirement: Dispatch Modes
 Scheduled tasks SHALL support two dispatch modes: `prompt` (sends text to the LLM CLI spawner) and `job` (sends a structured job name and optional arguments). Mode-specific constraints are enforced: prompt mode requires non-empty `prompt` and forbids `job_name`/`job_args`; job mode requires non-empty `job_name` and forbids `prompt`.
