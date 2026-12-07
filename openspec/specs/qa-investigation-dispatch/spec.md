@@ -450,3 +450,144 @@ Scope: v1-mandatory
 - **WHEN** an owner reset closes the breaker after it was read open and before the hold is written
 - **THEN** the findings stay held and queued
 - **AND** the next patrol admits them, so the worst case is a one-patrol delay
+
+### Requirement: Open Breaker Probes Itself Back To Health
+
+An open QA circuit breaker SHALL admit exactly one finding as a half-open probe once its backoff
+has elapsed, with no owner action. The backoff SHALL start at 15 minutes after the newest failure
+of the streak and double for each failure the streak has gained since the trip, capped at 2 hours.
+A probe SHALL be admitted only when no QA investigation is in flight and SHALL be serialized across
+dispatchers and daemons by a lock held across its claim. The breaker SHALL keep no state of its own:
+its trip time, cause and next probe time SHALL be derived from the launched-execution rows that
+admission already shares with the dashboard.
+
+ID: REQ-qa-investigation-dispatch-015
+Source: bu-ejow5p.3 (run 25 move 3), slice S3; owner decision on bu-ejow5p.3 approving autonomous probing with a 15 minute to 2 hour backoff
+Scope: v1-mandatory
+
+#### Scenario: A probe is admitted after the backoff
+
+- **WHEN** the breaker is open, its backoff has elapsed and no QA investigation is in flight
+- **THEN** the first eligible finding is dispatched as the probe and a `breaker_probe` dispatch event is recorded
+- **AND** the remaining findings of the patrol are held behind the breaker
+
+#### Scenario: Two dispatchers admit one probe
+
+- **WHEN** two patrols reach the elapsed backoff at the same time
+- **THEN** exactly one probe is launched
+- **AND** the other patrol holds all of its findings
+
+#### Scenario: A probe's outcome moves the breaker
+
+- **WHEN** the probe investigation succeeds
+- **THEN** the failure streak is broken and the breaker is closed
+- **AND** when it fails, the next probe waits twice as long, up to 2 hours
+
+#### Scenario: A finding a gate rejects does not spend the probe
+
+- **WHEN** the first finding is rejected by a per-finding gate before any investigation launches
+- **THEN** the next finding is considered for the probe
+
+#### Scenario: An unreadable schedule does not probe
+
+- **WHEN** the breaker rows or the active-attempt count cannot be read
+- **THEN** no probe is admitted
+
+#### Scenario: A refused probe leaves no probe record
+
+- **WHEN** the finding chosen as the probe is refused by a per-finding gate
+- **THEN** no `breaker_probe` event or metric is recorded
+
+#### Scenario: The halt event names the real cause
+
+- **WHEN** the breaker holds a patrol
+- **THEN** the event says whether the breaker was unreadable, a probe was already in progress, or the failures tripped it
+
+### Requirement: Isolated Attempts Derive The Diff Snapshot From The Sealed Export
+
+For an attempt that ran in an isolated Job, the dispatcher SHALL derive the diff snapshot from the
+sealed export of the agent's branch and the trusted base objects of the dispatcher's own
+repository, and SHALL NOT run git over the agent-written clone. The snapshot SHALL be the net
+`base..head` diff in the same line model as the commit-time snapshot, bounded in file size, file
+count and line count; a file that is binary or over the size bound SHALL render as a placeholder
+line, not content. When the export cannot be sealed or the diff cannot be derived, the dispatcher
+SHALL record an empty snapshot and SHALL NOT fail the attempt.
+
+ID: REQ-qa-investigation-dispatch-016
+Source: bu-ejow5p.20 (run 25, follow-up from bu-ejow5p.11 PR-C)
+Scope: v1-mandatory
+
+#### Scenario: An isolated attempt shows its diff
+
+- **WHEN** an isolated attempt commits a change and its export seals
+- **THEN** the dossier diff shows the same added and removed lines `git diff` shows for `base..head`
+- **AND** no git process runs over the pod-written clone
+
+#### Scenario: A refused export gives an empty snapshot
+
+- **WHEN** the sealer refuses the branch or the base objects are unavailable
+- **THEN** the snapshot is `[]` and the attempt continues to the publisher's decision
+
+### Requirement: The Investigator Receives A Dispatcher-Built Evidence Bundle
+
+Before launching an investigation the dispatcher SHALL build an evidence bundle from data it can
+observe: the failing sessions and tool-call failures of the finding, log lines matching its
+fingerprint in its window, the call-site file's recent git history, and recent dispatch outcomes
+for the source butler. Every body SHALL pass the anonymizer and its validator, each item SHALL
+carry a stable id and a content digest, and the bundle SHALL carry a revision and a total digest.
+A source that cannot be read SHALL be marked unavailable and never invented; items and bytes SHALL
+be capped with an explicit truncated status. The dispatcher SHALL record the bundle on the
+finding before launch and SHALL write only a read-only copy to the agent's input area. Git history
+SHALL run on the dispatcher's own repository with a pinned argument vector, no external diff or
+textconv, and no repository, global or system configuration. If any body cannot be made clean the
+launch SHALL be refused, and that refusal SHALL NOT count as a launched execution for the circuit
+breaker.
+
+ID: REQ-qa-investigation-dispatch-017
+Source: bu-ejow5p.13 (run 25)
+Scope: v1-mandatory
+
+#### Scenario: A source is unreadable
+
+- **WHEN** the tool-call failure view cannot be read
+- **THEN** that section is marked unavailable and the investigation still launches with the rest
+
+#### Scenario: A body cannot be anonymized
+
+- **WHEN** an evidence item still carries sensitive content after anonymization
+- **THEN** no agent is launched and the attempt is not counted toward the breaker
+
+### Requirement: Investigation Notes Cite The Evidence Bundle And Unsupported Lines Are Marked
+
+Investigation notes at schema version 2 SHALL carry a `ref` on each evidence line naming the
+evidence bundle item it quotes. When persisting notes the dispatcher SHALL verify each line
+against the evidence it recorded before launch, never against any agent-visible copy: a line is
+supported only if its `ref` names a recorded item and its `msg`, after whitespace normalisation,
+is either that item's whole text or a span of at least 16 characters of it. All other lines SHALL
+be stored with `unsupported = true`, and a claim that cites no supported line SHALL be stored with
+`unsupported = true`. A case with no supported claim, including one with no claims, SHALL NOT be
+`patch_ready`. The dispatcher SHALL discard every agent-supplied `unsupported` flag and
+`verification` value and store an explicit `verification` of `verified` (with the bundle digest)
+or `unverified`. When no bundle is available a later persist SHALL keep flags already stored by a
+`verified` pass and otherwise store `unverified`. The dossier SHALL label unsupported lines and
+claims and SHALL state when citations were not verified.
+
+ID: REQ-qa-investigation-dispatch-018
+Source: bu-ejow5p.13 (run 25)
+Scope: v1-mandatory
+
+#### Scenario: An invented citation
+
+- **WHEN** the agent cites a ref that is not in the recorded bundle, or a one-character quote of a longer item
+- **THEN** that line and any claim resting only on it are stored unsupported and shown as such
+
+#### Scenario: Only unsupported claims
+
+- **WHEN** every claim of a case rests only on unsupported lines
+- **THEN** the dossier renders them as an unsupported claim and the case cannot be `patch_ready`
+
+#### Scenario: An unsupported diagnosis retains no patch
+
+- **WHEN** an investigation commits a change but every claim in its notes is unsupported (or, with a recorded bundle, its notes are missing or unparsable)
+- **THEN** nothing is retained or published, and the attempt ends `failed` with a `diagnosis_unsupported` reason
+- **AND** the breaker counts it as an execution success and the fingerprint is held like a retained proposal
