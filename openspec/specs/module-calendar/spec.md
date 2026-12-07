@@ -10,17 +10,23 @@ The Calendar module is a provider-agnostic module that reads and writes calendar
 
 The module defines an abstract `CalendarProvider` interface with concrete implementations per provider. Currently only Google Calendar is implemented. The module SHALL track the dedicated "Butlers" calendar id and the user's primary calendar id as distinct roles, and SHALL NOT overwrite the Butlers calendar id when the user changes the default target.
 
+ID: REQ-module-calendar-033
+Source: accepted bu-qozovd.1 slice 2; canonical credential and account isolation contracts
+Scope: v1-mandatory
+
 #### Scenario: Provider selection at startup with account
 
 - **WHEN** the Calendar module starts up with `provider = "google"` and `account = "work@gmail.com"` in config
 - **THEN** a Google provider instance is created with OAuth credentials resolved from the credential store for the specified Google account
-- **AND** the butler calendar ID is resolved from credential store or auto-discovered via shared "Butlers" calendar on that account
+- **AND** for normal startup with `core` or `butler_events` selected, the butler calendar ID is resolved from credential store or auto-discovered via shared "Butlers" calendar on that account
+- **AND** response-only startup retains the same account-bound credentials but skips calendar discovery and creation
 
 #### Scenario: Provider selection at startup without account (primary)
 
 - **WHEN** the Calendar module starts up with `provider = "google"` and no `account` field in config
 - **THEN** credentials are resolved for the primary Google account
-- **AND** behavior is identical to pre-multi-account single-account deployments
+- **AND** for normal startup with `core` or `butler_events` selected, behavior is identical to pre-multi-account single-account deployments
+- **AND** response-only startup resolves the same primary account without starting normal Calendar discovery or workers
 
 #### Scenario: Calendar ID role resolution
 
@@ -67,7 +73,7 @@ Configuration SHALL be declared under `[modules.calendar]` in `butler.toml` with
 
 ### Requirement: Calendar Event CRUD Tools
 
-The module SHALL register 20 MCP tools before conditional invitation-response and historical-fence tools are added under their own requirements. The core CRUD tools are: `calendar_list_events`, `calendar_get_event`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`, the occurrence-targeted `calendar_update_event_instance`, `calendar_delete_event_instance`, and the read/utility tools `calendar_find_free_slots` and `calendar_list_calendars`. The remaining tools are enumerated by the Butler Event Management Tools (4: `calendar_create_butler_event`, `calendar_update_butler_event`, `calendar_delete_butler_event`, `calendar_toggle_butler_event`), Reminder Tools (3: `reminder_create`, `reminder_list`, `reminder_dismiss`), and Calendar Sync Tools (3: `calendar_sync_status`, `calendar_force_sync`, `calendar_set_primary`) requirements below, plus the `calendar_propose_event` producer (behavior specified by the `calendar-event-proposals` capability). Butler-authored events SHALL default to the dedicated "Butlers" calendar when no explicit `calendar_id` is given; the user's own events SHALL be edited in place on whichever calendar they live on, resolved by event id. A caller MAY pass an explicit `calendar_id` to target a specific calendar; the available `calendar_id` values SHALL be enumerated by the read-only `calendar_list_calendars` source-listing tool (see the Calendar Source Listing Tool requirement).
+With omitted or empty tool groups, the module SHALL register 20 MCP tools before conditional invitation-response and historical-fence tools are added under their own requirements. An explicit group list SHALL select only its named groups: the 16 core tools and 4 butler_events tools retain their existing contracts, while invitation responses belong to the response group. Historical-fence reads retain their independent registration contract. The core CRUD tools are: `calendar_list_events`, `calendar_get_event`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`, the occurrence-targeted `calendar_update_event_instance`, `calendar_delete_event_instance`, and the read/utility tools `calendar_find_free_slots` and `calendar_list_calendars`. The remaining tools are enumerated by the Butler Event Management Tools (4: `calendar_create_butler_event`, `calendar_update_butler_event`, `calendar_delete_butler_event`, `calendar_toggle_butler_event`), Reminder Tools (3: `reminder_create`, `reminder_list`, `reminder_dismiss`), and Calendar Sync Tools (3: `calendar_sync_status`, `calendar_force_sync`, `calendar_set_primary`) requirements below, plus the `calendar_propose_event` producer (behavior specified by the `calendar-event-proposals` capability). Butler-authored events SHALL default to the dedicated "Butlers" calendar when no explicit `calendar_id` is given; the user's own events SHALL be edited in place on whichever calendar they live on, resolved by event id. A caller MAY pass an explicit `calendar_id` to target a specific calendar; the available `calendar_id` values SHALL be enumerated by the read-only `calendar_list_calendars` source-listing tool (see the Calendar Source Listing Tool requirement).
 
 The retired `attendees` group SHALL register no tools, including when explicitly requested. The standalone `calendar_add_attendees` and `calendar_remove_attendees` tools SHALL NOT be registered. Event attendee fields, attendee arguments on retained create/update tools and approval-bound self invitation responses retain their separate contracts.
 
