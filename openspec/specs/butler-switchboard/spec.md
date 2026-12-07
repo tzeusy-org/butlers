@@ -56,13 +56,17 @@ The Switchboard SHALL maintain a registry of all agents (butlers and staffers) a
 ### Requirement: Misroute Correction Re-dispatch
 The Switchboard SHALL expose a `correct_route` MCP tool that accepts a misroute correction request from any butler and re-dispatches the original message to the correct target butler. This tool is called by downstream butlers' `correct` tool when handling `misroute` correction type.
 
+ID: REQ-butler-switchboard-012
+Source: owner decision run24-inbox-not-archive (bu-uhbhzq.4, 2026-11-22); sw_086
+Scope: v1-mandatory
+
 #### Scenario: Successful misroute re-dispatch
 - **WHEN** `correct_route` is called with `request_id` (the original ingestion event's request_id), `correct_butler` (the intended target), and `correction_reason` (why the original routing was wrong)
 - **THEN** the Switchboard SHALL look up the original ingestion event by `request_id`, construct a new route dispatch to `correct_butler` with the original message content, dispatch it, and return the re-dispatch outcome
 - **AND** the original `message_inbox` record SHALL be annotated with `correction_status=rerouted` and `corrected_to_butler` in its metadata
 
 #### Scenario: Re-dispatch with expired ingestion event
-- **WHEN** `correct_route` is called with a `request_id` whose ingestion event has been dropped from `message_inbox` (past 1-month retention)
+- **WHEN** `correct_route` is called with a `request_id` whose ingestion event has been dropped from `message_inbox` (no longer available; `message_inbox` is a routing buffer and no retention horizon is promised)
 - **THEN** the tool SHALL return `status=failed` with a summary explaining that the original message is no longer available for re-dispatch
 - **AND** the summary SHALL suggest the user re-send the message to the correct butler directly
 
