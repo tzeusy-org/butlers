@@ -17,7 +17,7 @@ and per-butler caps bound how many active deadlines document text can create.
 The row's ``job_args`` carries the D6 taint marker, since the date came from untrusted
 document text.
 
-See: openspec/changes/document-deadlines/specs/deadline-tracking/spec.md
+See: openspec/specs/deadline-tracking/spec.md
 """
 
 from __future__ import annotations

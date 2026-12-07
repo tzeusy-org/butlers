@@ -2,7 +2,7 @@
 /**
  * Tests for useNavIntent: one intent cycle warms the lazy route chunk and the
  * destination's mapped query ("Unified Navigation Intent Warmup",
- * openspec/changes/unify-dashboard-navigation-intent). Both registries are
+ * openspec/specs/dashboard-shell/spec.md). Both registries are
  * mocked; these tests cover only the hook's own contract.
  */
 

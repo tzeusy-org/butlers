@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * useNavIntent cycle boundaries and rejection containment ("Unified Navigation
- * Intent Warmup", openspec/changes/unify-dashboard-navigation-intent): ending a
+ * Intent Warmup", openspec/specs/dashboard-shell/spec.md): ending a
  * cycle by blur, pointer leave or a target change lets the next signal start a
  * distinct cycle, and one cycle submits each resource at most once.
  */

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * Caller wiring for the unified navigation-intent hook: activation warms the
- * destination before the caller's own callback runs (openspec/changes/
- * unify-dashboard-navigation-intent, "Predecessor hooks are retired
+ * destination before the caller's own callback runs (openspec/specs/
+ * dashboard-shell/spec.md, "Predecessor hooks are retired
  * atomically"). The real hook runs; only the chunk registry is recorded.
  */
 

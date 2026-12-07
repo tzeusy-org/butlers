@@ -1,6 +1,6 @@
 /**
  * useNavIntent -- one navigation-intent primitive for route-aware controls
- * (openspec/changes/unify-dashboard-navigation-intent, "Unified Navigation
+ * (openspec/specs/dashboard-shell/spec.md, "Unified Navigation
  * Intent Warmup"). One intent cycle warms every resource the shell capability
  * authority maps for the destination: the lazy route chunk
  * (lib/route-chunk-registry.ts) and, when declared, the destination's query
