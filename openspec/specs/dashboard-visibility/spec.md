@@ -101,7 +101,12 @@ The session table (`SessionTable`) SHALL apply visual affordances to communicate
 - **THEN** it is truncated to 60 characters with a trailing ellipsis, and the full prompt is available in the `title` attribute
 
 ### Requirement: Session Detail Drawer
-The `SessionDetailDrawer` SHALL be a slide-over sheet that provides full session context without leaving the sessions list. It is the operator's primary tool for understanding what happened in a single execution.
+- The `SessionDetailDrawer` SHALL be a slide-over sheet that provides full session context without leaving the sessions list. It is the operator's primary tool for understanding what happened in a single execution.
+- The existing Metadata Model is explicitly Requested/invoked. Beside the resolution receipt show ordered attempt serving evidence: authoritative Served, otherwise CLI-reported usage models with actual serving unknown, and distinct historical-null versus query-unavailable states. No raw error/denial/prompt is added by serving evidence. The existing content/tool/error/cost/trace/copy behaviors below remain in full. Multiple models, bounded truncation, reported/expected CLI version and drift are visible with static accessible text.
+
+ID: REQ-dashboard-visibility-006
+Source: bu-s11n0s.6 original outcome; protected 6cfc4eeac9003c0321a892d02b9865113cdccb72; serving protocol P1-P9
+Scope: v1-mandatory
 
 #### Scenario: Metadata section
 - **WHEN** the drawer opens for a session
@@ -145,7 +150,12 @@ The `SessionDetailDrawer` SHALL be a slide-over sheet that provides full session
 - **THEN** a check icon replaces the copy icon for 2 seconds before reverting
 
 ### Requirement: Session Detail Full Page
-The `SessionDetailPage` (`/sessions/:id`) SHALL provide a full-page view of a single session. It serves as the deep-link target for session references from other surfaces (notifications, timeline).
+- The `SessionDetailPage` (`/sessions/:id`) SHALL provide a full-page view of a single session. It serves as the deep-link target for session references from other surfaces (notifications, timeline).
+- The full-page SessionDossier and drawer use the same served_attempts DTO and named evidence states, without invoking providers. Requested and actual Served are never merged; report-only/fallback models remain visibly qualified. Current session content, breadcrumbs, global lookup, error cards and all previous scenarios remain. Spend evidence links to the existing attempt/dossier without adding action authority.
+
+ID: REQ-dashboard-visibility-007
+Source: bu-s11n0s.6 original outcome; protected 6cfc4eeac9003c0321a892d02b9865113cdccb72; serving protocol P1-P9
+Scope: v1-mandatory
 
 #### Scenario: Global session fetch accepts legacy butler query state
 - **WHEN** the URL is `/sessions/{id}` with or without a legacy `?butler=<name>` query parameter

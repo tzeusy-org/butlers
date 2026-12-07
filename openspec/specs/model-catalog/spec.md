@@ -303,7 +303,12 @@ The system SHALL seed the model catalog with sensible defaults on first migratio
 - **THEN** existing entries are not duplicated (ON CONFLICT DO NOTHING on alias)
 
 ### Requirement: Adapter Token Reporting Contract
-All runtime adapters SHALL return `input_tokens` and `output_tokens` in their usage dict from `invoke()`.
+- All runtime adapters SHALL return `input_tokens` and `output_tokens` in their usage dict from `invoke()`.
+- The aggregate invoke tuple and all existing token-bucket rules remain. The no-row sentence in "Adapter cannot determine token counts" applies to the legacy standalone non-attempt path only; an invoked dispatch must retain its linked unmeasurable aggregate row under Logical Session Attempt Orchestration. New model-specific rows are separate model_served_usage evidence with usage_source=provider_breakdown; they never duplicate aggregate ledger quota/cost totals. Each adapter exposes the bounded served evidence record, with missing identity/version/cost unknown and configured identity explicitly separate. The normalized input bucket SHALL remain UNCACHED; independent cache-read/cache-creation buckets MAY exceed it. Inclusive provider prompt/cache checks SHALL precede proven subtraction and SHALL NOT become cached<=UNCACHED validation. Missing cache-overlap semantics SHALL remain unknown; complete totals and cost comparisons SHALL NOT double count.
+
+ID: REQ-model-catalog-008
+Source: bu-s11n0s.6 original outcome; protected 6cfc4eeac9003c0321a892d02b9865113cdccb72; serving protocol P1-P9
+Scope: v1-mandatory
 
 #### Scenario: Adapter reports token usage
 - **WHEN** a runtime adapter completes an invocation
@@ -436,12 +441,12 @@ fields retain their established meaning.
 
 ### Requirement: Durable Model Resolution Receipt
 
-Each catalog-backed dispatch attempt SHALL persist the prompt-free model
-resolution receipt that produced its candidate in
-`public.model_dispatch_attempts.resolution_receipt`. The receipt SHALL name the
-policy version, requested and effective intent, winner, ordered candidates,
-candidate outcomes and exclusions, and tie-break reason. Persisting the receipt
-MUST NOT change routing eligibility, ordering, or selection.
+- Each catalog-backed dispatch attempt SHALL persist the prompt-free model resolution receipt that produced its candidate in `public.model_dispatch_attempts.resolution_receipt`. The receipt SHALL name the policy version, requested and effective intent, winner, ordered candidates, candidate outcomes and exclusions, and tie-break reason. Persisting the receipt MUST NOT change routing eligibility, ordering, or selection.
+- The immutable resolution receipt continues to describe the requested/invoked route, not actual serving. The separate served_identity record carries actual-response, CLI-reported, configured and unavailable evidence without overwriting this receipt. requested_not_served requires a complete authoritative response-derived identity set and an exact comparable requested ID; partial, aliases without proven mapping, malformed or request-fallback observations remain comparison unknown. Cold/internal retries retain separate executions and do not become a model failover merely because a reported model differs.
+
+ID: REQ-model-catalog-009
+Source: bu-s11n0s.6 original outcome; protected 6cfc4eeac9003c0321a892d02b9865113cdccb72; serving protocol P1-P9
+Scope: v1-mandatory
 
 #### Scenario: Breaker exclusion is durable
 
@@ -496,12 +501,13 @@ MUST NOT change routing eligibility, ordering, or selection.
   when the legacy resolver would have selected them
 
 #### Scenario: Read surfaces distinguish historical absence
-
-- **WHEN** session detail or a Models dispatch-attempt read returns a recorded receipt
-- **THEN** the API includes it without re-deriving a current routing decision
+- **WHEN** either the recorded-receipt or historical-absence read path is evaluated
+- **THEN** every corresponding conditional obligation below is preserved:
+- **AND** WHEN session detail or a Models dispatch-attempt read returns a recorded receipt
+- **AND** THEN the API includes it without re-deriving a current routing decision
 - **AND** the session UI discloses why the model won
-- **WHEN** no receipt was recorded for a historical or static-fallback session
-- **THEN** the API returns null and the UI says `No receipt recorded.`
+- **AND** WHEN no receipt was recorded for a historical or static-fallback session
+- **AND** THEN the API returns null and the UI says `No receipt recorded.`
 
 ### Requirement: Bounded Serving Evidence Per Attempt
 Each invoked dispatch SHALL persist a versioned, bounded, content-free serving record with separate requested/configured, CLI-reported and actual response-derived identities, reported CLI version, scoped cost and closed terminal error evidence. Absent or ambiguous evidence MUST remain unknown; no prompt, response, raw error, denial arguments or provider session identifier is captured. Idempotent attempt replay MUST preserve the first complete receipt and zero-effect refusal on conflict. Every mutable evidence producer SHALL use an invocation-owned worker/collector and SHALL copy its immutable evidence before persistence awaits or worker reuse. Discretion SHALL instantiate a fresh existing create_worker() for each invocation instead of consuming the cached parent's mutable last-call metadata; the spawner SHALL preserve its exclusive pooled worker lifecycle. Competing, cancelled, early-failed and late-final invocations SHALL NOT exchange metadata or refill an unknown record from another call.
