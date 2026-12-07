@@ -3750,37 +3750,6 @@ def _check_entity_merge_decision(
     return True
 
 
-async def _require_presented_call_unchanged(
-    conn: Any, action_id: UUID, stored_tool_args: Any
-) -> None:
-    """Refuse a card tap whose stored call differs from any call a card showed.
-
-    Every presented card records the digest of the call it rendered
-    (``approval_delivery_presentations.args_digest``).  A connector-authenticated
-    tap carries only the action id, so it cannot say which card it came from;
-    tapping while any card for a different call is outstanding would execute
-    something that card did not show, so the tap executes nothing (security.md
-    § Approval Gates).  Dashboard approvals do not use this check: they bind to
-    the call the dashboard displayed.  Actions never presented with a digest are
-    unaffected.
-    """
-    presented = await conn.fetch(
-        """
-        SELECT DISTINCT p.args_digest
-          FROM approval_delivery_presentations AS p
-          JOIN approval_delivery_intents AS i ON i.id = p.intent_id
-         WHERE i.action_id = $1 AND p.args_digest IS NOT NULL
-        """,
-        action_id,
-    )
-    if not isinstance(presented, list | tuple):
-        raise HTTPException(status_code=409, detail=APPROVAL_CALL_CHANGED_DETAIL)
-    raw = json.loads(stored_tool_args) if isinstance(stored_tool_args, str) else stored_tool_args
-    current = args_digest(raw if isinstance(raw, dict) else None)
-    if any(row["args_digest"] != current for row in presented):
-        raise HTTPException(status_code=409, detail=APPROVAL_CALL_CHANGED_DETAIL)
-
-
 #: Binds no owner, so every token refuses ``wrong_owner`` when the owner is unresolved.
 _NO_OWNER = UUID(int=0)
 
@@ -3857,7 +3826,6 @@ async def approve_owning_action(
     expected_tool_args: dict[str, Any] | None = None,
     expected_tool_name: str = "calendar_respond",
     promotion_eligible: bool = True,
-    check_presented_digests: bool = False,
     displayed_call: DisplayedApprovalCall | None = None,
     require_displayed_call: bool = False,
     create_rule: bool = False,
@@ -3971,9 +3939,6 @@ async def approve_owning_action(
                 audit_actor=actor_id,
                 audit_action="approval.approve",
             )
-
-        if action_row is not None and check_presented_digests:
-            await _require_presented_call_unchanged(conn, parsed_id, action_row["tool_args"])
 
         if expected_tool_args is not None:
             if (

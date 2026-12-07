@@ -624,7 +624,6 @@ async def test_connector_callback_never_approves_a_merge(binding_http):
             target_pool=state["pool"],
             db_mgr=object(),
             mcp_mgr=object(),
-            check_presented_digests=True,
             displayed_call=DisplayedApprovalCall(**_merge_view(row)),
             require_displayed_call=False,
         )

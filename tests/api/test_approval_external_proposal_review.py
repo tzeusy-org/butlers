@@ -437,7 +437,6 @@ async def test_connector_callback_cannot_approve_an_external_proposal(
             target_pool=pool,
             db_mgr=object(),  # type: ignore[arg-type]
             mcp_mgr=object(),  # type: ignore[arg-type]
-            check_presented_digests=True,
             require_displayed_call=False,
         )
 
