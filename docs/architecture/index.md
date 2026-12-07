@@ -14,3 +14,4 @@
 - [Pre-Classification Triage](pre-classification-triage.md) — pre-classification triage design
 - [Thread Affinity Routing](thread-affinity-routing.md) — thread affinity routing design
 - [Beads Runtime Data Bridge](beads-runtime-data-bridge.md) — the retired product bridge, preserved tracker isolation and deployment-gated storage removal
+- [Host-Policy Selectors](host-policy-selectors.md) — reviewed inventory of host-policy selectors (inventory only)

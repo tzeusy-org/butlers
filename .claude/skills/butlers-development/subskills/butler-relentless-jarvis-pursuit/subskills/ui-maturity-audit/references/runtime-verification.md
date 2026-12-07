@@ -39,7 +39,7 @@ agent (don't make N agents each try three wrong prefixes):
 ## This builds on `/butler-dev-debug`
 
 `/butler-dev-debug` owns the live-stack investigation primitives — the canonical `.env.dev`-backed
-psql entrypoint (`scripts/dev-psql.sh`), the `kubectl logs` conventions, the `sessions` /
+psql entrypoint (`.claude/skills/butlers-tooling/subskills/butler-dev-debug/scripts/dev-psql.sh`), the `kubectl logs` conventions, the `sessions` /
 `session_process_logs` query snippets, and the request/session/trace-ID follow across switchboard →
 butler → connector. **Invoke it** for those; do not duplicate them here. Its project-grounding
 docs (`about/lay-and-land/deployment.md` for topology/ports, `docs/getting_started/dev-environment.md`)
@@ -56,7 +56,7 @@ For each step where the user clicks something or expects real data:
 2. **Hit it the way the UI does.** `curl` the dashboard API endpoint with a realistic payload and
    confirm the response is what the component expects — real data, not a stub, not zeros, correct
    shape. A 200 with hardcoded/empty fields is shape-4 (fake data) caught live.
-3. **Confirm the write landed AND is consumed.** For a mutation, query the table via `dev-psql.sh`
+3. **Confirm the write landed AND is consumed.** For a mutation, query the table via `.claude/skills/butlers-tooling/subskills/butler-dev-debug/scripts/dev-psql.sh`
    to confirm the row changed — then check that the runtime *reads* it (the consumer you found by
    `grep`). A write you can see in the DB that no runtime path reads is shape-1 (decorative
    persistence) proven live.

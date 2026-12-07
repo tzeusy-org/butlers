@@ -1,6 +1,6 @@
 # Pursuit ledger (cumulative)
 
-**Reader:** anyone deciding whether a pursuit finding is new, landed, or still open. **Status:** living record; one row per run, appended by the `butler-relentless-jarvis-pursuit` skill. Per-run dossiers under this directory are point-in-time; this ledger carries what survives them. The north star is stated once here and not repeated per run.
+**Reader:** anyone deciding whether a pursuit finding is new, landed, or still open. **Status:** living record; one row per run, appended by hand when a pursuit closes (the `butler-relentless-jarvis-pursuit` skill has no append step). Per-run dossiers under this directory are point-in-time; this ledger carries what survives them. The north star is stated once here and not repeated per run.
 
 ## North star
 

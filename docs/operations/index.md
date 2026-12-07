@@ -28,3 +28,9 @@
 - [Relationship Effective-Time Cutover](relationship-effective-time-cutover.md) — draft hard cutover: stop every client, lock-and-refuse G drops the legacy index
 - [Receiver-Derived Routing Cutover](receiver-derived-routing-cutover.md) — transitional: flag cutover and rollback boundary until production activation
 - [Coordinator Guardrails](coordinator-guardrails.md) — beads coordinator reconciliation rules and bd quirks
+- [External Deadman](external-deadman.md) — database-gated outside heartbeat; disabled when unconfigured
+- [Fact-Source Capture BEFORE Control](fact-source-capture-before-control.md) — regression-evidence workflow and its PostgreSQL witness
+- [Attention Ledger Metadata Repair](attention-ledger-metadata-repair.md) — operator repair of historical double-encoded metadata cells
+- [Chronicler Day-Close Recovery](chronicler-day-close-recovery.md) — day-close cache recovery runbook and its authorization limits
+- [QA Remediation Liveness](qa-remediation-liveness.md) — control-plane judgement of the QA remediation loop's health
+- [CI Latency Objective](ci-latency.md) — adopted p95 merge-group latency objective and how it is measured

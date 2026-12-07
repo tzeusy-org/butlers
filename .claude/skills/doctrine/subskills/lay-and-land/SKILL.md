@@ -31,6 +31,8 @@ The `about/lay-and-land/` directory is the WHERE pillar of the Butlers knowledge
 | 3 | `about/lay-and-land/deployment.md` | EXISTS | Deployment topology: Docker, PostgreSQL, ports, environment variables, process supervision |
 | 4 | `about/lay-and-land/dependencies.md` | EXISTS | Dependency maps: internal module dependencies (topological sort order) and external service dependencies |
 | 5 | `about/lay-and-land/integration.md` | EXISTS | Protocol contracts between subsystems: ingest.v1 envelope, route.v1 dispatch, MCP tool surface, dashboard API |
+| 6 | `about/lay-and-land/frontend.md` | EXISTS | Frontend topology: dashboard shell, page archetypes, component domains, token plumbing |
+| 7 | `about/lay-and-land/module-vs-butler.md` | EXISTS | Butler vs module distinction, for roster inventory, dependency analysis and redesign briefs |
 
 ## Key Boundaries
 

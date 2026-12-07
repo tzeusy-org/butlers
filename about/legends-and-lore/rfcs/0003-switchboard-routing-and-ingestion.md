@@ -428,7 +428,7 @@ their own contracts and storage; this intent is not a second domain-event bus.
 
 ### Amendment 1 (2026-06-12) — Home Assistant on the Wellness Channel
 
-Applied per `openspec/changes/home-assistant-wellness-promotion`.
+Applied per `openspec/changes/archive/2026-06-13-home-assistant-wellness-promotion`.
 
 **Summary:** The canonical channel/provider pairing registry for the `wellness`
 channel is widened from `{google_health}` to `{google_health, home_assistant}`.

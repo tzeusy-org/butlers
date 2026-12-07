@@ -5,7 +5,7 @@
 
 ## Summary
 
-The finance butler stores transactions in a dedicated `finance.transactions` table with typed columns, B-tree indexes, and tiered deduplication -- not in the SPO fact layer. The SPO fact layer (`public.facts`) receives a fire-and-forget mirror write for memory/recall compatibility but is never the primary query target for financial analytics. Seven supporting tables (`accounts`, `categories`, `merchant_mappings`, `recurring_groups`, `balance_snapshots`, `budgets`, `transaction_corrections`) and a materialized `spending_summaries` view provide the infrastructure for intelligence features. The phased move from SPO-primary storage is specified in `openspec/specs/finance-data-migration/spec.md`.
+The finance butler stores transactions in a dedicated `finance.transactions` table with typed columns, B-tree indexes, and tiered deduplication -- not in the SPO fact layer. The SPO fact layer (`public.facts`) receives a fire-and-forget mirror write for memory/recall compatibility but is never the primary query target for financial analytics. Seven supporting tables (`accounts`, `categories`, `merchant_mappings`, `recurring_groups`, `balance_snapshots`, `budgets`, `transaction_corrections`) and a materialized `spending_summaries` view provide the infrastructure for intelligence features. The phased move from SPO-primary storage was specified by the `finance-data-migration` capability, retired by the archived `core-spec-hygiene` change; its standing backfill contract and mirror-retirement target now live in `openspec/specs/finance-transaction-schema/spec.md`.
 
 ## Motivation
 
@@ -495,7 +495,7 @@ The dedicated table is the primary store. The SPO fact layer is a secondary mirr
 - Intelligence tools query `finance.transactions` exclusively.
 - Memory tools (`memory_recall`, `memory_search`) continue querying `public.facts`.
 
-Retirement of the mirror is governed by `openspec/specs/finance-data-migration/spec.md`.
+Retirement of the mirror is governed by `openspec/specs/finance-transaction-schema/spec.md` (the retired `finance-data-migration` capability moved there).
 
 ### Dividing Line: Dedicated Table vs. SPO Facts
 

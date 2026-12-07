@@ -89,7 +89,7 @@ shapes a pursuit run discovers get appended there (its maintenance contract).
    feature-first emphasis, group routes into *coarse* surfaces (~10–14 UX agents, e.g. all of
    settings+secrets+permissions = one surface) so the freed agent-hours go to Phase 2 lenses.
 3. **Build the "already known" ledger** — the dedup input injected into EVERY subagent prompt:
-   - Prior pursuit dossiers: `ls docs/redesigns/*jarvis*` and read their move lists + tier boards.
+   - Prior pursuit dossiers: `ls docs/redesigns/*-pursuit.md docs/redesigns/*-audit.md` and read their move lists + tier boards.
    - Open work: `bd list --json` filtered to open/in-progress design and feature beads; note
      epics still executing (e.g. children of prior pursuit epics).
    - Recently merged redesign PRs on the audited surfaces (`git log --oneline -50`).

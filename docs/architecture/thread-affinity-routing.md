@@ -1,5 +1,7 @@
 # Thread Affinity Routing
 
+> **Status:** Thread-affinity routing is frozen to fixes and is removed at the hard cutover to the goal runtime ([RFC 0038](../../about/legends-and-lore/rfcs/0038-goal-runtime-and-capability-authorization.md)); until then this page describes the current behavior.
+
 > **Purpose:** Defines how email thread affinity routes follow-up messages to the same butler without LLM classification, reducing cost and improving routing consistency.
 > **Audience:** Developers working on Switchboard routing, operators tuning thread affinity behavior, architects evaluating routing efficiency.
 > **Prerequisites:** [Switchboard Routing](../concepts/switchboard-routing.md), [Pre-Classification Triage](pre-classification-triage.md).

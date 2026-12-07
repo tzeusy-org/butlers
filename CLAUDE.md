@@ -25,14 +25,15 @@ Detail belongs in the destinations below — add it there, not here.
 
 ## Repo Root Discipline (NON-NEGOTIABLE)
 
-**Never move HEAD in the main repo root (`~/GitHub/butlers`) off `main`** — no `git checkout -b`,
-`git switch`, or `git checkout <branch>`. Agents and humans rely on the root staying on `main`. If
+**Never move HEAD in the main checkout off `main`** (the directory holding the shared `.git`; find it
+with `git rev-parse --path-format=absolute --git-common-dir`) — no `git checkout -b`,
+`git switch`, or `git checkout <branch>`. Agents and humans rely on the main checkout staying on `main`. If
 you find it on another branch, put it back before starting work.
 
-Do branch work in a dedicated worktree outside the repo:
+Do branch work in a dedicated worktree (default parent `$HOME/.butlers-worktrees/`):
 
 ```bash
-git worktree add /home/tze/.butlers-worktrees/<branch-name> -b <branch-name> origin/main
+git worktree add "$HOME/.butlers-worktrees/<branch-name>" -b <branch-name> origin/main
 ```
 
 Commit, push, and open PRs from the worktree; every tracked change goes through this worktree + PR

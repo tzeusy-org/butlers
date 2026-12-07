@@ -10,4 +10,5 @@
 - [Response Conventions](response-conventions.md) — mount boundary, cursor pagination, degraded-mode envelopes
 - [Inter-Butler Communication](inter-butler-communication.md) — Switchboard-mediated MCP communication
 - [Owner Delivery](owner-delivery.md) — canonical owner subjects, single-use card tokens, retraction (dark)
+- [Owner Data Export](data-export.md) — Settings export scopes (all supported, memory, audit log, config); finite export, not a backup
 - [Implementation Notes](implementation-notes.md) — actor attribution, route enumeration, token validation, secret-file reads

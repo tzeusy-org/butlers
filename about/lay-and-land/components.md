@@ -1,5 +1,7 @@
 # Component Inventory
 
+> **Status:** Classify-and-route in the Switchboard is frozen to fixes and is removed at the hard cutover to the goal runtime ([RFC 0038](../legends-and-lore/rfcs/0038-goal-runtime-and-capability-authorization.md)); until then this page describes the current behavior.
+
 Every runtime piece in Butlers, what it owns, and its current stability. This is a snapshot:
 a PR that adds or removes a butler, module, connector, port, or compose service updates this file
 and [`deployment.md`](deployment.md) in the same change. Where an inventory would drift, this file

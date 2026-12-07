@@ -1,5 +1,7 @@
 # Switchboard Butler
 
+> **Status:** Switchboard classify-and-route is frozen to fixes and is removed at the hard cutover to the goal runtime ([RFC 0038](../../about/legends-and-lore/rfcs/0038-goal-runtime-and-capability-authorization.md)); until then this page describes the current behavior.
+
 The single ingress and routing control plane. It assigns request context, resolves sender
 identity, classifies and decomposes each message, dispatches segments to specialist butlers, and
 relays every butler's `notify()` to Messenger. It owns no domain logic.

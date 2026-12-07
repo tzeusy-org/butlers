@@ -1,5 +1,7 @@
 # Data Flow
 
+> **Status:** The classify-and-route ingestion path described here is frozen to fixes and is removed at the hard cutover to the goal runtime ([RFC 0038](../legends-and-lore/rfcs/0038-goal-runtime-and-capability-authorization.md)); until then this page describes the current behavior.
+
 Primary data paths through the Butlers system, with trust boundaries and
 validation points marked.
 

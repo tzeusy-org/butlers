@@ -1,5 +1,7 @@
 # Integration Points
 
+> **Status:** Classify-and-route dispatch (`route.execute` session dispatch) is frozen to fixes and is removed at the hard cutover to the goal runtime ([RFC 0038](../legends-and-lore/rfcs/0038-goal-runtime-and-capability-authorization.md)); until then this page describes the current behavior.
+
 How subsystems connect at their boundaries: wire protocols, envelope schemas,
 and transport details.
 

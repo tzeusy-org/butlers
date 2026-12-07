@@ -9,7 +9,7 @@ For a new reader, the recommended order follows data flow from startup through r
 1. **RFC 0001** -- Daemon startup, trigger dispatch, and session lifecycle
 2. **RFC 0002** -- MCP tool surface, module system, and skills infrastructure
 3. **RFC 0027** -- Runtime-native Tool Search and deferred schema loading over a bounded MCP corpus
-4. **RFC 0003** -- Switchboard ingestion, triage, classification, and routing
+4. **RFC 0003** -- Switchboard ingestion, triage, classification, and routing (frozen to fixes pending the RFC 0038 cutover)
 5. **RFC 0004** -- Identity resolution and contact model
 6. **RFC 0005** -- Observability, tracing, and metrics
 7. **RFC 0006** -- Database schema isolation and migration machinery
@@ -19,14 +19,14 @@ For a new reader, the recommended order follows data flow from startup through r
 
 | RFC | Title | Status | Summary |
 |-----|-------|--------|---------|
-| [0001](rfcs/0001-daemon-lifecycle-and-triggers.md) | Daemon Lifecycle and Triggers | Accepted | Multi-phase startup, dual trigger sources, spawner concurrency, session lifecycle, request context propagation. |
-| [0002](rfcs/0002-mcp-tool-surface-and-modules.md) | MCP Tool Surface and Modules | Accepted | FastMCP server, core tool catalog, module ABC and topological resolution, tool call logging, skills, ephemeral MCP config. |
-| [0003](rfcs/0003-switchboard-routing-and-ingestion.md) | Switchboard Routing and Ingestion | Accepted | ingest.v1 envelope, triage, thread affinity, LLM classification fallback, route.execute, route inbox crash recovery. |
+| [0001](rfcs/0001-daemon-lifecycle-and-triggers.md) | Daemon Lifecycle and Triggers | Accepted (part-superseded at cutover) | Multi-phase startup, dual trigger sources, spawner concurrency, session lifecycle, request context propagation. |
+| [0002](rfcs/0002-mcp-tool-surface-and-modules.md) | MCP Tool Surface and Modules | Accepted (part-superseded at cutover) | FastMCP server, core tool catalog, module ABC and topological resolution, tool call logging, skills, ephemeral MCP config. |
+| [0003](rfcs/0003-switchboard-routing-and-ingestion.md) | Switchboard Routing and Ingestion | Accepted (part-superseded at cutover) | ingest.v1 envelope, triage, thread affinity, LLM classification fallback, route.execute, route inbox crash recovery. |
 | [0004](rfcs/0004-identity-and-contact-resolution.md) | Identity and Contact Resolution | Accepted | Entity-based identity, resolve_contact_by_channel() contract, unknown sender handling, identity preamble, tenant model. |
 | [0005](rfcs/0005-observability-and-telemetry.md) | Observability and Telemetry | Accepted | OTel setup, OTLP export, cross-process trace propagation, tool_span instrumentation, metrics catalog, cardinality discipline. |
 | [0006](rfcs/0006-database-schema-and-isolation.md) | Database Schema and Isolation | Accepted | Single-PG multi-schema model, shared identity tables, per-butler schemas, multi-chain Alembic migrations, credential store. |
-| [0007](rfcs/0007-dashboard-and-api-surface.md) | Dashboard and API Surface | Accepted | FastAPI + Vite architecture, auto-discovered butler routes, route families, backend API contract, `/system` namespace. |
-| [0008](rfcs/0008-deployment-network-security.md) | Deployment Network Security | Accepted | Four-network isolation, tailnet-allowlisted egress firewall, localhost port binding, container environment isolation. |
+| [0007](rfcs/0007-dashboard-and-api-surface.md) | Dashboard and API Surface | Accepted (part-superseded at cutover) | FastAPI + Vite architecture, auto-discovered butler routes, route families, backend API contract, `/system` namespace. |
+| [0008](rfcs/0008-deployment-network-security.md) | Deployment Network Security | Accepted (part-superseded at cutover) | Four-network isolation, tailnet-allowlisted egress firewall, localhost port binding, container environment isolation. |
 | [0009](rfcs/0009-situational-context-bus.md) | Situational Context Bus | Accepted | Shared TTL-based `user_context` signals, pull-based queries, per-signal write permissions, LLM context preamble. |
 | [0010](rfcs/0010-cross-butler-briefing-exception.md) | Cross-Butler Briefing Exception | Accepted | Rule 3 exception: read-only SQL view for briefing aggregation, five guardrails, reuse criteria for future exceptions. |
 | [0011](rfcs/0011-proactive-insight-delivery.md) | Proactive Insight Delivery Protocol | Accepted | Insight generation, Switchboard brokering, notify delivery; attention budget, quiet hours, cooldowns, `propose_insight_candidate`. |
@@ -49,13 +49,13 @@ For a new reader, the recommended order follows data flow from startup through r
 | [0028](rfcs/0028-home-physical-actuation-contract.md) | Home Physical Actuation Contract | Accepted | Fail-closed HA risk map, approval boundary, per-attempt receipt, post-condition proof, rollback hints. |
 | [0029](rfcs/0029-expected-signals-and-honest-absence.md) | Expected Signals and Honest Absence | Accepted | Shared present/absent/unmeasurable ledger, producer-liveness join, producer-owned upserts, degraded rendering. |
 | [0030](rfcs/0030-system-plane-read-exception.md) | System-Plane Read Exception | Accepted | Concierge answers system-plane questions via column-allowlisted read-only UNION views (RFC 0010 plus a sixth guardrail). |
-| [0031](rfcs/0031-public-entity-graph-projection.md) | Public Entity Graph Projection | Decision record; implementation partial | Source-owned public projection with atomic writer effects, sensitivity count-only stubs and zero-LLM traversal. The complete contract lives in entity-graph; dossier API/UI, historical recovery and migrated substrate proof remain mandatory, with S7 grant/activity findings explicit. |
-| [0032](rfcs/0032-fleet-case-file.md) | Fleet Case File | Decision record; conformance partial | Canonical fleet-case-file contract preserves all mandatory behavior; immutable evidence, honest read outages and transport/lifecycle proof remain incomplete. |
+| [0031](rfcs/0031-public-entity-graph-projection.md) | Public Entity Graph Projection | Decision record | Source-owned public projection with atomic writer effects, sensitivity count-only stubs and zero-LLM traversal. The complete contract lives in entity-graph; dossier API/UI, historical recovery and migrated substrate proof remain mandatory, with S7 grant/activity findings explicit. |
+| [0032](rfcs/0032-fleet-case-file.md) | Fleet Case File | Decision record | Canonical fleet-case-file contract preserves all mandatory behavior; immutable evidence, honest read outages and transport/lifecycle proof remain incomplete. |
 | [0033](rfcs/0033-fleet-cost-claims.md) | Fleet Cost Claims | Implemented | Typed sibling-asserted money claims, role-fenced Finance verdicts, honest reconciliation coverage. |
 | [0034](rfcs/0034-messenger-voice-egress.md) | Messenger-Owned Voice Egress | Draft | Messenger-owned local-first voice delivery: explicit initiation, presence, DND suppression, replay fencing, text fallback. |
 | [0035](rfcs/0035-bounded-post-delivery-approval-reminders.md) | Bounded Post-Delivery Approval Reminders | Proposed | At most two distinct-channel reminders after confirmed approval delivery, within expiry, quiet-hours, and burst limits. |
 | [0036](rfcs/0036-models-exact-path-vision-proof.md) | Models Exact-Path Vision Proof | Accepted | Bounded diagnostic controls and explicit proof application; implementation and real evidence remain gated. |
-| [0037](rfcs/0037-general-capture-and-private-source-boundaries.md) | General Capture and Private Source Boundaries | Accepted | Durable ordinary capture, source-owned receipts, private-safe vocabulary/search and source-fence readiness; implementation remains outstanding. |
+| [0037](rfcs/0037-general-capture-and-private-source-boundaries.md) | General Capture and Private Source Boundaries | Accepted (part-superseded at cutover) | Durable ordinary capture, source-owned receipts, private-safe vocabulary/search and source-fence readiness; implementation remains outstanding. |
 | [0038](rfcs/0038-goal-runtime-and-capability-authorization.md) | Goal Runtime and Capability Authorization | Accepted | Switchboard control plane admits goals, sandboxes lead and depth-1 child sessions, brokers origin-derived grants with exposure gating and domain-verified signed calls; `transact` disabled and messages to anyone but the owner always need owner approval; hard cutover replaces classify-and-route. |
 | [0039](rfcs/0039-public-mcp-read-surface.md) | Public MCP Read Surface | Accepted | Doctrine exception: one deterministic, gateway-fronted, read-only MCP server for the owner's AI clients, reading a one-way logical-replication projection; Worker-signed per-call assertions, per-domain kill switches, and an owner-approved `propose_fact` as the only write. Amends RFC 0038 D5/D6/D7/D13; implementation not started. |
 
@@ -75,6 +75,9 @@ column is a one-word summary of it.
   - **Accepted** — owner-approved contract; implementation may be partial or complete.
   - **Implemented** — accepted and fully landed in code.
   - **Rejected / Parked** — a recorded disposition not to build, or to defer pending a decision.
+  - **Withdrawn** — a retired RFC kept as a short tombstone.
+  - **Decision record** — the RFC records a decision and its contract; implementation or conformance progress is tracked in its header, not in this column.
+  - **Accepted (part-superseded at cutover)** — Accepted, with named sections removed or replaced at the RFC 0038 cutover; the RFC header lists which.
 - **Normative language:** "MUST", "SHOULD", "MAY" follow their usual meaning.
 - **Cross-references:** By RFC number (e.g., "see RFC 0003").
 - **Date:** ISO 8601 format.

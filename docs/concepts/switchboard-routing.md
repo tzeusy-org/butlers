@@ -1,5 +1,7 @@
 # Switchboard Routing
 
+> **Status:** The classify-and-route design described here is frozen to fixes and is removed at the hard cutover to the goal runtime ([RFC 0038](../../about/legends-and-lore/rfcs/0038-goal-runtime-and-capability-authorization.md)); until then this page describes the current behavior.
+
 > **Purpose:** Explain how external messages enter the system, get classified, and are routed to the right butler.
 > **Audience:** Developers working on routing, connectors, or multi-butler orchestration.
 > **Prerequisites:** [What Is Butlers?](../overview/what-is-butlers.md), [Modules and Connectors](modules-and-connectors.md)

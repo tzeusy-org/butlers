@@ -134,8 +134,8 @@ deletion scheduled) are classified from sender and subject metadata by `butlers.
 A global `skip` on a classified alert is demoted to `metadata_only` so the connector still submits
 it, rule promotion refuses to propose `skip`/`metadata_only` for the allowlisted senders, and the
 Switchboard ingest tool publishes one `switchboard.security_event` regardless of the policy
-decision. The sensor never reads a body, code or link. See `openspec/specs/account-security-perception`
-once the change is archived.
+decision. The sensor never reads a body, code or link. See the proposed change `openspec/changes/account-security-perception/`
+(not yet an adopted spec; the spec path appears once the change is archived).
 
 ## Owner Break-Through Sensor
 

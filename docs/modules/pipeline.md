@@ -1,4 +1,7 @@
 # Pipeline Module
+
+> **Status:** The classify-and-route pipeline is frozen to fixes and is removed at the hard cutover to the goal runtime ([RFC 0038](../../about/legends-and-lore/rfcs/0038-goal-runtime-and-capability-authorization.md)); until then this page describes the current behavior.
+
 > **Purpose:** Message classification and routing pipeline that connects input modules and connectors to the Switchboard's LLM-driven routing.
 > **Audience:** Contributors.
 > **Prerequisites:** [Module System](module-system.md).

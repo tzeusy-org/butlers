@@ -251,7 +251,7 @@ Modules currently implementing tool groups:
 | Module | Groups | Location |
 |--------|--------|----------|
 | memory | 5 (`core`, `entity`, `feedback`, `admin`, `preferences`) | `src/butlers/modules/memory/` |
-| calendar | 3 (`core`, `butler_events`, `attendees`) | `src/butlers/modules/calendar.py` |
+| calendar | 3 (`core`, `butler_events`, `attendees`) | `src/butlers/modules/calendar/` |
 | relationship | 8 (`contacts`, `entity`, `interactions`, `management`, `notes`, `relationships`, `social`, `tracking`) | `roster/relationship/modules/` |
 | finance | 8 (`analytics`, `bills`, `budgets`, `bulk`, `core`, `facts`, `intelligence`, `subscriptions`) | `roster/finance/modules/` |
 | education | 7 (`analytics`, `curriculum`, `diagnostics`, `mastery`, `mind_maps`, `spaced_repetition`, `teaching`) | `roster/education/modules/` |

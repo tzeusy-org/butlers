@@ -11,7 +11,7 @@ set -euo pipefail
 # Detect the main repo root via git's own common-dir resolution.
 #
 # NOTE: this repo's worktrees live outside the main repo tree (e.g.
-# /home/tze/.butlers-worktrees/<name>, per AGENTS.md), not nested inside it,
+# $HOME/.butlers-worktrees/<name>, per AGENTS.md), not nested inside it,
 # so a parent-directory walk from the worktree can never reach the main repo
 # root. `git rev-parse --git-common-dir` is the mechanism git (and bd) use
 # internally to find the shared .git across all linked worktrees; the main

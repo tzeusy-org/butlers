@@ -72,7 +72,8 @@ facts (server address, no `bd sync`, never create `.beads/issues.jsonl`) are in 
   different key.
 - A dispatched worker's shell starts in the session's directory (the repo root), not its worktree.
   Prefix commands with an absolute `cd <worktree>`, and before handing back confirm
-  `git -C /home/tze/GitHub/butlers status --porcelain` is empty and the root is on `main`.
+  `git -C <main-checkout> status --porcelain` is empty and the main checkout is on `main`
+  (`<main-checkout>` is the directory `git rev-parse --path-format=absolute --git-common-dir` points into).
 
 ### Worktree `.venv` must be real, never a symlink
 

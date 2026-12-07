@@ -11,4 +11,6 @@
 - [Goal Runner](goal-runner.md) — RFC 0038 goal invocations: goal tools, delegation, budgets, Stop, recovery
 - [Tool Call Capture](tool-call-capture.md) — tool call interception and analysis
 - [Signed Confirms](signed-confirms.md) — authenticated informational choices, custody and recovery
+- [QA Dispatch Persistence](qa-dispatch.md) — how the QA dispatch infrastructure-condition gate persists its decision
+- [Capability Health](capability-health.md) — RFC 0038 S6 per-dependency health reducer, publisher and reader
 - [Implementation Notes](implementation-notes.md) — session routing binding, approval authority, runtime-attention reissue, QA suppression

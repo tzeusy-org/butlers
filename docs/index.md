@@ -21,7 +21,9 @@ non-goals, and non-negotiable rules.
 - **Connectors** are separate processes that normalise external events (Telegram, Gmail, ...) and
   submit them to the Switchboard; they never classify or route.
 - **Switchboard** is the single ingress: it classifies each request and dispatches to domain
-  butlers over MCP. Butlers never call each other directly.
+  butlers over MCP (classify-and-route is frozen to fixes and is removed at the
+  [RFC 0038](../about/legends-and-lore/rfcs/0038-goal-runtime-and-capability-authorization.md)
+  hard cutover). Butlers never call each other directly.
 - **Dashboard** is a FastAPI API plus a web frontend behind owner authentication.
 - **Public MCP read surface** (accepted design, not yet built) gives the owner's own AI clients
   read access through the owner's gateway, from a one-way replica, with no LLM on the path:

@@ -42,8 +42,6 @@ the LLM's system prompt classifies messages by reading them. Update it manually:
    ```
    - If the message is about <domain keywords> → <butler-name>
    ```
-3. **Update the message-triage skill** if it exists under `roster/switchboard/skills/`.
-
 The framework auto-discovers butlers via `discover_butlers()` for registry and
 connectivity, but routing classification is LLM-driven from Switchboard's
 CLAUDE.md — without the manual update, messages in your domain fall through to `general`.

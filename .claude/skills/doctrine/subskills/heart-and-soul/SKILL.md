@@ -32,6 +32,7 @@ The `about/heart-and-soul/` directory is the WHY pillar of the Butlers knowledge
 | 3 | `about/heart-and-soul/v1.md` | EXISTS | What v1 ships vs defers, platform targets, success criteria |
 | 4 | `about/heart-and-soul/security.md` | EXISTS | Trust model, LLM sandboxing, approval gates, credential store |
 | 5 | `about/heart-and-soul/development.md` | EXISTS | TDD, OpenSpec-driven, beads issue tracking, manifesto-driven design |
+| 6 | `about/heart-and-soul/design-language.md` | EXISTS | Dashboard design doctrine: the WHY behind the dashboard's visual language (tokens and components live in the `dashboard-design-language` spec) |
 
 Consult `about/heart-and-soul/README.md` for the canonical reading order and usage guide.
 

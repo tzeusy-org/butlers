@@ -69,7 +69,7 @@ by a guessed process list.
 
 Join every current writer identity to its image/build receipt, recognized command, interpreter and
 package root, and all source mounts. The baked `GIT_SHA` and existing deployment provenance API
-(`src/butlers/api/routers/deployments.py`) are supporting interfaces. The latter can legitimately
+(`GET /api/system/deployments` in `src/butlers/api/routers/system.py`, backed by `src/butlers/core/deployments.py`) are supporting interfaces. The latter can legitimately
 report unknown or a hotreload worktree; neither is proof of a fixed loaded writer.
 
 For an immutable image, prove the source/build-to-image-digest relationship and the actual running

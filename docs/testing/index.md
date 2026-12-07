@@ -12,6 +12,7 @@
 - [E2E Suite](e2e/README.md) — how to run the end-to-end suite and what each test file proves
 - [CI and Test Scope Policy](ci.md) — agent test ladder, gate verdicts, CI topology, CI guard predicates
 - [Test Traps](test-traps.md) — hard-won rules for writing, auditing and running tests
+- [Session-Host Causal Probe](session-host-causal-probe.md) — opt-in diagnostic runbook for a disposable GitHub-hosted VM
 
 ## Quick start
 

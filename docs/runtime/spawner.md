@@ -1,5 +1,7 @@
 # Spawner
 
+> **Status:** Switchboard classification-driven session dispatch is frozen to fixes and is removed at the hard cutover to the goal runtime ([RFC 0038](../../about/legends-and-lore/rfcs/0038-goal-runtime-and-capability-authorization.md)); until then this page describes the current behavior.
+
 > **Purpose:** Document the LLM CLI spawner that invokes ephemeral runtime instances for butler sessions.
 > **Audience:** Developers working on session dispatch, runtime adapters, or concurrency tuning.
 > **Prerequisites:** [Trigger Flow](../concepts/trigger-flow.md), [MCP Model](../concepts/mcp-model.md).

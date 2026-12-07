@@ -1,5 +1,7 @@
 # Pre-Classification Triage
 
+> **Status:** Pre-classification triage is frozen to fixes and is removed at the hard cutover to the goal runtime ([RFC 0038](../../about/legends-and-lore/rfcs/0038-goal-runtime-and-capability-authorization.md)); until then this page describes the current behavior.
+
 > **Purpose:** Defines the deterministic pre-classification triage layer that routes email messages before LLM classification, eliminating 50-70% of classification calls.
 > **Audience:** Developers working on Switchboard routing, operators managing triage rules, architects evaluating routing efficiency.
 > **Prerequisites:** [Switchboard Routing](../concepts/switchboard-routing.md), [Thread Affinity Routing](thread-affinity-routing.md).
