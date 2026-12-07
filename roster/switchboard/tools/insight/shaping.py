@@ -1,6 +1,6 @@
 """Outcome shaping: let a measured class verdict steer delivery, only on the owner's say-so.
 
-bu-s11n0s.15 slices 3-5, openspec change ``insight-outcome-efficacy``. Everything here is
+bu-s11n0s.15 slices 3-5, REQ-proactive-insight-engine-039. Everything here is
 deterministic: no model, no new tool and no new route.
 
 The owner-only ``insight_settings.outcome_shaping`` setting is ``observe`` (the default) or
