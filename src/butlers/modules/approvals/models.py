@@ -144,6 +144,12 @@ class PendingAction:
     # outside proposal, which the approve paths exempt from autonomy history,
     # promotion and rule creation (REQ-module-approvals-010). Read-side only.
     deduplication_key: str | None = None
+    # Parking call lineage captured on non-goal parks (approvals_026, RFC 0038 D7).
+    # NULL on unrecorded rows, which fail closed as exposed on approved_replay.
+    park_exposed: bool | None = None
+    park_origin: str | None = None
+    park_taint_goal_id: uuid.UUID | None = None
+    park_taint_invocation_id: uuid.UUID | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise to a JSON-safe dictionary."""
@@ -238,6 +244,10 @@ class PendingAction:
             goal_rule_possible=_get("goal_rule_possible"),
             goal_audience=parse_goal_audience(_get("goal_audience")),
             deduplication_key=_get("deduplication_key"),
+            park_exposed=_get("park_exposed"),
+            park_origin=_get("park_origin"),
+            park_taint_goal_id=_parse_optional_uuid(_get("park_taint_goal_id")),
+            park_taint_invocation_id=_parse_optional_uuid(_get("park_taint_invocation_id")),
         )
 
 

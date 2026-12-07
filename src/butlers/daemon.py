@@ -2104,10 +2104,9 @@ class ButlerDaemon:
                                 f"{executable_name}"
                             )
 
-                    # bu-m1u7zy.22: replay carries no D7 lineage yet, and the service-plane
-                    # marker covers only a declared service-only tool. Under domain
-                    # verification enforcement this call therefore fails closed (dark today);
-                    # do not exempt it here, give it a verified lineage.
+                    # Under domain verification enforcement, execute_approved_action
+                    # binds an in-process approved_replay VerifiedLineage scoped to
+                    # this capability and task (RFC 0038 D7, bu-m1u7zy.22).
                     raw_result = original_fn(**tool_args)
                     if inspect.isawaitable(raw_result):
                         raw_result = await raw_result
@@ -2118,6 +2117,9 @@ class ButlerDaemon:
                             raise RuntimeError("tool reported unsuccessful execution")
                     return raw_result
 
+                _execute_approved_tool.resolve_tool_name = (  # type: ignore[attr-defined]
+                    lambda name, _aliases=aliases: _aliases.get(name, name)
+                )
                 set_executor(_execute_approved_tool)
                 # A module that defers its own approved steps re-runs them through the same
                 # retry the dashboard uses; it can never approve, only re-run an approved card.

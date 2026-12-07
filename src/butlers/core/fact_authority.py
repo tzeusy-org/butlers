@@ -839,17 +839,21 @@ def current_fact_write_context() -> FactWriteContext:
     A broker-forwarded call reads authority from its verified goal lineage
     only, and an owner-class report under an exposed lineage is refused.
     """
-    from butlers.core.goal_lineage import current_lineage, refuse_owner_authority_under_exposure
+    from butlers.core.goal_lineage import (
+        APPROVED_REPLAY_ORIGIN,
+        current_lineage,
+        refuse_owner_authority_under_exposure,
+    )
 
     context = _current_report.get()
     lineage = current_lineage()
     if lineage is not None:
         # The HTTP guard always binds a report on forwarded requests; the verified
         # lineage, not that report, decides authority. An owner-class report under
-        # an exposed lineage is still refused.
+        # an exposed or approved_replay lineage is still refused.
         if context is not None:
             refuse_owner_authority_under_exposure(context.authority)
-        if lineage.exposed or lineage.origin == "third_party":
+        if lineage.exposed or lineage.origin in ("third_party", APPROVED_REPLAY_ORIGIN):
             return FactWriteContext("third_party")
         # Owner origin carries no sender entity, like the owner surface.
         return FactWriteContext("owner_device" if lineage.origin == "owner" else "system")

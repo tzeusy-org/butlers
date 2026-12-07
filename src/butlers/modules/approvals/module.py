@@ -325,6 +325,15 @@ class ApprovalsModule(Module):
         """
         self._tool_executor = executor
 
+    def _resolve_executable_tool_name(self, tool_name: str) -> str:
+        """Resolve any daemon-declared legacy approval alias for ``tool_name``."""
+        resolver = getattr(self._tool_executor, "resolve_tool_name", None)
+        if callable(resolver):
+            resolved = resolver(tool_name)
+            if isinstance(resolved, str) and resolved:
+                return resolved
+        return tool_name
+
     async def execute_approved_card(
         self, action_id: uuid.UUID, *, tool_names: Collection[str]
     ) -> bool:
@@ -354,7 +363,7 @@ class ApprovalsModule(Module):
         async def _tool_fn(**kwargs: Any) -> dict[str, Any]:
             return await _exec(_tname, kwargs)
 
-        await execute_approved_action(
+        execution = await execute_approved_action(
             pool=self._db,
             action_id=action_id,
             tool_name=action.tool_name,
@@ -362,7 +371,10 @@ class ApprovalsModule(Module):
             tool_fn=_tool_fn,
             decision_memory_writer=self._decision_memory_writer,
             origin_butler=self._butler_name,
+            capability_name=self._resolve_executable_tool_name(action.tool_name),
         )
+        if isinstance(getattr(execution, "code", None), str):
+            return False
         return True
 
     def set_approval_policy(self, policy: ApprovalConfig | None) -> None:
@@ -786,6 +798,7 @@ class ApprovalsModule(Module):
             tool_fn=_tool_fn,
             decision_memory_writer=self._decision_memory_writer,
             origin_butler=self._butler_name,
+            capability_name=self._resolve_executable_tool_name(action.tool_name),
         )
         if not execution.success:
             failed: dict[str, Any] = {
@@ -793,6 +806,8 @@ class ApprovalsModule(Module):
                     execution.error or f"Approved action {action_id} did not complete execution"
                 )
             }
+            if execution.code:
+                failed["error_code"] = execution.code
             if execution.failure_code:
                 failed["failure_code"] = execution.failure_code
             return failed
@@ -919,6 +934,7 @@ class ApprovalsModule(Module):
                 tool_fn=tool_fn,
                 decision_memory_writer=self._decision_memory_writer,
                 origin_butler=self._butler_name,
+                capability_name=self._resolve_executable_tool_name(result["tool_name"]),
             )
             row = await self._db.fetchrow(
                 "SELECT * FROM pending_actions WHERE id=$1", uuid.UUID(action_id)
@@ -1015,6 +1031,7 @@ class ApprovalsModule(Module):
                 tool_fn=_tool_fn,
                 decision_memory_writer=self._decision_memory_writer,
                 origin_butler=self._butler_name,
+                capability_name=self._resolve_executable_tool_name(action.tool_name),
             )
         # Post-approval autonomy tracker hook (task 7.1)
         # Wrap in try/except so tracker failure doesn't block approval

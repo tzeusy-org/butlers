@@ -29,6 +29,7 @@ from butlers.core import entity_graph_edges
 from butlers.core.chronicler_visibility import local_fact_visibility_condition
 from butlers.core.goal_lineage import (
     carried_source,
+    is_exposed_lineage,
     refuse_owner_authority_under_exposure,
     taint_stamp,
 )
@@ -3191,7 +3192,7 @@ async def _forget_with_correction_provenance(
     if correction_reason is not None:
         provenance_patch["correction_reason"] = correction_reason
     # D6: an exposed caller's text stays out of the row (memory_events keeps it).
-    exposed = taint_stamp()[0] is not None
+    exposed = is_exposed_lineage()
     if exposed:
         provenance_patch = {}
 
@@ -4027,7 +4028,7 @@ async def mark_harmful(
 
             # D6: an exposed caller's text never joins a stored rule, whose content
             # the anti-pattern inversion builds from these reasons.
-            exposed = taint_stamp()[0] is not None
+            exposed = is_exposed_lineage()
             if reason and not exposed:
                 reasons = metadata.get("harmful_reasons", [])
                 reasons.append(reason)

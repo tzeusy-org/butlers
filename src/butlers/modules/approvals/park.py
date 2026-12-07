@@ -27,6 +27,7 @@ from butlers.core.approvals_policy import (
     approval_push_deliver_at,
     get_approvals_policy_quiet_hours,
 )
+from butlers.core.goal_lineage import current_lineage, taint_stamp
 from butlers.modules.approvals.external_proposals import (
     EXTERNAL_PROPOSAL_TOOL,
     EXTERNAL_PROPOSAL_TTL,
@@ -40,6 +41,44 @@ from butlers.modules.approvals.rollout import read_approval_delivery_rollout
 
 AdmissionMode = Literal["single", "cohort_anchor", "collapsed"]
 _ORIGIN_RE = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")
+
+
+@dataclass(frozen=True, slots=True)
+class ParkingLineage:
+    """Lineage captured from the parking call for a non-goal pending action (RFC 0038 D7)."""
+
+    exposed: bool
+    origin: str | None
+    taint_goal_id: uuid.UUID | None
+    taint_invocation_id: uuid.UUID | None
+
+
+def _capture_parking_lineage() -> ParkingLineage | None:
+    """Capture exposure, origin and D6 taint anchor from the parking call's lineage.
+
+    Returns ``None`` when the parking call has neither a verified lineage nor a
+    carried D6 taint source; those rows keep NULL columns and fail closed as
+    exposed on ``approved_replay``.
+    """
+    lineage = current_lineage()
+    taint_goal, taint_inv = taint_stamp()
+    has_taint = taint_goal is not None and taint_inv is not None
+    taint_pair = (taint_goal, taint_inv) if has_taint else (None, None)
+    if lineage is not None:
+        return ParkingLineage(
+            exposed=bool(lineage.exposed) or has_taint,
+            origin=lineage.origin,
+            taint_goal_id=taint_pair[0],
+            taint_invocation_id=taint_pair[1],
+        )
+    if has_taint:
+        return ParkingLineage(
+            exposed=True,
+            origin=None,
+            taint_goal_id=taint_pair[0],
+            taint_invocation_id=taint_pair[1],
+        )
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,15 +244,42 @@ async def _insert_pending_action(
     request: ParkRequest,
     *,
     origin: str | None = None,
+    parking_lineage: ParkingLineage | None = None,
 ) -> None:
+    if parking_lineage is None:
+        await connection.execute(
+            """
+            INSERT INTO pending_actions (
+                id, tool_name, tool_args, agent_summary, session_id, status, origin,
+                requested_at, expires_at, why, evidence, blast_radius, reversibility,
+                deduplication_key
+            ) VALUES ($1, $2, $3, $4, $5, 'pending', $6,
+                      $7, $8, $9, $10, $11, $12, $13)
+            """,
+            request.action_id,
+            request.tool_name,
+            request.tool_args,
+            request.agent_summary,
+            request.session_id,
+            origin,
+            request.requested_at,
+            request.expires_at,
+            request.why,
+            list(request.evidence),
+            request.blast_radius,
+            request.reversibility,
+            request.deduplication_key,
+        )
+        return
     await connection.execute(
         """
         INSERT INTO pending_actions (
             id, tool_name, tool_args, agent_summary, session_id, status, origin,
             requested_at, expires_at, why, evidence, blast_radius, reversibility,
-            deduplication_key
+            deduplication_key, park_exposed, park_origin, park_taint_goal_id,
+            park_taint_invocation_id
         ) VALUES ($1, $2, $3, $4, $5, 'pending', $6,
-                  $7, $8, $9, $10, $11, $12, $13)
+                  $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
         """,
         request.action_id,
         request.tool_name,
@@ -228,6 +294,10 @@ async def _insert_pending_action(
         request.blast_radius,
         request.reversibility,
         request.deduplication_key,
+        parking_lineage.exposed,
+        parking_lineage.origin,
+        parking_lineage.taint_goal_id,
+        parking_lineage.taint_invocation_id,
     )
 
 
@@ -236,6 +306,7 @@ async def _park_without_delivery(
     request: ParkRequest,
     *,
     origin: str | None = None,
+    parking_lineage: ParkingLineage | None = None,
 ) -> ParkAdmission:
     """Preserve pending-action behavior without any notification writer before cutover."""
     await connection.execute(
@@ -248,7 +319,9 @@ async def _park_without_delivery(
     )
     if existing is not None:
         return existing
-    await _insert_pending_action(connection, request, origin=origin)
+    await _insert_pending_action(
+        connection, request, origin=origin, parking_lineage=parking_lineage
+    )
     return ParkAdmission(
         action_id=request.action_id,
         intent_id=None,
@@ -340,7 +413,12 @@ async def _ensure_cohort_presentation(
     )
 
 
-async def _admit(connection: Any, request: ParkRequest) -> ParkAdmission:
+async def _admit(
+    connection: Any,
+    request: ParkRequest,
+    *,
+    parking_lineage: ParkingLineage | None = None,
+) -> ParkAdmission:
     await connection.execute(
         "SELECT pg_advisory_xact_lock(hashtext('approval-delivery:' || current_schema()))"
     )
@@ -395,7 +473,7 @@ async def _admit(connection: Any, request: ParkRequest) -> ParkAdmission:
     else:
         mode = "cohort_anchor"
 
-    await _insert_pending_action(connection, request)
+    await _insert_pending_action(connection, request, parking_lineage=parking_lineage)
     intent_id = uuid.uuid4()
     action_key = f"approval:{owning_schema}:{request.action_id}"
     await connection.execute(
@@ -500,7 +578,11 @@ async def _admit(connection: Any, request: ParkRequest) -> ParkAdmission:
 
 
 async def _admit_prepared(
-    connection: Any, request: ParkRequest, *, origin: str | None = "prepared"
+    connection: Any,
+    request: ParkRequest,
+    *,
+    origin: str | None = "prepared",
+    parking_lineage: ParkingLineage | None = None,
 ) -> ParkAdmission:
     """Atomically represent one never-pushed action without scheduling delivery."""
     await connection.execute(
@@ -516,7 +598,9 @@ async def _admit_prepared(
 
     database_now = await connection.fetchval("SELECT clock_timestamp()")
     owning_schema = await connection.fetchval("SELECT current_schema()")
-    await _insert_pending_action(connection, request, origin=origin)
+    await _insert_pending_action(
+        connection, request, origin=origin, parking_lineage=parking_lineage
+    )
     intent_id = uuid.uuid4()
     action_key = f"approval:{owning_schema}:{request.action_id}"
     await connection.execute(
@@ -573,6 +657,7 @@ async def park_pending_action(
     origin_butler: str | None,
     approval_push_runtime: ApprovalPushRuntime | None = None,
     deduplication_key: str | None = None,
+    _record_parking_lineage: bool = True,
 ) -> ParkAdmission:
     """Park one action through the server-held additive rollout boundary.
 
@@ -581,6 +666,7 @@ async def park_pending_action(
     dispatches through the read-only legacy emission path.
     """
     del approval_push_runtime
+    parking_lineage = _capture_parking_lineage() if _record_parking_lineage else None
     request = ParkRequest(
         action_id=action_id,
         tool_name=tool_name,
@@ -601,8 +687,10 @@ async def park_pending_action(
         async with connection.transaction():
             rollout = await read_approval_delivery_rollout(connection, lock=True)
             if rollout.admission_enabled:
-                return await _admit(connection, request)
-            return await _park_without_delivery(connection, request)
+                return await _admit(connection, request, parking_lineage=parking_lineage)
+            return await _park_without_delivery(
+                connection, request, parking_lineage=parking_lineage
+            )
 
 
 async def park_prepared_action(
@@ -622,6 +710,7 @@ async def park_prepared_action(
     deduplication_key: str,
 ) -> ParkAdmission:
     """Park one digest-only action through the shared durable admission boundary."""
+    parking_lineage = _capture_parking_lineage()
     request = ParkRequest(
         action_id=action_id,
         tool_name=tool_name,
@@ -641,8 +730,10 @@ async def park_prepared_action(
         async with connection.transaction():
             rollout = await read_approval_delivery_rollout(connection, lock=True)
             if rollout.admission_enabled:
-                return await _admit_prepared(connection, request)
-            return await _park_without_delivery(connection, request, origin="prepared")
+                return await _admit_prepared(connection, request, parking_lineage=parking_lineage)
+            return await _park_without_delivery(
+                connection, request, origin="prepared", parking_lineage=parking_lineage
+            )
 
 
 async def park_external_proposal(
@@ -672,6 +763,7 @@ async def park_external_proposal(
     existing action as a duplicate and writes nothing.
     """
     validate_external_tool_args(action_id, tool_args)
+    parking_lineage = _capture_parking_lineage()
     deduplication_key = external_proposal_key(proposal_id)
     agent_summary, why = external_proposal_texts(tool_args)
     evidence = external_proposal_evidence(client_label, evidence_url)
@@ -708,14 +800,17 @@ async def park_external_proposal(
                     raise RuntimeError("external proposal duplicate vanished under its lock")
                 return existing
             if rollout.admission_enabled:
-                return await _admit_prepared(conn, request, origin=None)
-            return await _park_without_delivery(conn, request)
+                return await _admit_prepared(
+                    conn, request, origin=None, parking_lineage=parking_lineage
+                )
+            return await _park_without_delivery(conn, request, parking_lineage=parking_lineage)
 
 
 __all__ = [
     "AdmissionMode",
     "ParkAdmission",
     "ParkRequest",
+    "ParkingLineage",
     "park_external_proposal",
     "park_pending_action",
     "park_prepared_action",

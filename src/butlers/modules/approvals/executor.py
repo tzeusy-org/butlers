@@ -19,12 +19,19 @@ import logging
 import uuid
 import weakref
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from butlers.core.audit_transaction import AuditTransactionError, audit_transaction
+from butlers.core.goal_lineage import (
+    VerifiedLineage,
+    current_lineage,
+    enforcement_enabled,
+    in_verified_task,
+    lineage_scope,
+)
 from butlers.modules.approvals.delivery_failure import (
     DELIVERY_REJECTED_STATUS,
     SendFailure,
@@ -42,6 +49,11 @@ from butlers.modules.approvals.execution_context import (
 )
 from butlers.modules.approvals.goal_fence import goal_effect_refusal, is_goal_effect
 from butlers.modules.approvals.models import ActionStatus
+from butlers.modules.approvals.replay_lineage import (
+    APPROVED_REPLAY_REFUSED,
+    ApprovedReplayRefused,
+    build_approved_replay_lineage,
+)
 from butlers.modules.calendar_approval import (
     CALENDAR_APPROVAL_TOOLS,
     retire_legacy_calendar_approval_args,
@@ -215,6 +227,7 @@ async def execute_approved_action(
     approval_rule_id: uuid.UUID | None = None,
     decision_memory_writer: DecisionMemoryWriter | None = None,
     origin_butler: str | None = None,
+    capability_name: str | None = None,
 ) -> ExecutionResult:
     """Execute an approved action and persist the result.
 
@@ -270,7 +283,14 @@ async def execute_approved_action(
             async with _approval_write_transaction(pool) as write_target:
                 existing_row = await write_target.fetchrow(
                     "SELECT status, execution_result, session_id, decided_by, origin, "
-                    "tool_name, tool_args, goal_id "
+                    "tool_name, tool_args, goal_id, approval_rule_id, "
+                    "(to_jsonb(pending_actions) ->> 'goal_origin') AS goal_origin, "
+                    "(to_jsonb(pending_actions) ->> 'park_exposed')::boolean AS park_exposed, "
+                    "(to_jsonb(pending_actions) ->> 'park_origin') AS park_origin, "
+                    "(to_jsonb(pending_actions) ->> 'park_taint_goal_id')::uuid "
+                    "AS park_taint_goal_id, "
+                    "(to_jsonb(pending_actions) ->> 'park_taint_invocation_id')::uuid "
+                    "AS park_taint_invocation_id "
                     "FROM pending_actions WHERE id = $1 FOR UPDATE",
                     action_id,
                 )
@@ -304,6 +324,49 @@ async def execute_approved_action(
                             f"Action {action_id} is not executable from status '{existing_status}'"
                         ),
                     )
+
+                if existing_row.get("execution_result") is not None:
+                    return ExecutionResult(
+                        success=False,
+                        error=(
+                            f"Action {action_id} already has an execution result and "
+                            "is not pending execution"
+                        ),
+                        code=APPROVED_REPLAY_REFUSED,
+                    )
+
+                effective_capability = capability_name or tool_name
+                replay_lineage: VerifiedLineage | None = None
+                if enforcement_enabled():
+                    outer_lineage = current_lineage()
+                    if outer_lineage is not None:
+                        if (
+                            outer_lineage.capability != effective_capability
+                            or not in_verified_task()
+                        ):
+                            return ExecutionResult(
+                                success=False,
+                                error=(
+                                    f"Action {action_id} cannot replay under an unrelated "
+                                    "verified lineage"
+                                ),
+                                code=APPROVED_REPLAY_REFUSED,
+                            )
+                    else:
+                        try:
+                            replay_lineage = build_approved_replay_lineage(
+                                existing_row,
+                                action_id=action_id,
+                                tool_name=tool_name,
+                                tool_args=tool_args,
+                                capability_name=effective_capability,
+                            )
+                        except ApprovedReplayRefused as exc:
+                            return ExecutionResult(
+                                success=False,
+                                error=str(exc),
+                                code=exc.code,
+                            )
 
                 dispatch_args = tool_args
                 context_args = tool_args
@@ -364,10 +427,16 @@ async def execute_approved_action(
                         authorized_task=authorized_task,
                     )
                     context_token = set_approval_execution_context(execution_context)
+                    lineage_ctx = (
+                        lineage_scope(replay_lineage)
+                        if replay_lineage is not None
+                        else nullcontext()
+                    )
                     try:
-                        raw_result = tool_fn(**dispatch_args)
-                        if inspect.isawaitable(raw_result):
-                            raw_result = await raw_result
+                        with lineage_ctx:
+                            raw_result = tool_fn(**dispatch_args)
+                            if inspect.isawaitable(raw_result):
+                                raw_result = await raw_result
                     finally:
                         reset_approval_execution_context(context_token)
                     outcome_unknown = send_outcome_unknown(raw_result)

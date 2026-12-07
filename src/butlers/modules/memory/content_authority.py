@@ -24,7 +24,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from butlers.core.goal_lineage import current_lineage
+from butlers.core.goal_lineage import APPROVED_REPLAY_ORIGIN, current_lineage
 from butlers.core.owner import fetch_owner_entity_id
 from butlers.core.tool_call_capture import (
     current_runtime_session_locator_is_unbound,
@@ -231,7 +231,7 @@ async def resolve_content_authority(
     """
     lineage = current_lineage()
     if lineage is not None:
-        if lineage.exposed or lineage.origin == "third_party":
+        if lineage.exposed or lineage.origin in ("third_party", APPROVED_REPLAY_ORIGIN):
             return ContentAuthority(THIRD_PARTY)
         if lineage.origin == "owner":
             return ContentAuthority(OWNER, await fetch_owner_entity_id(pool))

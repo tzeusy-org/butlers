@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import re
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -32,6 +33,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from butlers.core.capability_json import arguments_digest
+
+#: Principal and fixed non-owner origin for in-process replay of owner-decided
+#: non-goal pending actions (RFC 0038 D7, owner decision bu-m1u7zy.22).
+APPROVED_REPLAY_PRINCIPAL = "approved_replay"
+APPROVED_REPLAY_ORIGIN = "approved_replay"
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 #: Refusal returned by the core tool wrapper when enforcement finds no lineage.
 UNVERIFIED_CALL_REFUSAL = {
@@ -60,11 +67,15 @@ _carried: contextvars.ContextVar[CarriedSource | None] = contextvars.ContextVar(
 class VerifiedLineage:
     """The verified D7 assertion fields for one call.
 
-    ``principal`` is ``goal`` for a broker-forwarded goal call, which always
-    names its goal and invocation, or ``dashboard`` for the owner acting
-    directly through the authenticated dashboard: origin ``owner``, depth 0,
-    unexposed, with no goal, invocation, effect or approval. Nothing else can
-    be built, so a consumer never sees a goal call without its goal.
+    ``principal`` is ``goal`` for a broker-forwarded goal call (always naming
+    its goal and invocation), ``dashboard`` for the owner acting directly
+    through the authenticated dashboard (origin ``owner``, depth 0, unexposed,
+    no goal, invocation, effect or approval), or ``approved_replay`` for an
+    in-process domain replay of an owner-decided, still-pending-execution,
+    non-goal approval row (fixed non-owner origin ``approved_replay``, depth 0,
+    no goal, invocation or effect, ``approval_ref`` equal to the action UUID,
+    exact-task bound, and optional D6 taint anchor carried from the parking
+    call). Wire assertions accept only ``goal`` and ``dashboard``.
     """
 
     goal_id: uuid.UUID | None
@@ -86,13 +97,21 @@ class VerifiedLineage:
     # arguments of this very call before any coercion. A consumer inside the call's own
     # handler may rely on that match instead of re-deriving a digest from coerced kwargs.
     wire_verified: bool = False
+    # D6 taint anchor carried from the parking call on an ``approved_replay`` lineage.
+    # Both UUIDs set (only under exposure) or both None; always None on other principals.
+    taint_goal_id: uuid.UUID | None = None
+    taint_invocation_id: uuid.UUID | None = None
 
     def __post_init__(self) -> None:
         if self.principal == "goal":
             if self.goal_id is None or self.invocation_id is None:
                 raise ValueError("a goal lineage names its goal and invocation")
+            if self.origin == APPROVED_REPLAY_ORIGIN:
+                raise ValueError("a goal lineage cannot carry approved_replay origin")
             if self.conditional is not None and self.approval_ref is not None:
                 raise ValueError("an approved call is never conditional")
+            if self.taint_goal_id is not None or self.taint_invocation_id is not None:
+                raise ValueError("a goal lineage uses goal_id/invocation_id for taint")
         elif self.principal == "dashboard":
             if (
                 self.conditional is not None
@@ -103,8 +122,49 @@ class VerifiedLineage:
                 or self.invocation_id is not None
                 or self.effect_id is not None
                 or self.approval_ref is not None
+                or self.taint_goal_id is not None
+                or self.taint_invocation_id is not None
             ):
                 raise ValueError("a dashboard lineage is the owner acting directly, with no goal")
+        elif self.principal == APPROVED_REPLAY_PRINCIPAL:
+            if (
+                self.origin != APPROVED_REPLAY_ORIGIN
+                or self.depth != 0
+                or type(self.exposed) is not bool
+                or self.goal_id is not None
+                or self.invocation_id is not None
+                or self.effect_id is not None
+                or self.conditional is not None
+                or self.wire_verified is not False
+                or not isinstance(self.capability, str)
+                or not self.capability
+                or not isinstance(self.args_digest, str)
+                or not _HEX64_RE.fullmatch(self.args_digest)
+            ):
+                raise ValueError("invalid approved_replay lineage shape")
+            try:
+                if (
+                    not isinstance(self.approval_ref, str)
+                    or str(uuid.UUID(self.approval_ref)) != self.approval_ref
+                ):
+                    raise ValueError("approval_ref must be a canonical UUID")
+            except ValueError as exc:
+                raise ValueError(
+                    "approved_replay lineage requires a canonical action UUID"
+                ) from exc
+            taint_set = (
+                self.taint_goal_id is not None,
+                self.taint_invocation_id is not None,
+            )
+            if taint_set == (True, True):
+                if (
+                    not isinstance(self.taint_goal_id, uuid.UUID)
+                    or not isinstance(self.taint_invocation_id, uuid.UUID)
+                    or self.exposed is not True
+                ):
+                    raise ValueError("approved_replay taint anchor requires UUID pair and exposure")
+            elif taint_set != (False, False):
+                raise ValueError("approved_replay taint anchor must set both UUIDs or neither")
         else:
             raise ValueError("unknown lineage principal")
 
@@ -112,6 +172,8 @@ class VerifiedLineage:
     def from_payload(
         cls, payload: dict[str, Any], *, wire_verified: bool = False
     ) -> VerifiedLineage:
+        if payload.get("principal") == APPROVED_REPLAY_PRINCIPAL:
+            raise ValueError("approved_replay is never accepted from a wire assertion")
         effect = payload.get("effect_id")
         goal, invocation = payload["goal_id"], payload["invocation_id"]
         return cls(
@@ -141,7 +203,12 @@ class VerifiedLineage:
             return False
 
     def approves(self, tool_name: str, tool_args: dict[str, Any] | None) -> bool:
-        """True when the verified ``approval_ref`` covers this exact call.
+        """True when a broker-verified goal ``approval_ref`` covers this exact call.
+
+        Only ``goal`` lineages carry broker-verified goal approvals. An
+        ``approved_replay`` lineage is a non-goal replay whose executor binds
+        ``ApprovalExecutionContext`` separately; returning False here keeps
+        domain goal-claim branches strictly broker-only.
 
         A wire-verified lineage was matched against the raw wire arguments by the
         domain verifier, before any coercion or default filling, so for its own
@@ -157,7 +224,7 @@ class VerifiedLineage:
         the gate (calendar) relies on the broker's single dispatch (``begin_approved``)
         and on its handler comparing the stored action by ``goal_stored_args_match``.
         """
-        if self.approval_ref is None or tool_args is None:
+        if self.principal != "goal" or self.approval_ref is None or tool_args is None:
             return False
         if self.wire_verified:
             return tool_name == self.capability
@@ -209,7 +276,8 @@ def approving_lineage(
     return lineage if _in_verified_task() else None
 
 
-def _in_verified_task() -> bool:
+def in_verified_task() -> bool:
+    """True when the current asyncio task is the one the bound lineage was verified in."""
     try:
         task = asyncio.current_task()
     except RuntimeError:
@@ -217,18 +285,29 @@ def _in_verified_task() -> bool:
     return task is not None and task is _verified_task.get()
 
 
+_in_verified_task = in_verified_task
+
+
 @contextmanager
 def lineage_scope(lineage: VerifiedLineage | None) -> Iterator[None]:
-    """Bind ``lineage`` (or explicitly none) for the duration of one call."""
+    """Bind ``lineage`` (or explicitly none) for the duration of one call.
+
+    Binding a non-null lineage clears any enclosing service-plane marker for
+    the duration of the scope so a replayed handler cannot borrow the outer
+    service tool's exemption.
+    """
     try:
         task = asyncio.current_task()
     except RuntimeError:
         task = None
     token = _current.set(lineage)
     task_token = _verified_task.set(task if lineage is not None else None)
+    service_token = _service_plane.set(None) if lineage is not None else None
     try:
         yield
     finally:
+        if service_token is not None:
+            _service_plane.reset(service_token)
         _verified_task.reset(task_token)
         _current.reset(token)
 
@@ -275,6 +354,8 @@ def unverified_call_refusal(tool_name: str) -> dict[str, Any] | None:
             return None
     lineage = _current.get()
     if lineage is not None and lineage.capability == tool_name:
+        if lineage.principal == APPROVED_REPLAY_PRINCIPAL and not _in_verified_task():
+            return dict(UNVERIFIED_CALL_REFUSAL)
         return None
     return dict(UNVERIFIED_CALL_REFUSAL)
 
@@ -283,14 +364,29 @@ def taint_stamp() -> tuple[uuid.UUID | None, uuid.UUID | None]:
     """``(taint_goal_id, taint_invocation_id)`` for a write.
 
     Set under exposure, or when the write carries forward a stamped row's text.
+    An ``approved_replay`` lineage carries the parking call's taint anchor when
+    one was recorded; an unrecorded exposed replay falls through to any carried
+    source or ``(None, None)`` while still landing as ``third_party``.
     """
     lineage = _current.get()
     if lineage is not None and lineage.exposed:
-        return lineage.goal_id, lineage.invocation_id
+        if lineage.principal == APPROVED_REPLAY_PRINCIPAL:
+            if lineage.taint_goal_id is not None and lineage.taint_invocation_id is not None:
+                return lineage.taint_goal_id, lineage.taint_invocation_id
+        else:
+            return lineage.goal_id, lineage.invocation_id
     carried = _carried.get()
     if carried is not None:
         return carried.goal_id, carried.invocation_id
     return None, None
+
+
+def is_exposed_lineage() -> bool:
+    """True when the running call is exposed, even without a goal taint pointer."""
+    lineage = _current.get()
+    if lineage is not None and lineage.exposed:
+        return True
+    return taint_stamp()[0] is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -405,13 +501,21 @@ class ExposedOwnerAuthorityError(PermissionError):
 
 
 def refuse_owner_authority_under_exposure(authority: str | None) -> None:
-    """Exposed content never wears owner authority (D6)."""
+    """Exposed content and approved_replay never wear owner authority (D6/D7)."""
     lineage = _current.get()
-    if lineage is not None and lineage.exposed and authority in {"owner", "owner_device"}:
-        raise ExposedOwnerAuthorityError("owner authority is refused under an exposed goal")
+    if (
+        lineage is not None
+        and (lineage.exposed or lineage.origin == APPROVED_REPLAY_ORIGIN)
+        and authority in {"owner", "owner_device"}
+    ):
+        raise ExposedOwnerAuthorityError(
+            "owner authority is refused under an exposed or approved_replay lineage"
+        )
 
 
 __all__ = [
+    "APPROVED_REPLAY_ORIGIN",
+    "APPROVED_REPLAY_PRINCIPAL",
     "ExposedOwnerAuthorityError",
     "UNVERIFIED_CALL_REFUSAL",
     "VerifiedLineage",
@@ -420,6 +524,8 @@ __all__ = [
     "current_lineage",
     "enforcement_enabled",
     "event_lineage",
+    "in_verified_task",
+    "is_exposed_lineage",
     "lineage_scope",
     "refuse_owner_authority_under_exposure",
     "service_plane_scope",

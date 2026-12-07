@@ -196,6 +196,7 @@ async def park_goal_effect(
             expires_at=now + _PARK_LIFETIME,
             origin_butler=origin_butler,
             deduplication_key=f"goal-effect:{lineage.effect_id}",
+            _record_parking_lineage=False,
         )
         await _set_lineage(connection, lineage, rule_possible, audience)
     return GoalParkOutcome(lineage.effect_id)
