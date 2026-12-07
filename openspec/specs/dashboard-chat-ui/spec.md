@@ -109,7 +109,7 @@ Recently-updated Switchboard conversations SHALL be reachable through the comman
 Within the chat panel, a conversation list SHALL allow switching between threads or starting new ones. Existing conversations SHALL expose rename and reversible archive or unarchive actions through the list and the shared conversation header, using the existing owner-authenticated metadata PATCH contract. Actions SHALL preserve the selected conversation, its unsent draft identity, message history, and independent turn controls, while rendering optimistic metadata with truthful failure recovery and keyboard or command-palette access.
 
 ID: REQ-dashboard-chat-ui-017
-Source: about/heart-and-soul/vision.md § What Success Looks Like; dashboard-conversations § Conversation Lifecycle Management and Continue Conversation; dashboard-design-language § Interaction Affordances and Viewport and Modality Contract; this change design.md Decisions 1-8
+Source: about/heart-and-soul/vision.md § What Success Looks Like; dashboard-conversations § Conversation Lifecycle Management and Continue Conversation; dashboard-design-language § Interaction Affordances and Viewport and Modality Contract; about/heart-and-soul/development.md § Spec Before Code; persist-safe-dashboard-unsent-drafts (adopted draft lifecycle); bu-0ynlk.19 (owner adoption); design.md Decisions 1-8 of the deleted change specify-conversation-rename-and-archive (git history)
 Scope: v1-mandatory
 
 #### Scenario: Conversation list renders
