@@ -1234,6 +1234,12 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         "the mode_loosen dashboard step-up; qualified SQL allocated to "
         "perception/mode_overlay.py (bu-dhloi1.21)"
     ),
+    ("src/butlers/capability_broker/ledger.py", "switchboard.wait_envelopes"): (
+        "sanctioned:RFC-0038: D7/S2.1 the lead's goal.inbox read names the effect a timer wait "
+        "rode on when the owner rejected it (rejected_effect_id, an id only), from the "
+        "Switchboard-owned wait envelope (sw_063); qualified SQL allocated to "
+        "capability_broker/ledger.py (bu-dhloi1.305)"
+    ),
     ("src/butlers/perception/mode_entries.py", "switchboard.owner_mode_entries"): (
         "sanctioned:RFC-0038: S3.1 owner mode entries and exits (sw_077, bu-u33sb7) live in "
         "the Switchboard-owned entries beside the mode overlay, written in the same "
@@ -1257,8 +1263,10 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
     **{
         ("src/butlers/capability_broker/owner_decisions.py", f"switchboard.{relation}"): (
             "sanctioned:RFC-0038: D11-D13/M7 owner decision receipts and the decision-set "
-            "resolver (sw_073) over the Switchboard-owned goal ledger; qualified SQL allocated "
-            "to capability_broker/owner_decisions.py (bu-4c7nvp.1.3)"
+            "resolver (sw_073) over the Switchboard-owned goal ledger, including the timer wait "
+            "an approved or rejected effect carries (wait_envelopes, wake_intents; "
+            "bu-dhloi1.305); qualified SQL allocated to capability_broker/owner_decisions.py "
+            "(bu-4c7nvp.1.3)"
         )
         for relation in (
             "decision_set_versions",
@@ -1267,6 +1275,8 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
             "goals",
             "owner_decision_items",
             "owner_decisions",
+            "wait_envelopes",
+            "wake_intents",
         )
     },
     **{
