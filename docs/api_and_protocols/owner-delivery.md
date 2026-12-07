@@ -251,9 +251,10 @@ Rows from before core_357 read as routine.
 ## Mode holds and owner law
 
 `owner_delivery_holds` (bu-dhloi1.22.1) lets owner modes and the owner law **hold** a subject and
-never raise its urgency. It is dark twice: behind the owner-delivery rollout flag and behind
-`perception.flags.OWNER_DELIVERY_MODE_HOLDS_LIVE`, which also keeps the owner-law receipt
-unrecorded.
+never raise its urgency. A single card's holds are gated only by the code flag
+`perception.flags.OWNER_DELIVERY_MODE_HOLDS_LIVE` (which also keeps the owner-law receipt
+unrecorded), no longer implicitly by the owner-delivery rollout flag; a digest's hold still
+reads the rollout flag too.
 
 - **Mode holds.** `prepare_owner_delivery` reads the `owner.mode` projection as the owner reader
   (`SET LOCAL ROLE` in a savepoint, restored before the overlay is read) and each active mode's
@@ -322,7 +323,7 @@ it per call and does nothing while it is off:
   off, the dossier carries none and the dashboard decides on its displayed-call routes);
 - digest-card holds under an owner mode, decision-set cards, and the goal-ledger, owner-failure
   and owner-recovery cards;
-- `owner_delivery_bridge.bridge_existing` and `present_on_dashboard`.
+- `owner_delivery_bridge.present_on_dashboard` (`bridge_existing` does not read the flag).
 
 - tokens already minted stay redeemable after the flag is turned off, so live `od1` cards
   are not stranded. Their decisions still run through `transition_pending_action` with the same
