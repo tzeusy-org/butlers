@@ -295,8 +295,8 @@ Not built (follow-ups): the owner's door to replace a dead address.
 ## Owner-chat commitment candidates
 
 Promises the owner makes in their own one-to-one WhatsApp and Telegram chats become
-**candidates**, which the owner answers on a signed confirm card (bu-jv1moa.11; canonical spec
-`openspec/specs/commitment-lifecycle/spec.md`, REQ-commitment-lifecycle-011 to -017). A candidate is
+**candidates**, which the owner answers on a signed confirm card (bu-jv1moa.11; openspec change
+`add-owner-chat-commitment-candidates`, REQ-commitment-lifecycle-011 to -017). A candidate is
 not a commitment. Only the owner's Track tap creates one. The routed extraction path
 (REQ-commitment-lifecycle-007) is unchanged.
 
