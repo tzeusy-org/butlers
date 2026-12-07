@@ -22,11 +22,15 @@ Each specialist butler's briefing contribution SHALL be a JSON object conforming
 - **THEN** the aggregation layer SHALL treat it as malformed and skip it with a warning log
 
 ### Requirement: Contribution State Key Convention
-Each specialist butler SHALL write its daily briefing contribution to its state store under the key `briefing/daily/<YYYY-MM-DD>` where the date is the current date in SGT (UTC+8) at the time of job execution.
+
+ID: REQ-cross-butler-briefing-contribution-002
+Source: bu-5ii4gj.5.1 (run 26 move 5)
+Scope: v1-mandatory
+Each specialist butler SHALL write its daily briefing contribution to its state store under the key `briefing/daily/<YYYY-MM-DD>` where the date is the current date in the owner's configured timezone (falling back to SGT (UTC+8) when none is usable) at the time of job execution.
 
 #### Scenario: Key written on normal execution
 - **WHEN** the `daily_briefing_contribution` job runs
-- **THEN** the contribution JSON is written to the butler's state store under key `briefing/daily/<today-SGT>`
+- **THEN** the contribution JSON is written to the butler's state store under key `briefing/daily/<today-in-owner-zone>`
 
 #### Scenario: Key overwrites stale entry
 - **WHEN** the job runs and a contribution for today's date already exists
@@ -44,9 +48,13 @@ Each specialist butler's `daily_briefing_contribution` job SHALL delete contribu
 - **THEN** the cleanup step completes without error (no-op)
 
 ### Requirement: Health Butler Contribution
+
+ID: REQ-cross-butler-briefing-contribution-003
+Source: bu-5ii4gj.5.1 (run 26 move 5)
+Scope: v1-mandatory
 The Health butler's `daily_briefing_contribution` job SHALL query its own `facts` rows (scope `health`) to extract: today's missed doses, today's doses due later, the number of non-skipped doses taken today, and the latest weight measurement from the window running from 7 days before owner-local midnight up to now.
 
-"Today" and the current time SHALL be taken in the owner's configured timezone (the shared `settings.general` timezone), falling back to SGT (UTC+8) only when the owner has no usable timezone configured. The day window runs from owner-local midnight to the next owner-local midnight, and the missed / due-later split uses the owner-local current time. The contribution key and envelope `date` remain the fleet-wide SGT briefing date.
+"Today" and the current time SHALL be taken in the owner's configured timezone (the shared `settings.general` timezone), falling back to SGT (UTC+8) only when the owner has no usable timezone configured. The day window runs from owner-local midnight to the next owner-local midnight, and the missed / due-later split uses the owner-local current time. The contribution key and envelope `date` are the same owner-zone date, so every contributor and the aggregation job key a day identically.
 
 A dose is **missed** when its scheduled time today has already passed (at or before now, to the minute) in owner-local time and no non-skipped dose has been logged to cover it; a dose is **due later today** when its scheduled time is still ahead in owner-local time. A medication's scheduled doses come from its `frequency` and `schedule`: as-needed medications and frequencies whose phase cannot be derived never produce a missed or due-later dose, a weekly medication counts only on a weekday named in its schedule (with no time, it is due later until 21:00 owner-local on that weekday, then missed while untaken), and a daily-type dose with no derivable time is due later until 21:00 owner-local, then counts as missed while untaken. Logged non-skipped doses cover the earliest due doses first. A medication with no dose logged since midnight is therefore NOT automatically missed.
 

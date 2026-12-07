@@ -30,7 +30,11 @@ This view is a sanctioned exception to schema isolation (RFC 0006). Constraints:
 - **AND** if they do not match, the contribution is treated as malformed and skipped with a warning log
 
 ### Requirement: Aggregation Job
-The General butler SHALL have a `collect_briefing_contributions` deterministic job that reads all specialist contributions for today's date (SGT) via the `v_briefing_contributions` view, merges them into a combined payload, and writes the result to General's state store under key `briefing/combined/<YYYY-MM-DD>`.
+
+ID: REQ-cross-butler-briefing-aggregation-001
+Source: bu-5ii4gj.5.1 (run 26 move 5)
+Scope: v1-mandatory
+The General butler SHALL have a `collect_briefing_contributions` deterministic job that reads all specialist contributions for today's date in the owner's configured timezone (falling back to SGT) via the `v_briefing_contributions` view, merges them into a combined payload, and writes the result to General's state store under key `briefing/combined/<YYYY-MM-DD>`.
 
 #### Scenario: All specialists contributed
 - **WHEN** the aggregation job runs and all 7 specialist contributions exist for today
