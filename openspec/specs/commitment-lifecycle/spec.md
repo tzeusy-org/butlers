@@ -313,7 +313,9 @@ event id and the provider message id) and an untrusted-origin taint stamp. The s
 persist the message text, the matched sentence, or any other message content beyond the action
 description. A candidate is not a commitment and SHALL NOT be counted, surfaced or escalated as
 one. The reducer SHALL NOT admit a goal, invoke a model, or accept any owner, direction or
-counterparty field from model output.
+counterparty field from model output. The reducer is dark until the RFC 0038 switch installs the
+signed-confirm composition (bu-atc3xi): until then its job is registered without a schedule and
+SHALL read no span and create no candidate.
 
 ID: REQ-commitment-lifecycle-011
 Source: RFC 0026 §3, §4 and §8; RFC 0038 D2, D4 and D5; bu-4ap4ap release of bu-jv1moa.11 (run 20 move 11, slice S1)

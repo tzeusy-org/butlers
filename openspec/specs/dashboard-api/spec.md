@@ -2140,7 +2140,7 @@ answered debriefs.
 The Calendar workspace page SHALL render a Debrief card listing each pending debrief with its batch
 number, title, local time and attendees. The card SHALL be hidden when nothing is pending and SHALL
 show a degraded note when the read is unavailable. Replying from the card SHALL send
-`"<number>: <text>"` as an owner message to the Relationship butler through the existing pinned
+`"[debrief:<debrief_id>] <text>"` as an owner message to the Relationship butler through the existing pinned
 dashboard conversation endpoint (`POST /api/butlers/relationship/conversations`), SHALL keep the
 typed text and show an inline error on failure, and SHALL refetch the pending list on success. The
 card adds no route, classification or answer form: the `meeting-debrief` session skill records the
