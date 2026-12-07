@@ -162,8 +162,7 @@ this repository's latency or justifies weakening its full merge-group population
 
 ## Queue admission and developer lead time
 
-The [bounded admission experiment](ci-queue-admission.md) supplements this
-observer with complete enqueue/requeue/merge metadata and throughput. Its
-read-only plan does not change live settings. Run-created latency alone cannot
-establish the trial's end-to-end benefit, and observed job overlap does not
-certify an administrative runner quota.
+The bounded admission experiment was closed and retired without any ruleset
+change (`git show 7e43b28d4:docs/operations/ci-queue-admission.md`). Run-created
+latency alone cannot establish a queue-admission trial's end-to-end benefit, and
+observed job overlap does not certify an administrative runner quota.

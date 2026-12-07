@@ -13,28 +13,28 @@ Five-second fleet verification with earned calm: nothing fabricated, failure nev
 | 01 (audit) | 2026-07-03 | 14 | bu-86c4c | [2026-07-03-jarvis-audit.md](2026-07-03-jarvis-audit.md) |
 | 02 | 2026-07-04 | 15 | bu-qvnce | [2026-07-04-jarvis-pursuit.md](2026-07-04-jarvis-pursuit.md) |
 | 03 | 2026-07-10 | 15 | one epic per move (no umbrella) | [2026-07-10-jarvis-pursuit.md](2026-07-10-jarvis-pursuit.md) |
-| 04 | 2026-07-12 | 15 | bu-hmdqz | [2026-07-12-jarvis-pursuit.md](2026-07-12-jarvis-pursuit.md) |
+| 04 | 2026-07-12 | 15 | bu-hmdqz | `git show 7e43b28d4:docs/redesigns/2026-07-12-jarvis-pursuit.md` |
 | 05 | 2026-07-17 | 15 | bu-kqnum | `git show 7cfd3b301:docs/redesigns/2026-07-17-jarvis-pursuit.md` |
 | 06 | 2026-07-22 | 15 | bu-27dxl | `git show 7cfd3b301:docs/redesigns/2026-07-22-jarvis-pursuit.md` |
-| 07 | 2026-07-25 | 16 | bu-ep4ks | [2026-07-25-jarvis-pursuit.md](2026-07-25-jarvis-pursuit.md) |
-|: (talk-to-butlers) | 2026-07-28 | (see dossier) |: | [2026-07-28-talk-to-butlers-maturity-pursuit.md](2026-07-28-talk-to-butlers-maturity-pursuit.md) |
-| 08 | 2026-08-09 | 15 | bu-6jv4m | [2026-08-09-jarvis-pursuit.md](2026-08-09-jarvis-pursuit.md) |
-| 09 | 2026-09-01 | 15 | bu-7exe4 | [2026-09-01-jarvis-pursuit.md](2026-09-01-jarvis-pursuit.md) |
+| 07 | 2026-07-25 | 16 | bu-ep4ks | `git show 7e43b28d4:docs/redesigns/2026-07-25-jarvis-pursuit.md` |
+|: (talk-to-butlers) | 2026-07-28 | (see dossier) |: | `git show 7e43b28d4:docs/redesigns/2026-07-28-talk-to-butlers-maturity-pursuit.md` |
+| 08 | 2026-08-09 | 15 | bu-6jv4m | `git show 7e43b28d4:docs/redesigns/2026-08-09-jarvis-pursuit.md` |
+| 09 | 2026-09-01 | 15 | bu-7exe4 | `git show 7e43b28d4:docs/redesigns/2026-09-01-jarvis-pursuit.md` |
 | 10 (dashboard chat) | 2026-09-02 | 15 | bu-0ynlk | [2026-09-02-dashboard-chat-pursuit.md](2026-09-02-dashboard-chat-pursuit.md) |
-| 11 | 2026-09-03 | 15 | bu-8cdl1 | [2026-09-03-jarvis-pursuit.md](2026-09-03-jarvis-pursuit.md) |
+| 11 | 2026-09-03 | 15 | bu-8cdl1 | `git show 7e43b28d4:docs/redesigns/2026-09-03-jarvis-pursuit.md` |
 | 12 | 2026-09-05 | 15 | bu-2jtfw | [2026-09-05-jarvis-pursuit.md](2026-09-05-jarvis-pursuit.md) |
 | 13 | 2026-09-12 | 15 | bu-h40h2b | `git show 7cfd3b301:docs/redesigns/2026-09-12-jarvis-pursuit.md` |
 | 14 | 2026-09-22 | 4 | bu-p5umi2 | `git show 7cfd3b301:docs/redesigns/2026-09-22-jarvis-pursuit.md` |
 | 15 | 2026-10-03 | 15 | bu-q7vx1q | [2026-10-03-jarvis-pursuit.md](2026-10-03-jarvis-pursuit.md) |
 | 16 | 2026-10-06 | 15 | bu-s11n0s | `git show 7cfd3b301:docs/redesigns/2026-10-06-jarvis-pursuit.md` |
-| 17 (SDLC velocity) | 2026-10-06 | 15 | bu-ly3lv5 | [2026-10-06-sdlc-velocity-pursuit.md](2026-10-06-sdlc-velocity-pursuit.md) |
-| 18 (platform simplification) | 2026-10-13 | 15 | bu-dss7he | [2026-10-13-simplification-pursuit.md](2026-10-13-simplification-pursuit.md) |
+| 17 (SDLC velocity) | 2026-10-06 | 15 | bu-ly3lv5 | `git show 7e43b28d4:docs/redesigns/2026-10-06-sdlc-velocity-pursuit.md` |
+| 18 (platform simplification) | 2026-10-13 | 15 | bu-dss7he | `git show 7e43b28d4:docs/redesigns/2026-10-13-simplification-pursuit.md` |
 | 19 (QA remediation direction) | 2026-10-14 | 6 + reconciliation | bu-6a9xxw | [2026-10-14-qa-remediation-pursuit.md](2026-10-14-qa-remediation-pursuit.md) |
 | 20 (Dots superset) | 2026-10-15 | 15 | bu-jv1moa | [2026-10-15-dots-superset-pursuit.md](2026-10-15-dots-superset-pursuit.md) |
 | 21 (JARVIS architecture) | 2026-10-16 | 15 | bu-dhloi1 | [2026-10-16-jarvis-arch-pursuit.md](2026-10-16-jarvis-arch-pursuit.md) |
-| 22 (backlog optimization) | 2026-10-16 | 2 + reconciliation | bu-1mbyoa | [2026-10-16-backlog-pursuit.md](2026-10-16-backlog-pursuit.md) |
-| 23 (realtime outcomes) | 2026-10-28 | 3 + reconciliation | bu-okh0fw | [2026-10-28-jarvis-pursuit.md](2026-10-28-jarvis-pursuit.md) |
-| 24 (Chronicler regeneration) | 2026-11-21 | 15 | bu-uhbhzq | [2026-11-21-chronicler-pursuit.md](2026-11-21-chronicler-pursuit.md) |
+| 22 (backlog optimization) | 2026-10-16 | 2 + reconciliation | bu-1mbyoa | `git show 7e43b28d4:docs/redesigns/2026-10-16-backlog-pursuit.md` |
+| 23 (realtime outcomes) | 2026-10-28 | 3 + reconciliation | bu-okh0fw | `git show 7e43b28d4:docs/redesigns/2026-10-28-jarvis-pursuit.md` |
+| 24 (Chronicler regeneration) | 2026-11-21 | 15 | bu-uhbhzq | `git show 7e43b28d4:docs/redesigns/2026-11-21-chronicler-pursuit.md` |
 | 25 (QA self-healing) | 2026-11-21 | 15 | bu-ejow5p | [2026-11-21-qa-self-healing-pursuit.md](2026-11-21-qa-self-healing-pursuit.md) |
 | 26 (calendar ecosystem) | 2026-11-22 | 15 | bu-5ii4gj | [2026-11-22-calendar-pursuit.md](2026-11-22-calendar-pursuit.md) |
 | 27 (butler dev sandbox) | 2026-11-29 | 14 | bu-tpc8ho | [2026-11-29-butler-sandbox-pursuit.md](2026-11-29-butler-sandbox-pursuit.md) |
@@ -478,7 +478,7 @@ is claimed. Gate `bu-69cc1o` remains owner-held and releases specification work 
 
 Purchase aftercare, shipment feeds, general event/condition infrastructure, streaming and new
 latency lanes were prior art, not refiled. The detailed dispositions and source-confirmed
-surface snapshots are in [the dossier](2026-10-28-jarvis-pursuit.md). No tracked data JSON or
+surface snapshots are in `git show 7e43b28d4:docs/redesigns/2026-10-28-jarvis-pursuit.md`. No tracked data JSON or
 separately published artifact was created; complete structured Beads fields hold the packets.
 
 ### 24 (Chronicler regeneration) (2026-11-21) · epic bu-uhbhzq
@@ -505,7 +505,7 @@ remains owner-held.
 14. Owner-device evidence receiver: a push-based desktop sense that replaces the ActivityWatch pull (`bu-uhbhzq.14`).
 15. Chronicles shows coverage, lineage and replayability: a coverage calendar, a raw-evidence door, and a derivation stamp (`bu-uhbhzq.15`).
 
-Deferred by the fifteen-move cap and listed in [the dossier](2026-11-21-chronicler-pursuit.md):
+Deferred by the fifteen-move cap and listed in `git show 7e43b28d4:docs/redesigns/2026-11-21-chronicler-pursuit.md`:
 wearable full fidelity, place entities, co-presence, retrieval surfaces, Finance purchases as
 evidence, the Telegram consent split, phone senses and historical imports. The artifact report
 is private to the owner; complete structured Beads fields hold the packets.

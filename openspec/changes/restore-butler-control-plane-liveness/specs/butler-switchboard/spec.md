@@ -51,7 +51,7 @@ credential or public capability-call authority; split-host exposure requires a
 separate trust amendment.
 
 ID: REQ-butler-switchboard-004
-Source: RFC 0038 D1/D2/D7; generalist-lead-focused-delegation Service-Plane Relay; RFC 0003 Receiver-Derived Routing Eligibility; RFC 0007 Amendment 3; docs/plans/2026-09-23-reliability-beads-plan.md Q4
+Source: RFC 0038 D1/D2/D7; generalist-lead-focused-delegation Service-Plane Relay; RFC 0003 Receiver-Derived Routing Eligibility; RFC 0007 Amendment 3; the liveness control-plane reliability packet Q4
 Scope: v1-mandatory
 
 #### Scenario: Fixed-target preflight uses the production selection path

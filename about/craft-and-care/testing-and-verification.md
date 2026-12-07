@@ -244,16 +244,17 @@ the repo notes first.
 Required and nightly backend lanes use pytest-split with measured `.test_durations` values
 for balancing. Environment caches remain advisory: setup always runs frozen editable repair
 and verifies the current checkout's real venv/import. The computed-runner identity, phase and
-worker/tracer observations described in
-[CI shard overhead](../../docs/operations/ci-shard-overhead.md) are historical or belong to the
+worker/tracer observations of the retired computed-partition design
+(`git show 7e43b28d4:docs/operations/ci-shard-overhead.md`) are historical or belong to the
 retained manual watchdog diagnostic; they are not receipts from the current lane groups.
 Unavailable diagnostic observations remain UNKNOWN. Neither the balancing data nor those
 diagnostics establish the staged five-minute goal or replace the terminal hosted gate,
 original hard targets or ten-run observations.
 
-The [2026-10-15 ten-run historical cost baseline](../../docs/testing/ci-cost-baseline-2026-10-15.md)
-preserves exact main/run/attempt identities, job and step decompositions,
-selected populations and sanitized per-file costs. It separates source variants
+The 2026-10-15 ten-run historical cost baseline
+(`git show 7e43b28d4:docs/testing/ci-cost-baseline-2026-10-15.md`) preserved exact
+main/run/attempt identities, job and step decompositions, selected populations
+and sanitized per-file costs. It separated source variants
 and missing observations explicitly: covered pre-rollout costs are not current
 untraced latency, and two current-file samples do not establish a current p95.
 Neither the staged five-minute lanes nor the seven-minute required-context

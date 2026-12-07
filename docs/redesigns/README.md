@@ -46,8 +46,8 @@ Retired briefs (bodies recoverable from Git history at their original paths):
 `proactive-insight-engine` specs), and the `design-language.md` redirect stub (canonical:
 [dashboard-design-language](../../openspec/specs/dashboard-design-language/spec.md)).
 
-Two React mocks accompany the ingestion handoff and are cited by the active
-change `add-connector-oauth-scope-surface`:
+Two React mocks accompany the ingestion handoff and are cited by the archived change
+`add-connector-oauth-scope-surface` and the `connector-oauth-scope-surface` spec:
 [ingestion-connector-detail.jsx](ingestion-connector-detail.jsx),
 [ingestion-connectors-data.jsx](ingestion-connectors-data.jsx).
 
@@ -72,30 +72,30 @@ live in the [JARVIS pursuit skill, Phase 4](../../.claude/skills/butlers-develop
 | 27 (2026-11-29) | [2026-11-29-butler-sandbox-pursuit.md](2026-11-29-butler-sandbox-pursuit.md) — butler dev sandbox lens |
 | 26 (2026-11-22) | [2026-11-22-calendar-pursuit.md](2026-11-22-calendar-pursuit.md) — calendar ecosystem lens |
 | 25 (2026-11-21) | [2026-11-21-qa-self-healing-pursuit.md](2026-11-21-qa-self-healing-pursuit.md) — QA self-healing lens |
-| 24 (2026-11-21) | [2026-11-21-chronicler-pursuit.md](2026-11-21-chronicler-pursuit.md) — Chronicler ingestion, indexing and regenerability lens |
-| 23 (2026-10-28) | [2026-10-28-jarvis-pursuit.md](2026-10-28-jarvis-pursuit.md) — realtime integrated feature exploration |
-| 22 (2026-10-16) | [2026-10-16-backlog-pursuit.md](2026-10-16-backlog-pursuit.md) — backlog optimization and unblocking lens |
+| 24 (2026-11-21) | `git show 7e43b28d4:docs/redesigns/2026-11-21-chronicler-pursuit.md` — Chronicler ingestion, indexing and regenerability lens |
+| 23 (2026-10-28) | `git show 7e43b28d4:docs/redesigns/2026-10-28-jarvis-pursuit.md` — realtime integrated feature exploration |
+| 22 (2026-10-16) | `git show 7e43b28d4:docs/redesigns/2026-10-16-backlog-pursuit.md` — backlog optimization and unblocking lens |
 | 21 (2026-10-16) | [2026-10-16-jarvis-arch-pursuit.md](2026-10-16-jarvis-arch-pursuit.md) — JARVIS architecture from the Dots diff matrix |
 | 20 (2026-10-15) | [2026-10-15-dots-superset-pursuit.md](2026-10-15-dots-superset-pursuit.md) — Dots superset lens |
 | 19 (2026-10-14) | [2026-10-14-qa-remediation-pursuit.md](2026-10-14-qa-remediation-pursuit.md) — scoped QA remediation direction |
-| 18 (2026-10-13) | [2026-10-13-simplification-pursuit.md](2026-10-13-simplification-pursuit.md) — platform simplification lens |
-| 17 (2026-10-06) | [2026-10-06-sdlc-velocity-pursuit.md](2026-10-06-sdlc-velocity-pursuit.md) — SDLC velocity lens |
+| 18 (2026-10-13) | `git show 7e43b28d4:docs/redesigns/2026-10-13-simplification-pursuit.md` — platform simplification lens |
+| 17 (2026-10-06) | `git show 7e43b28d4:docs/redesigns/2026-10-06-sdlc-velocity-pursuit.md` — SDLC velocity lens |
 | 16 (2026-10-06) | `git show 7cfd3b301:docs/redesigns/2026-10-06-jarvis-pursuit.md` |
 | 15 (2026-10-03) | [2026-10-03-jarvis-pursuit.md](2026-10-03-jarvis-pursuit.md) |
 | 14 (2026-09-22) | `git show 7cfd3b301:docs/redesigns/2026-09-22-jarvis-pursuit.md` |
 | 13 (2026-09-12) | `git show 7cfd3b301:docs/redesigns/2026-09-12-jarvis-pursuit.md` |
 | 12 (2026-09-05) | [2026-09-05-jarvis-pursuit.md](2026-09-05-jarvis-pursuit.md) |
-| 11 (2026-09-03) | [2026-09-03-jarvis-pursuit.md](2026-09-03-jarvis-pursuit.md) |
+| 11 (2026-09-03) | `git show 7e43b28d4:docs/redesigns/2026-09-03-jarvis-pursuit.md` |
 | 10 (2026-09-02) | [2026-09-02-dashboard-chat-pursuit.md](2026-09-02-dashboard-chat-pursuit.md) — dashboard chat lens |
-| 09 (2026-09-01) | [2026-09-01-jarvis-pursuit.md](2026-09-01-jarvis-pursuit.md) |
-| 08 (2026-08-09) | [2026-08-09-jarvis-pursuit.md](2026-08-09-jarvis-pursuit.md) |
-| 07 (2026-07-25) | [2026-07-25-jarvis-pursuit.md](2026-07-25-jarvis-pursuit.md) |
+| 09 (2026-09-01) | `git show 7e43b28d4:docs/redesigns/2026-09-01-jarvis-pursuit.md` |
+| 08 (2026-08-09) | `git show 7e43b28d4:docs/redesigns/2026-08-09-jarvis-pursuit.md` |
+| 07 (2026-07-25) | `git show 7e43b28d4:docs/redesigns/2026-07-25-jarvis-pursuit.md` |
 | 06 (2026-07-22) | `git show 7cfd3b301:docs/redesigns/2026-07-22-jarvis-pursuit.md` |
 | 05 (2026-07-17) | `git show 7cfd3b301:docs/redesigns/2026-07-17-jarvis-pursuit.md` |
-| — (2026-07-12) | [2026-07-12-jarvis-pursuit.md](2026-07-12-jarvis-pursuit.md) |
+| — (2026-07-12) | `git show 7e43b28d4:docs/redesigns/2026-07-12-jarvis-pursuit.md` |
 | — (2026-07-10) | [2026-07-10-jarvis-pursuit.md](2026-07-10-jarvis-pursuit.md) |
 | — (2026-07-04) | [2026-07-04-jarvis-pursuit.md](2026-07-04-jarvis-pursuit.md) |
-| — (2026-07-28) | [2026-07-28-talk-to-butlers-maturity-pursuit.md](2026-07-28-talk-to-butlers-maturity-pursuit.md) — conversational maturity lens |
+| — (2026-07-28) | `git show 7e43b28d4:docs/redesigns/2026-07-28-talk-to-butlers-maturity-pursuit.md` — conversational maturity lens |
 | — (2026-07-03) | [2026-07-03-jarvis-audit.md](2026-07-03-jarvis-audit.md) — first full frontend audit |
 
 ## Maintenance contract

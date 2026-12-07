@@ -25,7 +25,8 @@ product decision. The owner's 2026-09-02 directive **supersedes that boundary**:
 is now in scope, designed through the existing Switchboard dispatch spine. The dossier's
 truthfulness constraints **survive unchanged** and bind every move below: no silent routing of
 uncertainty to General, no fabricated receipts, Stop honesty. This supersession should be recorded
-in `docs/redesigns/2026-07-28-talk-to-butlers-maturity-pursuit.md` when move 2 lands.
+in the retired 2026-07-28 talk-to-butlers maturity dossier when move 2 lands (that body
+is recoverable with `git show 7e43b28d4:docs/redesigns/2026-07-28-talk-to-butlers-maturity-pursuit.md`).
 
 ## North star
 

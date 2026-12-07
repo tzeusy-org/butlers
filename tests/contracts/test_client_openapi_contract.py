@@ -13,8 +13,7 @@ fully mocks ``useGroups`` — no unit test ever sends a real query string
 through a real route-shape check. The same class of drift (a client
 referencing a path or param the live backend no longer declares) left a
 whole butler-detail tab rendering only error lines against deleted routes
-for three weeks before anyone noticed (see docs/redesigns/2026-07-12-jarvis-
-pursuit.md move 5 evidence).
+for three weeks before anyone noticed (found by the 2026-07-12 JARVIS pursuit run).
 
 This test closes that gap at the layer where it is cheap to check: every
 ``apiFetch(...)`` call in ``frontend/src/api/client.ts`` is statically

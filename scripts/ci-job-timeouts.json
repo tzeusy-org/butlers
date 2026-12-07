@@ -893,7 +893,7 @@
       "candidate_timeout_minutes": 60,
       "retry_extra_s": 0,
       "state": "provisional bounded manual diagnostic only; no healthy p95 or timing/gain claim",
-      "sample_source": "docs/operations/ci-shard-overhead.md hosted diagnostic envelope",
+      "sample_source": "retired ci-shard-overhead hosted diagnostic envelope (git show 7e43b28d4:docs/operations/ci-shard-overhead.md)",
       "review_uv_nominal_envelope_s": 1280,
       "review_browser_hard_retry_interval_s": 0,
       "additional_provisional_cold_dependency_allowance_s": 520,

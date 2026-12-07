@@ -30,7 +30,7 @@ git show 1f3e7f551533:docs/redesigns/2026-09-05-jarvis-pursuit-data.json | jq '.
 
 ## Tier board and movement
 
-Baselines are the run-11 board in `2026-09-03-jarvis-pursuit.md` (surfaces and ecosystem lenses),
+Baselines are the run-11 board (2026-09-03, retired; `git show 7e43b28d4:docs/redesigns/2026-09-03-jarvis-pursuit.md`) (surfaces and ecosystem lenses),
 the run-09 board for visual-language, and none for the four rot lenses and interaction-speed, which
 are tiered for the first time. This run DID run a QC pass over the run-11 epic (two cohorts,
 verdicts below), so movement on knowledge-graph and the trust surfaces may cite what actually

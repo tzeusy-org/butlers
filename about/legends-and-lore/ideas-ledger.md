@@ -706,6 +706,62 @@ landed and its gate is closed.
 
 ---
 
+## Folded from the connector roadmap proposal and the 2026-10-28 and 2026-11-21 runs
+
+Dropped and deferred items of the retired 2026-07-10 connector roadmap
+proposal and of the 2026-10-28 (realtime) and 2026-11-21 (Chronicler)
+pursuit dossiers. The bodies stay in git history at
+`git show 7e43b28d4:<path>` (`docs/plans/2026-07-10-connector-roadmap-proposal.md`,
+`docs/redesigns/2026-10-28-jarvis-pursuit.md`,
+`docs/redesigns/2026-11-21-chronicler-pursuit.md`).
+
+### Connector roadmap candidates not selected (2026-07-10 proposal)
+**Idea:** SGFinDex or an aggregator feed for bank snapshots, a Slack metadata
+connector, a browser-history layer on top of ActivityWatch, a Telegram
+photo-to-log meal flow, and a metadata-only daily work digest into Chronicler.
+**Why parked:** the proposal ranked statement drop-folder capture first and
+left these as owner-paced options. SGFinDex and aggregators are snapshot-only
+with Singpass or B2B friction; Slack is the one genuine breadth expansion under
+RFC 0018. None is a commitment.
+**Unpark condition:** the owner names the source, or the connector-roadmap lane
+opens it; Slack and SGFinDex additionally need the RFC 0018 breadth bar met.
+**Source:** 2026-07-10 connector roadmap proposal. Extends the connectors
+entries above.
+
+### Realtime run 23 prior-art drops
+**Idea:** Purchase aftercare and returns/refund/warranty tracking, transit and
+civic feeds, tariff energy, usage-metered maintenance, an equipment
+compatibility registry, location-ready errands and trip packs, and power-based
+guesses that a chore finished.
+**Why parked:** already parked elsewhere, or no durable ownership, or no
+declared sensor contract. Explicit machine states and owner handoff evidence
+are required before any chore-completion claim.
+**Unpark condition:** the owner requests the source, or a declared sensor
+contract exists for the appliance in question.
+**Source:** 10-28 run.
+
+### Chronicler run 24 deferrals
+**Idea:** Wearable data at full fidelity (sleep stage intervals, minute heart
+rate and steps, provider revisions); places as first-class entities with
+geometry; a co-presence index separating in-person, remote and scheduled time;
+find-by-person, place, thing or text retrieval; finance purchases as timed
+place evidence with honest time precision; splitting Telegram consent so
+owner-activity metadata runs without content ingestion; phone senses through
+Home Assistant companion sensors; owner-supplied historical imports (location
+timeline, photos, streaming history, git); Spotify device and pause intervals
+and Steam achievement times; typed range-addressable evidence references with
+a reverse index; a review-a-day keyboard loop with partial rendering for
+degraded days.
+**Why parked:** held back by the fifteen-move cap or by ordering, not rejected.
+Wearable fidelity ranks first for the next Chronicler run; places wait on the
+location decision; co-presence and retrieval need the party ledger and evidence
+journal first; Telegram consent split is an owner decision more than a build.
+**Unpark condition:** the move each item rides has landed, or the owner
+decides the consent and location questions.
+**Source:** 11-21 run (Chronicler lens).
+
+---
+
 ## Engineering owner-decision seed queue
 
 These are **decisions the owner has not yet made**; only an owner choice can

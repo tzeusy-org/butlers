@@ -334,8 +334,8 @@ CI environment restoration is advisory: `scripts/ci_environment.py prepare`
 always performs finite frozen editable repair and validates the current real
 venv/src. Never run it on a linked/shared venv. Current backend groups publish
 collected counts and use `.test_durations` only for balancing. The computed-runner
-receipts and lexical UNKNOWN fallback in
-[CI shard overhead](../operations/ci-shard-overhead.md) are historical or belong
+receipts and lexical UNKNOWN fallback of the retired computed-partition design
+(`git show 7e43b28d4:docs/operations/ci-shard-overhead.md`) are historical or belong
 to the retained manual watchdog diagnostic, not required/nightly lane evidence. Preserve
 the test ladder, watchdogs, healthy-workload floors, full merge-group and coverage publisher.
 
