@@ -477,9 +477,6 @@ class _Runtime:
     async def resolve_verified_owner_recipient(self) -> str:
         return _RECIPIENT
 
-    async def resolve_callback_secret(self) -> str:
-        return "legacy-callback-secret"
-
     async def handoff(self, claim: DeliveryClaim, envelope: dict[str, Any]) -> HandoffResult:
         self.envelopes.append(envelope)
         return self.result

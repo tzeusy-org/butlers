@@ -122,7 +122,6 @@ class ApprovalRecoveryRuntime:
         owning_schema: str,
         dispatch: Callable[[DeliveryClaim, dict[str, Any]], Awaitable[dict[str, Any]]],
         resolve_owner_recipient: Callable[[], Awaitable[str | None]],
-        resolve_callback_secret: Callable[[], Awaitable[str | None]],
     ) -> None:
         if source_butler != owning_schema or not _CANONICAL_NAME.fullmatch(source_butler):
             raise ValueError("approval recovery source and owning schema must match")
@@ -130,13 +129,9 @@ class ApprovalRecoveryRuntime:
         self._owning_schema = owning_schema
         self._dispatch = dispatch
         self._resolve_owner_recipient = resolve_owner_recipient
-        self._resolve_callback_secret = resolve_callback_secret
 
     async def resolve_verified_owner_recipient(self) -> str | None:
         return await self._resolve_owner_recipient()
-
-    async def resolve_callback_secret(self) -> str | None:
-        return await self._resolve_callback_secret()
 
     @staticmethod
     def _recovery_payload(claim: DeliveryClaim, operation: RecoveryOperation) -> dict[str, Any]:

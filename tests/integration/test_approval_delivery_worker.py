@@ -84,12 +84,10 @@ class _Runtime:
         self,
         *,
         recipient: str | None = "owner-recipient-sentinel",
-        secret: str | None = "callback-secret-sentinel",
         handoff_result: HandoffResult | Exception | None = None,
         reconcile_result: HandoffResult | Exception | None = None,
     ) -> None:
         self.recipient = recipient
-        self.secret = secret
         self.handoff_result = handoff_result or HandoffResult("confirmed")
         self.reconcile_result = reconcile_result or HandoffResult(
             "ambiguous", "provider_outcome_unknown"
@@ -99,9 +97,6 @@ class _Runtime:
 
     async def resolve_verified_owner_recipient(self) -> str | None:
         return self.recipient
-
-    async def resolve_callback_secret(self) -> str | None:
-        return self.secret
 
     async def handoff(self, claim: DeliveryClaim, envelope: dict[str, Any]) -> HandoffResult:
         self.handoffs.append((claim, envelope))

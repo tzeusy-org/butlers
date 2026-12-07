@@ -1168,7 +1168,6 @@
     "[\"src/butlers/connectors/whatsapp_user_client.py\", \"reportArgumentType\", \"8196d7ba8436091f325fe7c672a9249db1358b0db2c20801f23cbec8ca29b01a\"]": 1,
     "[\"src/butlers/connectors/whatsapp_user_client.py\", \"reportArgumentType\", \"8c160f902b76761c66f9ac6bb800ce59c63cde8c111437a43c6330511161530a\"]": 1,
     "[\"src/butlers/control.py\", \"reportArgumentType\", \"8c5019cd4ea93cecc1d1f158de3d074d584186d04add74ddfefcda2da53bf66b\"]": 1,
-    "[\"src/butlers/core/approval_callbacks.py\", \"reportAttributeAccessIssue\", \"b794e438fe1e0166960943411f2b3af11ff73dd5a65c5f9632e5caef57bc67d9\"]": 1,
     "[\"src/butlers/core/approval_delivery_authority.py\", \"reportArgumentType\", \"2f0e813db3fc1572ab0cf7e5c47874ec90a6f46c2cd3ac1bd51be9491a96f3a5\"]": 1,
     "[\"src/butlers/core/approval_delivery_authority.py\", \"reportArgumentType\", \"fa15302b2c240dc4bbc64c11d88b4b8d7628798839d2c6f783efcdcf88948cd2\"]": 1,
     "[\"src/butlers/core/approval_delivery_authority.py\", \"reportMissingImports\", \"e15ca653d3ee00762d568553a57c24ef01b167b1dc0c2a79069e3e6088f268f2\"]": 1,

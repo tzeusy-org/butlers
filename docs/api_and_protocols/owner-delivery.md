@@ -124,7 +124,7 @@ holds the authority row's lock, in this order:
 5. subject CAS (generation + 1), then the owning decision; a refusal by the authority raises
    and rolls everything back; consume the token; receipt.
 
-Every other path that takes an approval out of `pending` (legacy `apr1` tap, dashboard
+Every other path that takes an approval out of `pending` (dashboard
 approve/deny, expiry, cancellation, broker) calls `close_for_authority` from
 `transition_pending_action`, so it stales every token too.
 
@@ -188,7 +188,7 @@ fetches, and the gate cannot tell that nobody is looking. Any future reader of d
 must use that narrower meaning. A link opened in a background tab loads when shown. Other API
 clients can still call the GET: the server can't tell whether a tab is visible.
 
-The Telegram connector handles `od1:` taps before `apr1:` (primary owner channel only),
+The Telegram connector handles `od1:` taps (primary owner channel only),
 posts the token to `/actions`, edits the tapped card, then wakes the sweep, which drains
 `/retractions` off the polling loop (an outage can make the listing long, and inbound updates
 must not wait behind it; a wake during a drain runs one more pass). It also
@@ -197,7 +197,7 @@ webhook modes), so a card staled by a dashboard decision, expiry or cancellation
 with no tap. One drain runs at a time, and the drain locks one card at a time, so a tap never waits for the listing. Telegram's "message is not modified" counts as retracted,
 because the card already shows that end state.
 
-A card the connector itself rewrote with the decided status (an `od1:` or `apr1:` tap) is never
+A card the connector itself rewrote with the decided status (an `od1:` tap) is never
 retracted: the tap's edit waits for a running drain, so the outcome lands last, and later drains
 receipt that card as `retracted` with reason `outcome_shown` (the card already shows the outcome the tap rendered, whether or not the tap decided it) without editing it. This is held in
 connector memory, so a restart between the tap and the next sweep falls back to a normal retraction.
@@ -298,7 +298,7 @@ bu-dhloi1.24) consume these; nothing here chooses among surfaces.
 | `approval_delivery_presentations (id, generation)` | the Telegram presentation (`legacy_ref`); source map `rfc0023_presentation` |
 | `approval_delivery_attempts` | receipts (`sent/send_failed/send_unknown`); source map `rfc0023_attempt` |
 | presentation `args_digest` | subject `action_digest` (same `args_digest`) |
-| `apr1` HMAC callback | `od1` single-use token |
+| `apr1` HMAC callback (retired) | `od1` single-use token |
 
 State map for backfilled cards: `ready/claimed/retry_wait → pending`,
 `handoff_started/ambiguous → unknown`, `delivered → sent`,
@@ -306,10 +306,12 @@ State map for backfilled cards: `ready/claimed/retry_wait → pending`,
 
 Cutover (executed on dev; see the bead bu-dhloi1.36): for each schema, `bridge_existing`
 opened a subject per pending delivered action and mapped its RFC 0023 rows, `parity` reported
-`ok`, and the `apr1` writer was then removed, so `od1` tokens are the only ones minted. The
+`ok`, and the `apr1` writer and then its reader were removed, so `od1` tokens are the only ones
+minted and honoured. A retired `apr1` button that still arrives is answered "This approval card
+has expired." and its keyboard is dropped; it decides nothing. The
 backfill and parity functions stay for a schema with cards sent before that.
 
-Rollback: revert the change that removed the `apr1` writer; the ledger, verifiers, receipts and
+Rollback: revert the changes that removed the `apr1` writer and reader; the ledger, verifiers, receipts and
 source maps stay, consumed and stale tokens stay unusable, and core_317's downgrade refuses while
 any subject exists.
 

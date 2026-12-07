@@ -85,10 +85,8 @@ from butlers.conversation_identity import (
 from butlers.core.approval_callbacks import (
     APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER,
     APPROVAL_CALLBACK_CONNECTOR_TOKEN_KEY,
-    APPROVAL_CALLBACK_PREFIX,
     APPROVAL_CALLBACK_SECRET_KEY,
-    parse_approval_callback_token,
-    verify_approval_callback_token,
+    RETIRED_APPROVAL_CALLBACK_PREFIX,
 )
 from butlers.core.logging import configure_logging
 from butlers.core.owner_delivery import TOKEN_PREFIX as OWNER_DELIVERY_TOKEN_PREFIX
@@ -174,6 +172,7 @@ _GAP_INTERVIEW_ANSWER_TOASTS: dict[str, str] = {
     "rest": "Logged as rest 🛋️",
 }
 
+_EXPIRED_CARD_TEXT = "This approval card has expired."
 _APPROVAL_CALLBACK_DECISION_ACTOR = "owner@telegram"
 _APPROVAL_CALLBACK_DECISION_HEADER = "X-Butlers-Decision-Actor"
 _OWNER_DELIVERY_RETRACTED_TEXT = "Handled elsewhere. Open the dashboard for the outcome."
@@ -1495,125 +1494,25 @@ class TelegramBotConnector:
         return True
 
     async def _maybe_handle_approval_callback(self, update: dict[str, Any]) -> bool:
-        """Apply one signed owner approval callback without entering ingestion.
+        """Answer a retired ``apr1`` approval button as an expired card.
 
-        This is intentionally ordered as owner-channel verification, token HMAC
-        verification, prompt Telegram acknowledgement, then the existing
-        dashboard approve/deny route. Failed verification is acknowledgement-only
-        and never reaches an approval mutation surface.
+        Owner delivery's ``od1`` tokens are the only decision buttons a card carries; an ``apr1``
+        button can only come from a card sent before they replaced it, whose action has long
+        expired. The tap decides nothing, whoever sent it: the callback is acknowledged with a
+        plain expiry message and the card's buttons are dropped.
         """
         callback_query = update.get("callback_query")
         if not isinstance(callback_query, dict):
             return False
         callback_data = callback_query.get("data")
         if not isinstance(callback_data, str) or not callback_data.startswith(
-            f"{APPROVAL_CALLBACK_PREFIX}:"
+            f"{RETIRED_APPROVAL_CALLBACK_PREFIX}:"
         ):
             return False
-
         callback_query_id = str(callback_query.get("id", ""))
-        parsed = parse_approval_callback_token(callback_data)
-        if parsed is None:
-            logger.warning("Rejected malformed Telegram approval callback")
-            if callback_query_id:
-                await self._answer_callback_query(callback_query_id, "")
-            return True
-
-        sender = callback_query.get("from")
-        sender_id = sender.get("id") if isinstance(sender, dict) else None
-        if self._db_pool is None or sender_id is None:
-            logger.warning("Rejected Telegram approval callback without an owner resolution path")
-            if callback_query_id:
-                await self._answer_callback_query(callback_query_id, "")
-            return True
-
-        owner_channel = await resolve_owner_channel_via_definer(
-            self._db_pool, "telegram_bot", str(sender_id)
-        )
-        if owner_channel is None:
-            logger.warning(
-                "Ignored Telegram approval callback from a non-owner channel",
-                extra={"action_id": str(parsed.action_id), "sender_id": str(sender_id)},
-            )
-            if callback_query_id:
-                await self._answer_callback_query(callback_query_id, "")
-            return True
-
-        _, is_primary = owner_channel
-        if not is_primary:
-            logger.warning(
-                "Ignored Telegram approval callback from a non-primary owner channel",
-                extra={"action_id": str(parsed.action_id), "sender_id": str(sender_id)},
-            )
-            if callback_query_id:
-                await self._answer_callback_query(callback_query_id, "")
-            return True
-
-        secret = self._config.approval_callback_secret
-        connector_token = self._config.approval_callback_connector_token
-        if not secret or not connector_token:
-            logger.warning("Rejected Telegram approval callback without verifiable action state")
-            if callback_query_id:
-                await self._answer_callback_query(callback_query_id, "")
-            return True
-
-        detail = await self._fetch_approval_callback_detail(str(parsed.action_id))
-        requested_at = self._approval_callback_requested_at(detail)
-        if requested_at is None:
-            logger.warning("Rejected Telegram approval callback without verifiable action state")
-            if callback_query_id:
-                await self._answer_callback_query(callback_query_id, "")
-            return True
-
-        verified = verify_approval_callback_token(
-            callback_data,
-            requested_at=requested_at,
-            secret=secret,
-        )
-        if verified is None:
-            logger.warning("Rejected Telegram approval callback with an invalid HMAC")
-            if callback_query_id:
-                await self._answer_callback_query(callback_query_id, "")
-            return True
-
-        status = detail.get("status") if detail is not None else None
-        if status != "pending":
-            if callback_query_id:
-                await self._answer_callback_query(callback_query_id, "Already handled.")
-            if isinstance(status, str):
-                await self._edit_approval_callback_message(callback_query, status)
-            return True
-
-        expires_at = self._approval_callback_expires_at(detail)
-        if expires_at is not None and expires_at < datetime.now(UTC):
-            # The standard decision route owns the pending -> expired transition.
-            # It returns a conflict after recording that denial, so re-read before
-            # clearing the prompt and showing the already-handled acknowledgement.
-            await self._submit_approval_callback_decision(str(verified.action_id), verified.verb)
-            refreshed = await self._fetch_approval_callback_detail(str(verified.action_id))
-            refreshed_status = refreshed.get("status") if refreshed is not None else None
-            if callback_query_id:
-                await self._answer_callback_query(callback_query_id, "Already handled.")
-            if isinstance(refreshed_status, str) and refreshed_status != "pending":
-                await self._edit_approval_callback_message(callback_query, refreshed_status)
-            return True
-
         if callback_query_id:
-            await self._answer_callback_query(callback_query_id, "Processing decision…")
-
-        resolved_status = await self._submit_approval_callback_decision(
-            str(verified.action_id), verified.verb
-        )
-        if resolved_status is None:
-            # A concurrent expiry/decision can race the route call. Refreshing
-            # is read-only and lets us still remove a stale keyboard.
-            refreshed = await self._fetch_approval_callback_detail(str(verified.action_id))
-            refreshed_status = refreshed.get("status") if refreshed is not None else None
-            if isinstance(refreshed_status, str) and refreshed_status != "pending":
-                await self._edit_approval_callback_message(callback_query, refreshed_status)
-            return True
-
-        await self._edit_approval_callback_message(callback_query, resolved_status)
+            await self._answer_callback_query(callback_query_id, _EXPIRED_CARD_TEXT)
+        await self._clear_stale_keyboard(callback_query)
         return True
 
     async def _maybe_handle_owner_delivery_callback(self, update: dict[str, Any]) -> bool:
@@ -1959,82 +1858,6 @@ class TelegramBotConnector:
         if callback_query_id:
             await self._answer_callback_query(callback_query_id, "")
         return True
-
-    async def _fetch_approval_callback_detail(self, action_id: str) -> dict[str, Any] | None:
-        """Read the decision dossier needed to verify an ``apr1`` token."""
-        connector_token = self._config.approval_callback_connector_token
-        if not self._config.internal_api_url or not connector_token:
-            logger.warning(
-                "Telegram approval callback received without an internal API URL "
-                "or connector credential"
-            )
-            return None
-        try:
-            response = await self._http_client.get(
-                f"{self._config.internal_api_url.rstrip('/')}/api/approvals/{action_id}",
-                headers={APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER: connector_token},
-            )
-            if response.status_code != 200:
-                return None
-            payload = response.json()
-        except Exception:  # noqa: BLE001 -- untrusted network boundary
-            logger.warning("Telegram approval callback detail lookup failed", exc_info=True)
-            return None
-        detail = payload.get("data") if isinstance(payload, dict) else None
-        return detail if isinstance(detail, dict) else None
-
-    @staticmethod
-    def _approval_callback_requested_at(detail: dict[str, Any] | None) -> datetime | None:
-        value = detail.get("created_at") if detail is not None else None
-        if not isinstance(value, str):
-            return None
-        try:
-            requested_at = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        if requested_at.tzinfo is None or requested_at.utcoffset() is None:
-            return None
-        return requested_at
-
-    @staticmethod
-    def _approval_callback_expires_at(detail: dict[str, Any] | None) -> datetime | None:
-        value = detail.get("expires_at") if detail is not None else None
-        if not isinstance(value, str):
-            return None
-        try:
-            expires_at = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        if expires_at.tzinfo is None or expires_at.utcoffset() is None:
-            return None
-        return expires_at
-
-    async def _submit_approval_callback_decision(self, action_id: str, verb: str) -> str | None:
-        """Call the established approve/deny REST transition with provenance."""
-        connector_token = self._config.approval_callback_connector_token
-        if not self._config.internal_api_url or not connector_token:
-            return None
-        endpoint = "approve" if verb == "a" else "deny"
-        try:
-            response = await self._http_client.post(
-                f"{self._config.internal_api_url.rstrip('/')}/api/approvals/{action_id}/{endpoint}",
-                json={},
-                headers={
-                    _APPROVAL_CALLBACK_DECISION_HEADER: _APPROVAL_CALLBACK_DECISION_ACTOR,
-                    APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER: connector_token,
-                },
-            )
-            if response.status_code == 409 and "changed since shown" in response.text:
-                return "changed_since_shown"
-            if response.status_code >= 400:
-                return None
-            payload = response.json()
-        except Exception:  # noqa: BLE001 -- a callback must never crash polling
-            logger.warning("Telegram approval callback decision route failed", exc_info=True)
-            return None
-        data = payload.get("data") if isinstance(payload, dict) else None
-        status = data.get("status") if isinstance(data, dict) else None
-        return status if isinstance(status, str) else None
 
     async def _edit_approval_callback_message(
         self, callback_query: dict[str, Any], status: str

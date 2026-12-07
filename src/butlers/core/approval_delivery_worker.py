@@ -177,8 +177,6 @@ class ApprovalDeliveryRuntime(Protocol):
 
     async def resolve_verified_owner_recipient(self) -> str | None: ...
 
-    async def resolve_callback_secret(self) -> str | None: ...
-
     async def handoff(
         self,
         claim: DeliveryClaim,

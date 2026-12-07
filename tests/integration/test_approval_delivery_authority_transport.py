@@ -559,7 +559,6 @@ async def test_registered_source_authority_transport(authority_pools, case, capl
             runtime = topology.runtime(
                 "relationship",
                 resolve_owner_recipient=lambda: asyncio.sleep(0, result=_RECIPIENT),
-                resolve_callback_secret=lambda: asyncio.sleep(0, result="synthetic-secret"),
             )
             # A distinct valid presentation defeats always-refuse/verifier-
             # unavailable vacuous greens. Negative tuples have no ledger yet.
@@ -1028,7 +1027,6 @@ async def test_actual_recovery_ledger_never_replays_native_telegram_unknown_rece
             runtime = topology.runtime(
                 "relationship",
                 resolve_owner_recipient=lambda: asyncio.sleep(0, result=_RECIPIENT),
-                resolve_callback_secret=lambda: asyncio.sleep(0, result="synthetic-secret"),
             )
             _, claim, envelope = await _claimed_presentation(pools["relationship"], ordinal=70)
             first = await runtime.handoff(claim, envelope)

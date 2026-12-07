@@ -152,7 +152,6 @@ class _Renderer:
 
 class _Runtime:
     resolve_verified_owner_recipient = AsyncMock(return_value="9001")
-    resolve_callback_secret = AsyncMock(return_value="secret")
     handoff = AsyncMock(return_value=HandoffResult("confirmed", provider_reference="77"))
     reconcile = AsyncMock()
 

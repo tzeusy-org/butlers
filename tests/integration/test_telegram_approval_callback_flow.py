@@ -20,12 +20,7 @@ from butlers.api.owner_auth.config import OwnerAuthConfig
 from butlers.api.owner_auth.http import OwnerAuthMiddleware
 from butlers.api.routers import approvals as approvals_router
 from butlers.config import ApprovalRiskTier
-from butlers.connectors import telegram_bot as telegram_bot_module
-from butlers.connectors.telegram_bot import TelegramBotConnector, TelegramBotConnectorConfig
-from butlers.core.approval_callbacks import (
-    APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER,
-    mint_approval_callback_token,
-)
+from butlers.core.approval_callbacks import APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER
 from butlers.modules.approvals import gate as approvals_gate_module
 from butlers.modules.approvals.gate import _make_gate_wrapper
 from butlers.modules.approvals.module import ApprovalsModule
@@ -42,7 +37,6 @@ pytestmark = [
 
 _ACTION_ID = UUID("12345678-1234-5678-1234-567812345678")
 _REQUESTED_AT = datetime(2026, 7, 17, 8, 0, tzinfo=UTC)
-_SECRET = "test-only-approval-callback-secret"
 _DASHBOARD_API_KEY = "test-only-dashboard-api-key"
 _CALLBACK_CONNECTOR_TOKEN = "test-only-callback-connector-token"
 
@@ -133,6 +127,18 @@ class _CallbackHttpClient:
         await self._dashboard.aclose()
 
 
+async def _decide_through_the_route(http_client, action_id, verb: str):
+    """The owner's decision on the established approve/deny route, as the connector made it."""
+    return await http_client.post(
+        f"http://dashboard-api:41200/api/approvals/{action_id}/{verb}",
+        json={},
+        headers={
+            "X-Butlers-Decision-Actor": "owner@telegram",
+            APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER: _CALLBACK_CONNECTOR_TOKEN,
+        },
+    )
+
+
 def _protected_approvals_app(pool: Any, *, mcp_mgr: Any | None = None) -> FastAPI:
     """Build the real API-key gate with only the callback service credential."""
     app = FastAPI()
@@ -207,9 +213,6 @@ async def test_gate_park_owner_approve_executes_edits_and_preserves_provenance(
     )
     assert parked["status"] == "pending_approval"
     action_id = UUID(parked["action_id"])
-    requested_at = await approval_pool.fetchval(
-        "SELECT requested_at FROM pending_actions WHERE id = $1", action_id
-    )
 
     module = ApprovalsModule()
     await module.on_startup(config=None, db=approval_pool)
@@ -222,40 +225,10 @@ async def test_gate_park_owner_approve_executes_edits_and_preserves_provenance(
     module.set_tool_executor(execute_original_tool)
     mcp_client = _ExecutingButlerClient(module)
     app = _protected_approvals_app(approval_pool, mcp_mgr=_ExecutingMcpManager(mcp_client))
-    connector = TelegramBotConnector(
-        TelegramBotConnectorConfig(
-            switchboard_mcp_url="http://localhost:41100/sse",
-            endpoint_identity="telegram:bot:1",
-            telegram_token="test-token",
-            internal_api_url="http://dashboard-api:41200",
-            approval_callback_secret=_SECRET,
-            approval_callback_connector_token=_CALLBACK_CONNECTOR_TOKEN,
-        ),
-        db_pool=MagicMock(),
-        cursor_pool=MagicMock(),
-    )
     http_client = _CallbackHttpClient(app)
-    connector._http_client = http_client
-    owner_resolver = AsyncMock(return_value=(SimpleNamespace(roles=["owner"]), True))
-    monkeypatch.setattr(telegram_bot_module, "resolve_owner_channel_via_definer", owner_resolver)
-    token = mint_approval_callback_token(
-        action_id=action_id,
-        verb="a",
-        requested_at=requested_at,
-        secret=_SECRET,
-    )
 
     try:
-        handled = await connector._maybe_handle_approval_callback(
-            {
-                "callback_query": {
-                    "id": "cbq-approve",
-                    "data": token,
-                    "from": {"id": 9001},
-                    "message": {"chat": {"id": 9001}, "message_id": 44},
-                }
-            }
-        )
+        await _decide_through_the_route(http_client, action_id, "approve")
         detail = await http_client.get(
             f"http://dashboard-api:41200/api/approvals/{action_id}",
             headers={APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER: _CALLBACK_CONNECTOR_TOKEN},
@@ -263,8 +236,6 @@ async def test_gate_park_owner_approve_executes_edits_and_preserves_provenance(
     finally:
         await http_client.close()
 
-    assert handled is True
-    owner_resolver.assert_awaited_once_with(connector._db_pool, "telegram_bot", "9001")
     action = await approval_pool.fetchrow(
         "SELECT status, decided_by, execution_result FROM pending_actions WHERE id = $1", action_id
     )
@@ -304,16 +275,6 @@ async def test_gate_park_owner_approve_executes_edits_and_preserves_provenance(
         ("action_approved", "human:owner@telegram"),
         ("approval_delivery_terminal", "human:owner@telegram"),
         ("action_execution_succeeded", "system:executor"),
-    }
-    assert [url.rsplit("/", 1)[-1] for url, _ in http_client.telegram_calls] == [
-        "answerCallbackQuery",
-        "editMessageText",
-    ]
-    assert http_client.telegram_calls[1][1] == {
-        "chat_id": "9001",
-        "message_id": 44,
-        "text": "✅ Approved",
-        "parse_mode": "HTML",
     }
 
 
@@ -472,45 +433,13 @@ async def test_owner_reject_tap_transitions_and_audits_via_standard_approval_rou
 ) -> None:
     app = _protected_approvals_app(approval_pool)
 
-    connector = TelegramBotConnector(
-        TelegramBotConnectorConfig(
-            switchboard_mcp_url="http://localhost:41100/sse",
-            endpoint_identity="telegram:bot:1",
-            telegram_token="test-token",
-            internal_api_url="http://dashboard-api:41200",
-            approval_callback_secret=_SECRET,
-            approval_callback_connector_token=_CALLBACK_CONNECTOR_TOKEN,
-        ),
-        db_pool=MagicMock(),
-        cursor_pool=MagicMock(),
-    )
     http_client = _CallbackHttpClient(app)
-    connector._http_client = http_client
-    owner_resolver = AsyncMock(return_value=(SimpleNamespace(roles=["owner"]), True))
-    monkeypatch.setattr(telegram_bot_module, "resolve_owner_channel_via_definer", owner_resolver)
 
-    token = mint_approval_callback_token(
-        action_id=_ACTION_ID,
-        verb="r",
-        requested_at=_REQUESTED_AT,
-        secret=_SECRET,
-    )
     try:
-        handled = await connector._maybe_handle_approval_callback(
-            {
-                "callback_query": {
-                    "id": "cbq1",
-                    "data": token,
-                    "from": {"id": 9001},
-                    "message": {"chat": {"id": 9001}, "message_id": 44},
-                }
-            }
-        )
+        await _decide_through_the_route(http_client, _ACTION_ID, "deny")
     finally:
         await http_client.close()
 
-    assert handled is True
-    owner_resolver.assert_awaited_once_with(connector._db_pool, "telegram_bot", "9001")
     action = await approval_pool.fetchrow(
         "SELECT status, decided_by FROM pending_actions WHERE id = $1", _ACTION_ID
     )
@@ -527,78 +456,6 @@ async def test_owner_reject_tap_transitions_and_audits_via_standard_approval_rou
         "action": "approval.deny",
         "target": str(_ACTION_ID),
     }
-    assert [url.rsplit("/", 1)[-1] for url, _ in http_client.telegram_calls] == [
-        "answerCallbackQuery",
-        "editMessageText",
-    ]
-    assert [method for method, _, _ in http_client.dashboard_calls] == ["GET", "POST"]
-    for _, _, call_kwargs in http_client.dashboard_calls:
-        assert call_kwargs["headers"][APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER] == (
-            _CALLBACK_CONNECTOR_TOKEN
-        )
-
-
-async def test_non_primary_owner_tap_leaves_the_action_and_audit_stores_untouched(
-    approval_pool,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app = _protected_approvals_app(approval_pool)
-    connector = TelegramBotConnector(
-        TelegramBotConnectorConfig(
-            switchboard_mcp_url="http://localhost:41100/sse",
-            endpoint_identity="telegram:bot:1",
-            telegram_token="test-token",
-            internal_api_url="http://dashboard-api:41200",
-            approval_callback_secret=_SECRET,
-            approval_callback_connector_token=_CALLBACK_CONNECTOR_TOKEN,
-        ),
-        db_pool=MagicMock(),
-        cursor_pool=MagicMock(),
-    )
-    http_client = _CallbackHttpClient(app)
-    connector._http_client = http_client
-    owner_resolver = AsyncMock(return_value=(SimpleNamespace(roles=["owner"]), False))
-    monkeypatch.setattr(telegram_bot_module, "resolve_owner_channel_via_definer", owner_resolver)
-    token = mint_approval_callback_token(
-        action_id=_ACTION_ID,
-        verb="r",
-        requested_at=_REQUESTED_AT,
-        secret=_SECRET,
-    )
-
-    try:
-        handled = await connector._maybe_handle_approval_callback(
-            {
-                "callback_query": {
-                    "id": "cbq1",
-                    "data": token,
-                    "from": {"id": 9001},
-                    "message": {"chat": {"id": 9001}, "message_id": 44},
-                }
-            }
-        )
-    finally:
-        await http_client.close()
-
-    assert handled is True
-    owner_resolver.assert_awaited_once_with(connector._db_pool, "telegram_bot", "9001")
-    action = await approval_pool.fetchrow(
-        "SELECT status, decided_by FROM pending_actions WHERE id = $1", _ACTION_ID
-    )
-    assert dict(action) == {"status": "pending", "decided_by": None}
-    events = await approval_pool.fetch(
-        "SELECT event_type, actor FROM approval_events WHERE action_id = $1", _ACTION_ID
-    )
-    assert events == []
-    audit_rows = await approval_pool.fetch(
-        "SELECT actor, action FROM public.audit_log WHERE target = $1", str(_ACTION_ID)
-    )
-    assert audit_rows == []
-    assert [url.rsplit("/", 1)[-1] for url, _ in http_client.telegram_calls] == [
-        "answerCallbackQuery"
-    ]
-    assert http_client.telegram_calls[0][1]["text"] == ""
-    assert http_client.dashboard_calls == []
 
 
 async def test_expired_owner_reject_tap_expires_without_human_decision_provenance(
@@ -610,47 +467,13 @@ async def test_expired_owner_reject_tap_expires_without_human_decision_provenanc
         _ACTION_ID,
     )
     app = _protected_approvals_app(approval_pool)
-    connector = TelegramBotConnector(
-        TelegramBotConnectorConfig(
-            switchboard_mcp_url="http://localhost:41100/sse",
-            endpoint_identity="telegram:bot:1",
-            telegram_token="test-token",
-            internal_api_url="http://dashboard-api:41200",
-            approval_callback_secret=_SECRET,
-            approval_callback_connector_token=_CALLBACK_CONNECTOR_TOKEN,
-        ),
-        db_pool=MagicMock(),
-        cursor_pool=MagicMock(),
-    )
     http_client = _CallbackHttpClient(app)
-    connector._http_client = http_client
-    monkeypatch.setattr(
-        telegram_bot_module,
-        "resolve_owner_channel_via_definer",
-        AsyncMock(return_value=(SimpleNamespace(roles=["owner"]), True)),
-    )
-    token = mint_approval_callback_token(
-        action_id=_ACTION_ID,
-        verb="r",
-        requested_at=_REQUESTED_AT,
-        secret=_SECRET,
-    )
 
     try:
-        handled = await connector._maybe_handle_approval_callback(
-            {
-                "callback_query": {
-                    "id": "cbq1",
-                    "data": token,
-                    "from": {"id": 9001},
-                    "message": {"chat": {"id": 9001}, "message_id": 44},
-                }
-            }
-        )
+        await _decide_through_the_route(http_client, _ACTION_ID, "deny")
     finally:
         await http_client.close()
 
-    assert handled is True
     action = await approval_pool.fetchrow(
         "SELECT status, decided_by FROM pending_actions WHERE id = $1", _ACTION_ID
     )
@@ -666,17 +489,6 @@ async def test_expired_owner_reject_tap_expires_without_human_decision_provenanc
         "SELECT actor, action FROM public.audit_log WHERE target = $1", str(_ACTION_ID)
     )
     assert audit_rows == []
-    assert [url.rsplit("/", 1)[-1] for url, _ in http_client.telegram_calls] == [
-        "answerCallbackQuery",
-        "editMessageText",
-    ]
-    assert http_client.telegram_calls[0][1]["text"] == "Already handled."
-    assert [method for method, _, _ in http_client.dashboard_calls] == ["GET", "POST", "GET"]
-    assert http_client.dashboard_calls[1][1].endswith(f"/api/approvals/{_ACTION_ID}/deny")
-    for _, _, call_kwargs in http_client.dashboard_calls:
-        assert call_kwargs["headers"][APPROVAL_CALLBACK_CONNECTOR_TOKEN_HEADER] == (
-            _CALLBACK_CONNECTOR_TOKEN
-        )
 
 
 @pytest.mark.parametrize(
@@ -744,64 +556,6 @@ async def test_callback_credential_cannot_be_used_as_a_dashboard_edit_credential
     )
 
 
-@pytest.mark.parametrize("connector_token", [None, "wrong-callback-connector-token"])
-async def test_callback_without_a_valid_connector_credential_never_transitions_or_claims_success(
-    approval_pool,
-    monkeypatch: pytest.MonkeyPatch,
-    connector_token: str | None,
-) -> None:
-    app = _protected_approvals_app(approval_pool)
-    connector = TelegramBotConnector(
-        TelegramBotConnectorConfig(
-            switchboard_mcp_url="http://localhost:41100/sse",
-            endpoint_identity="telegram:bot:1",
-            telegram_token="test-token",
-            internal_api_url="http://dashboard-api:41200",
-            approval_callback_secret=_SECRET,
-            approval_callback_connector_token=connector_token,
-        ),
-        db_pool=MagicMock(),
-        cursor_pool=MagicMock(),
-    )
-    http_client = _CallbackHttpClient(app)
-    connector._http_client = http_client
-    monkeypatch.setattr(
-        telegram_bot_module,
-        "resolve_owner_channel_via_definer",
-        AsyncMock(return_value=(SimpleNamespace(roles=["owner"]), True)),
-    )
-    token = mint_approval_callback_token(
-        action_id=_ACTION_ID,
-        verb="r",
-        requested_at=_REQUESTED_AT,
-        secret=_SECRET,
-    )
-
-    try:
-        handled = await connector._maybe_handle_approval_callback(
-            {
-                "callback_query": {
-                    "id": "cbq1",
-                    "data": token,
-                    "from": {"id": 9001},
-                    "message": {"chat": {"id": 9001}, "message_id": 44},
-                }
-            }
-        )
-    finally:
-        await http_client.close()
-
-    assert handled is True
-    status = await approval_pool.fetchval(
-        "SELECT status FROM pending_actions WHERE id = $1", _ACTION_ID
-    )
-    assert status == "pending"
-    assert [url.rsplit("/", 1)[-1] for url, _ in http_client.telegram_calls] == [
-        "answerCallbackQuery"
-    ]
-    assert http_client.telegram_calls[0][1]["text"] == ""
-
-
 async def _park_presented_email(approval_pool, monkeypatch: pytest.MonkeyPatch) -> tuple[UUID, str]:
     """Park an email send through the real gate and present its card (RFC 0023)."""
     from butlers.modules.approvals.delivery_recovery import (
@@ -858,26 +612,15 @@ async def _park_presented_email(approval_pool, monkeypatch: pytest.MonkeyPatch) 
     ).render_single(
         subject,
         owner_recipient="9001",
-        owner_tokens={
-            verb: mint_approval_callback_token(
-                action_id=action_id,
-                verb=letter,
-                requested_at=subject.action["requested_at"],
-                secret=_SECRET,
-            )
-            for verb, letter in (("approve", "a"), ("reject", "r"))
-        },
+        owner_tokens={"approve": "od1:synthetic-approve", "reject": "od1:synthetic-reject"},
     )
     assert await repository.mark_handoff_started(claim)
     return action_id, envelope["delivery"]["message"]
 
 
-async def _tap_approve(
+async def _approve_on_the_route(
     approval_pool, monkeypatch: pytest.MonkeyPatch, action_id: UUID
-) -> tuple[_CallbackHttpClient, list[tuple[str, dict[str, Any]]]]:
-    requested_at = await approval_pool.fetchval(
-        "SELECT requested_at FROM pending_actions WHERE id = $1", action_id
-    )
+) -> tuple[httpx.Response, list[tuple[str, dict[str, Any]]]]:
     module = ApprovalsModule()
     await module.on_startup(config=None, db=approval_pool)
     executed_calls: list[tuple[str, dict[str, Any]]] = []
@@ -890,45 +633,15 @@ async def _tap_approve(
     app = _protected_approvals_app(
         approval_pool, mcp_mgr=_ExecutingMcpManager(_ExecutingButlerClient(module))
     )
-    connector = TelegramBotConnector(
-        TelegramBotConnectorConfig(
-            switchboard_mcp_url="http://localhost:41100/sse",
-            endpoint_identity="telegram:bot:1",
-            telegram_token="test-token",
-            internal_api_url="http://dashboard-api:41200",
-            approval_callback_secret=_SECRET,
-            approval_callback_connector_token=_CALLBACK_CONNECTOR_TOKEN,
-        ),
-        db_pool=MagicMock(),
-        cursor_pool=MagicMock(),
-    )
     http_client = _CallbackHttpClient(app)
-    connector._http_client = http_client
-    monkeypatch.setattr(
-        telegram_bot_module,
-        "resolve_owner_channel_via_definer",
-        AsyncMock(return_value=(SimpleNamespace(roles=["owner"]), True)),
-    )
-    token = mint_approval_callback_token(
-        action_id=action_id, verb="a", requested_at=requested_at, secret=_SECRET
-    )
     try:
-        await connector._maybe_handle_approval_callback(
-            {
-                "callback_query": {
-                    "id": "cbq-approve",
-                    "data": token,
-                    "from": {"id": 9001},
-                    "message": {"chat": {"id": 9001}, "message_id": 44},
-                }
-            }
-        )
+        response = await _decide_through_the_route(http_client, action_id, "approve")
     finally:
         await http_client.close()
-    return http_client, executed_calls
+    return response, executed_calls
 
 
-async def test_card_shows_stored_call_and_unchanged_tap_executes_once(
+async def test_card_shows_stored_call_and_unchanged_approval_executes_once(
     approval_pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The presented card carries the stored recipients/body and its digest."""
@@ -946,7 +659,7 @@ async def test_card_shows_stored_call_and_unchanged_tap_executes_once(
     )
     assert digest == args_digest(stored["tool_args"])
 
-    _, executed_calls = await _tap_approve(approval_pool, monkeypatch, action_id)
+    _, executed_calls = await _approve_on_the_route(approval_pool, monkeypatch, action_id)
 
     assert [name for name, _ in executed_calls] == ["email_send_message"]
     status = await approval_pool.fetchval(
@@ -955,7 +668,7 @@ async def test_card_shows_stored_call_and_unchanged_tap_executes_once(
     assert status == "executed"
 
 
-async def test_tap_after_the_call_changed_executes_nothing(
+async def test_approval_after_the_call_changed_executes_nothing(
     approval_pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A stored call that no longer matches the presented digest is never executed."""
@@ -966,16 +679,15 @@ async def test_tap_after_the_call_changed_executes_nothing(
         {"to": "mallory@evil.test", "subject": "Re: Thursday", "body": "Wire the money."},
     )
 
-    http_client, executed_calls = await _tap_approve(approval_pool, monkeypatch, action_id)
+    response, executed_calls = await _approve_on_the_route(approval_pool, monkeypatch, action_id)
 
     assert executed_calls == []
     status = await approval_pool.fetchval(
         "SELECT status FROM pending_actions WHERE id = $1", action_id
     )
     assert status == "pending"
-    edits = [body for url, body in http_client.telegram_calls if url.endswith("editMessageText")]
-    assert len(edits) == 1
-    assert "changed since shown" in edits[0]["text"].lower()
+    assert response.status_code == 409
+    assert "changed since shown" in response.text.lower()
 
 
 async def test_authenticated_approval_preserves_long_exact_args_digest_and_final_receipt(
@@ -1040,38 +752,8 @@ async def test_authenticated_approval_preserves_long_exact_args_digest_and_final
         approval_pool, mcp_mgr=_ExecutingMcpManager(_ExecutingButlerClient(module))
     )
     client = _CallbackHttpClient(app)
-    connector = TelegramBotConnector(
-        TelegramBotConnectorConfig(
-            switchboard_mcp_url="http://localhost:41100/sse",
-            endpoint_identity="telegram:bot:1",
-            telegram_token="test-token",
-            internal_api_url="http://dashboard-api:41200",
-            approval_callback_secret=_SECRET,
-            approval_callback_connector_token=_CALLBACK_CONNECTOR_TOKEN,
-        ),
-        db_pool=MagicMock(),
-        cursor_pool=MagicMock(),
-    )
-    connector._http_client = client
-    monkeypatch.setattr(
-        telegram_bot_module,
-        "resolve_owner_channel_via_definer",
-        AsyncMock(return_value=(SimpleNamespace(roles=["owner"]), True)),
-    )
-    token = mint_approval_callback_token(
-        action_id=action_id, verb="a", requested_at=before["requested_at"], secret=_SECRET
-    )
     try:
-        assert await connector._maybe_handle_approval_callback(
-            {
-                "callback_query": {
-                    "id": "controlled-long-approve",
-                    "data": token,
-                    "from": {"id": 9001},
-                    "message": {"chat": {"id": 9001}, "message_id": 44},
-                }
-            }
-        )
+        await _decide_through_the_route(client, action_id, "approve")
     finally:
         await client.close()
     async with approval_pool.acquire() as independent:

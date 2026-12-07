@@ -261,11 +261,11 @@ grep "endpoint_identity\|getMe" /var/log/butlers/telegram-bot-connector.log 2>/d
 - [Heartbeat Protocol](heartbeat.md) -- Liveness reporting
 - [Metrics](metrics.md) -- Prometheus instrumentation
 
-## Owner-delivery card taps (`od1`, dark)
+## Owner-delivery card taps (`od1`)
 
-When canonical owner delivery is enabled, approval cards carry `od1:` single-use tokens.
-The connector handles them before `apr1:` callbacks: only the primary owner channel is
-accepted; the token goes unchanged to `POST /api/owner-delivery/actions` with the callback
+Approval cards carry `od1:` single-use tokens. A retired `apr1:` button is answered "This approval
+card has expired." and loses its keyboard; it decides nothing. For an `od1:` tap only the primary
+owner channel is accepted; the token goes unchanged to `POST /api/owner-delivery/actions` with the callback
 credential; the tapped card is edited to its outcome (a refused tap only loses its buttons,
 and a changed call says nothing ran); then it drains `GET /api/owner-delivery/retractions`,
 editing each stale card and receipting `retracted` true or false per card. Tokens are never

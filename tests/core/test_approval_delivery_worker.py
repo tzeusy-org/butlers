@@ -42,7 +42,6 @@ class _IdleRepository:
 
 class _Runtime:
     resolve_verified_owner_recipient = AsyncMock(return_value="owner")
-    resolve_callback_secret = AsyncMock(return_value="secret")
     handoff = AsyncMock(return_value=HandoffResult("confirmed"))
     reconcile = AsyncMock(return_value=HandoffResult("ambiguous", "provider_outcome_unknown"))
 
@@ -378,7 +377,6 @@ async def test_recovery_transport_requires_kernel_peer_admission(tmp_path, monke
             owning_schema="relationship",
             dispatch=silent_dispatch,
             resolve_owner_recipient=AsyncMock(return_value="owner"),
-            resolve_callback_secret=AsyncMock(return_value="synthetic-secret"),
         )
         worker = ApprovalDeliveryWorker(
             repository,
@@ -410,7 +408,6 @@ async def test_source_runtime_reuses_correlation_without_exporting_local_fence()
         owning_schema="relationship",
         dispatch=_dispatch,
         resolve_owner_recipient=AsyncMock(return_value="owner-synthetic"),
-        resolve_callback_secret=AsyncMock(return_value="callback-synthetic"),
     )
     claim = _claim()
     envelope = {
@@ -470,7 +467,6 @@ async def test_lost_heartbeat_cancels_external_await_without_terminal_write() ->
 
     runtime = SimpleNamespace(
         resolve_verified_owner_recipient=AsyncMock(return_value="owner"),
-        resolve_callback_secret=AsyncMock(return_value="secret"),
         handoff=_handoff,
     )
     renderer = SimpleNamespace(render_single=Mock(return_value={"safe": "envelope"}))
@@ -590,10 +586,7 @@ async def test_lifecycle_starts_once_only_for_active_approvals_and_stops_cleanly
         owner_lookup.assert_awaited_once_with(source.db.pool, "telegram", "100200300")
         owner_lookup.return_value = None
         assert await runtime.resolve_verified_owner_recipient() is None
-        assert await runtime.resolve_callback_secret() == "synthetic-secret"
-        source._credential_store.resolve.assert_awaited_once_with(
-            "APPROVAL_CALLBACK_SECRET", env_fallback=False
-        )
+        source._credential_store.resolve.assert_not_awaited()  # no callback secret is read
         first_task = source._approval_delivery_task
         assert await start_approval_delivery_worker(source) is False
         await stop_approval_delivery_worker(source)
@@ -703,7 +696,6 @@ def _outcome_seam(scenario: str, stop: asyncio.Event) -> tuple[Any, Any]:
         resolve_verified_owner_recipient=AsyncMock(
             return_value=None if scenario == "owner_missing" else f"owner-{_SENTINEL}"
         ),
-        resolve_callback_secret=AsyncMock(return_value=f"secret-{_SENTINEL}"),
         handoff=AsyncMock(return_value=HandoffResult("confirmed", None, f"ref-{_SENTINEL}")),
         reconcile=AsyncMock(side_effect=RuntimeError(f"provider {_SENTINEL}")),
     )

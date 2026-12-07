@@ -807,7 +807,6 @@ class ApprovalAuthorityTopology:
         issuer: str,
         *,
         resolve_owner_recipient: Callable[[], Awaitable[str | None]],
-        resolve_callback_secret: Callable[[], Awaitable[str | None]],
     ) -> ApprovalRecoveryRuntime:
         """Return a narrow source runtime without enabling or starting it."""
         dispatch = self._dispatches.get(issuer)
@@ -818,7 +817,6 @@ class ApprovalAuthorityTopology:
             owning_schema=issuer,
             dispatch=dispatch,
             resolve_owner_recipient=resolve_owner_recipient,
-            resolve_callback_secret=resolve_callback_secret,
         )
 
     def approved_notify_dispatch(self, issuer: str) -> SourceApprovedNotifyDispatch:
@@ -854,7 +852,6 @@ async def approval_delivery_composition(
     cannot substitute TCP for missing peers. Rollout changes require a host
     restart; module re-enables can reuse an already installed runtime.
     """
-    from butlers.core.approval_callbacks import APPROVAL_CALLBACK_SECRET_KEY
     from butlers.core.approval_delivery_worker import (
         start_approval_delivery_worker,
         stop_approval_delivery_worker,
@@ -973,15 +970,9 @@ async def approval_delivery_composition(
                 )
                 return candidate if owner is not None else None
 
-            async def resolve_secret(source=daemon) -> str | None:
-                return await source._credential_store.resolve(
-                    APPROVAL_CALLBACK_SECRET_KEY, env_fallback=False
-                )
-
             runtime = topology.runtime(
                 daemon.config.name,
                 resolve_owner_recipient=resolve_owner,
-                resolve_callback_secret=resolve_secret,
             )
             runtimes.append((daemon, runtime))
             daemon._approval_delivery_runtime = runtime
