@@ -207,6 +207,23 @@ Scope: v1-mandatory
 - **WHEN** an online operation encounters connection failure, insufficient catalog visibility, a normal-role request to cross a protected downgrade boundary, or an authorized managed privileged downgrade followed by rebootstrap and upgrade
 - **THEN** errors remain truthful and sanitized, unreadable provenance never admits migration, normal roles cannot drop the protected boundary, and only the existing authorized disposable privileged sequence may complete with its actual revision/data state independently read back
 
+### Requirement: Calendar Event Revisions Are Writer-And-Chronicler Only
+
+`connectors.calendar_event_revisions` SHALL grant `connector_writer` only `SELECT` and `INSERT` and
+`butler_chronicler_rw` only `SELECT`; no other role, `PUBLIC` included, SHALL hold any privilege on
+it, because it keeps verbatim titles, locations and attendees. The connectors schema's default
+privileges SHALL be revoked for it at creation and after every `scripts/init-db.sql` bootstrap
+replay, and a trigger SHALL refuse `UPDATE`, `DELETE` and `TRUNCATE`.
+
+ID: REQ-database-security-017
+Source: bu-uhbhzq.1 (run 24 move 1), slice S2; owner decision 2026-11-22 (run24-calendar-journal = D)
+Scope: v1-mandatory
+
+#### Scenario: Only the writer and Chronicler can touch the journal
+
+- **WHEN** the table's ACL is read after migration or after a bootstrap replay
+- **THEN** it shows `connector_writer` with SELECT and INSERT, `butler_chronicler_rw` with SELECT, and no other grantee
+
 ## Source References
 - Non-Negotiable Rule 3 (MCP-only inter-butler communication; SET ROLE is the database-level enforcement mechanism)
 - Non-Negotiable Rule 1 (User-federated; the owner controls the database, while runtime isolation fails closed)
