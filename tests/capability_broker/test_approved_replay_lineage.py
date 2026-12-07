@@ -40,6 +40,7 @@ from butlers.api.routers import approvals as approvals_router
 from butlers.capability_broker.assertions import (
     LIFETIME_SECONDS,
     AssertionSigner,
+    _b64,
     dashboard_assertion_payload,
     verify_assertion,
 )
@@ -50,7 +51,7 @@ from butlers.capability_broker.verification import (
     service_plane_tool_names,
 )
 from butlers.core import fact_authority, goal_lineage
-from butlers.core.capability_json import arguments_digest
+from butlers.core.capability_json import arguments_digest, canonical_bytes
 from butlers.core.goal_lineage import (
     APPROVED_REPLAY_ORIGIN,
     APPROVED_REPLAY_PRINCIPAL,
@@ -817,10 +818,14 @@ def test_wire_assertion_and_from_payload_refuse_approved_replay() -> None:
         signer.sign(payload)
     with pytest.raises(ValueError, match="approved_replay"):
         VerifiedLineage.from_payload(payload)
-    # Even a forged JWS carrying approved_replay is refused by verify_assertion.
+    # Even a canonically signed Ed25519 JWS carrying approved_replay is refused by verify_assertion.
+    header = _b64(canonical_bytes({"alg": "EdDSA", "kid": signer.kid}))
+    body = _b64(canonical_bytes(payload))
+    sig = _b64(signer.ed25519.sign(f"{header}.{body}".encode("ascii")))
+    signed_approved_replay = f"{header}.{body}.{sig}"
     with pytest.raises(BrokerRefused):
         verify_assertion(
-            "a.b.c",
+            signed_approved_replay,
             keys={"broker-1": signer.ed25519.public_key()},
             audience="messenger",
             capability="email_send_message",
@@ -1068,8 +1073,16 @@ async def test_approved_replay_blocks_other_tools_spawned_tasks_and_outer_servic
     db = _InMemoryApprovalsDB()
     action_id = db.put(_approved_row(decided_by="human:dashboard"))
     checks: dict[str, Any] = {}
+    server_ref: list[Any] = []
 
     async def probe_inside_replay(_args: dict[str, Any], _attempt: int) -> dict[str, Any]:
+        # A second synchronous call to the same wrapped tool in this scope is refused (one-shot).
+        same_tool = await server_ref[0].get_tool("email_send_message")
+        try:
+            await same_tool.fn(**_ARGS)
+            checks["same_task_second_call"] = False
+        except ToolError:
+            checks["same_task_second_call"] = True
         # Different model-reachable tool is refused.
         checks["other_tool"] = unverified_call_refusal("other_model_tool") is not None
         # Enclosing service-plane marker is cleared inside lineage_scope.
@@ -1080,19 +1093,28 @@ async def test_approved_replay_blocks_other_tools_spawned_tasks_and_outer_servic
         checks["spawned_same_tool"] = (
             await asyncio.create_task(_refusal_for("email_send_message")) is not None
         )
+        # Active handler still sees its own lineage after the one-shot wrapper token is spent.
+        checks["lineage_still_bound"] = (
+            current_lineage() is not None
+            and current_lineage().principal == APPROVED_REPLAY_PRINCIPAL
+        )
         return {"status": "sent"}
 
     async with _enforced_approvals_domain(db, handler_side_effect=probe_inside_replay) as dom:
+        server_ref.append(dom.server)
         is_err, result = await dom.mcp_call(
             "dispatch_approved_action", {"action_id": str(action_id)}
         )
         assert not is_err
         assert result["status"] == "executed"
+        assert dom.calls() == 1
 
     assert checks == {
+        "same_task_second_call": True,
         "other_tool": True,
         "outer_service_tool": True,
         "spawned_same_tool": True,
+        "lineage_still_bound": True,
     }
 
     # Outside lineage_scope, even inside service_plane_scope, the model tool is refused.
@@ -1121,6 +1143,45 @@ async def test_unrelated_outer_verified_lineage_cannot_replay_another_tool() -> 
     with lineage_scope(_goal_lineage(exposed=False, capability="other_model_tool")):
         res = await execute_approved_action(db, action_id, "email_send_message", _ARGS, tool_fn)
     assert (res.success, res.code) == (False, APPROVED_REPLAY_REFUSED)
+    assert ran == 0
+
+
+@pytest.mark.unit
+async def test_nested_execute_approved_action_under_active_approved_replay_is_refused() -> None:
+    """Re-entering execute_approved_action for the same tool under approved_replay is refused."""
+    goal_lineage.set_enforcement(True)
+    db = _InMemoryApprovalsDB()
+    outer_row = _approved_row(tool_name="email_send_message", tool_args=_ARGS)
+    outer_id = db.put(outer_row)
+    rule_id = uuid.uuid4()
+    inner_rule_id = db.put(
+        _approved_row(
+            tool_name="email_send_message",
+            tool_args=_ARGS,
+            approval_rule_id=rule_id,
+            decided_by=f"rule:{rule_id}",
+        )
+    )
+    inner_human_id = db.put(_approved_row(tool_name="email_send_message", tool_args=_ARGS))
+    outer_lineage = build_approved_replay_lineage(
+        outer_row, action_id=outer_id, tool_name="email_send_message", tool_args=_ARGS
+    )
+    ran = 0
+
+    async def tool_fn(**_kwargs: Any) -> dict[str, Any]:
+        nonlocal ran
+        ran += 1
+        return {"ok": True}
+
+    with lineage_scope(outer_lineage):
+        res_rule = await execute_approved_action(
+            db, inner_rule_id, "email_send_message", _ARGS, tool_fn
+        )
+        res_other = await execute_approved_action(
+            db, inner_human_id, "email_send_message", _ARGS, tool_fn
+        )
+    assert (res_rule.success, res_rule.code) == (False, APPROVED_REPLAY_REFUSED)
+    assert (res_other.success, res_other.code) == (False, APPROVED_REPLAY_REFUSED)
     assert ran == 0
 
 
@@ -1242,10 +1303,10 @@ async def test_db_non_goal_park_records_lineage_and_unrecorded_replays_exposed(
         action_id=unrecorded_id,
         tool_args={
             "subject": str(uuid.uuid4()),
-            "predicate": "note",
-            "content": "external claim",
-            "fact_source": "external_mcp",
-            "action_id": str(unrecorded_id),
+            "predicate": "knows",
+            "object": str(uuid.uuid4()),
+            "object_kind": "entity",
+            "approval_action_id": str(unrecorded_id),
         },
         client_label="claude-desktop",
         evidence_url=None,

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from butlers.core.audit_transaction import AuditTransactionError, audit_transaction
 from butlers.core.goal_lineage import (
+    APPROVED_REPLAY_PRINCIPAL,
     VerifiedLineage,
     current_lineage,
     enforcement_enabled,
@@ -284,6 +285,8 @@ async def execute_approved_action(
                 existing_row = await write_target.fetchrow(
                     "SELECT status, execution_result, session_id, decided_by, origin, "
                     "tool_name, tool_args, goal_id, approval_rule_id, "
+                    "(to_jsonb(pending_actions) ->> 'goal_invocation_id')::uuid "
+                    "AS goal_invocation_id, "
                     "(to_jsonb(pending_actions) ->> 'goal_origin') AS goal_origin, "
                     "(to_jsonb(pending_actions) ->> 'park_exposed')::boolean AS park_exposed, "
                     "(to_jsonb(pending_actions) ->> 'park_origin') AS park_origin, "
@@ -341,14 +344,15 @@ async def execute_approved_action(
                     outer_lineage = current_lineage()
                     if outer_lineage is not None:
                         if (
-                            outer_lineage.capability != effective_capability
+                            outer_lineage.principal == APPROVED_REPLAY_PRINCIPAL
+                            or outer_lineage.capability != effective_capability
                             or not in_verified_task()
                         ):
                             return ExecutionResult(
                                 success=False,
                                 error=(
-                                    f"Action {action_id} cannot replay under an unrelated "
-                                    "verified lineage"
+                                    f"Action {action_id} cannot replay under an existing "
+                                    f"{outer_lineage.principal} lineage"
                                 ),
                                 code=APPROVED_REPLAY_REFUSED,
                             )

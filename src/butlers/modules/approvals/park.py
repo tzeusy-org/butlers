@@ -246,40 +246,26 @@ async def _insert_pending_action(
     origin: str | None = None,
     parking_lineage: ParkingLineage | None = None,
 ) -> None:
-    if parking_lineage is None:
-        await connection.execute(
-            """
-            INSERT INTO pending_actions (
-                id, tool_name, tool_args, agent_summary, session_id, status, origin,
-                requested_at, expires_at, why, evidence, blast_radius, reversibility,
-                deduplication_key
-            ) VALUES ($1, $2, $3, $4, $5, 'pending', $6,
-                      $7, $8, $9, $10, $11, $12, $13)
-            """,
-            request.action_id,
-            request.tool_name,
-            request.tool_args,
-            request.agent_summary,
-            request.session_id,
-            origin,
-            request.requested_at,
-            request.expires_at,
-            request.why,
-            list(request.evidence),
-            request.blast_radius,
-            request.reversibility,
-            request.deduplication_key,
+    extra_cols = ""
+    extra_placeholders = ""
+    extra_values: tuple[Any, ...] = ()
+    if parking_lineage is not None:
+        extra_cols = ", park_exposed, park_origin, park_taint_goal_id, park_taint_invocation_id"
+        extra_placeholders = ", $14, $15, $16, $17"
+        extra_values = (
+            parking_lineage.exposed,
+            parking_lineage.origin,
+            parking_lineage.taint_goal_id,
+            parking_lineage.taint_invocation_id,
         )
-        return
     await connection.execute(
-        """
+        f"""
         INSERT INTO pending_actions (
             id, tool_name, tool_args, agent_summary, session_id, status, origin,
             requested_at, expires_at, why, evidence, blast_radius, reversibility,
-            deduplication_key, park_exposed, park_origin, park_taint_goal_id,
-            park_taint_invocation_id
+            deduplication_key{extra_cols}
         ) VALUES ($1, $2, $3, $4, $5, 'pending', $6,
-                  $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                  $7, $8, $9, $10, $11, $12, $13{extra_placeholders})
         """,
         request.action_id,
         request.tool_name,
@@ -294,10 +280,7 @@ async def _insert_pending_action(
         request.blast_radius,
         request.reversibility,
         request.deduplication_key,
-        parking_lineage.exposed,
-        parking_lineage.origin,
-        parking_lineage.taint_goal_id,
-        parking_lineage.taint_invocation_id,
+        *extra_values,
     )
 
 

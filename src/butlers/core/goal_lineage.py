@@ -247,6 +247,13 @@ _enforced = False
 _service_plane: contextvars.ContextVar[tuple[str, asyncio.Task[Any] | None] | None] = (
     contextvars.ContextVar("goal_lineage_service_plane", default=None)
 )
+# One-shot invocation consumption marker for an ``approved_replay`` scope:
+# admits exactly one wrapper check for its capability in the verified task,
+# while keeping ``_current`` bound so the single running handler's authority
+# and taint consumers keep reading the lineage.
+_replay_consumed: contextvars.ContextVar[list[bool] | None] = contextvars.ContextVar(
+    "goal_lineage_replay_consumed", default=None
+)
 
 
 def current_lineage() -> VerifiedLineage | None:
@@ -303,9 +310,15 @@ def lineage_scope(lineage: VerifiedLineage | None) -> Iterator[None]:
     token = _current.set(lineage)
     task_token = _verified_task.set(task if lineage is not None else None)
     service_token = _service_plane.set(None) if lineage is not None else None
+    replay_token = _replay_consumed.set(
+        [False]
+        if (lineage is not None and lineage.principal == APPROVED_REPLAY_PRINCIPAL)
+        else None
+    )
     try:
         yield
     finally:
+        _replay_consumed.reset(replay_token)
         if service_token is not None:
             _service_plane.reset(service_token)
         _verified_task.reset(task_token)
@@ -354,8 +367,14 @@ def unverified_call_refusal(tool_name: str) -> dict[str, Any] | None:
             return None
     lineage = _current.get()
     if lineage is not None and lineage.capability == tool_name:
-        if lineage.principal == APPROVED_REPLAY_PRINCIPAL and not _in_verified_task():
-            return dict(UNVERIFIED_CALL_REFUSAL)
+        if lineage.principal == APPROVED_REPLAY_PRINCIPAL:
+            if not _in_verified_task():
+                return dict(UNVERIFIED_CALL_REFUSAL)
+            consumed = _replay_consumed.get()
+            if consumed is None or consumed[0]:
+                return dict(UNVERIFIED_CALL_REFUSAL)
+            consumed[0] = True
+            return None
         return None
     return dict(UNVERIFIED_CALL_REFUSAL)
 
