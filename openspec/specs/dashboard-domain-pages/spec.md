@@ -1642,6 +1642,132 @@ from dosage, frequency, or adherence data.
 - **THEN** the form SHALL show a typed positive-whole-number validation message
 - **AND** it SHALL NOT call the create or update mutation
 
+### Requirement: Memory details display server-stamped authorship
+
+ID: REQ-dashboard-domain-pages-060
+Source: bu-q7vx1q.26 approved dashboard outcome; REQ-module-memory-013
+Scope: v1-mandatory
+
+FactDetailPage and RuleDetailPage SHALL display content authorship from persisted server-derived authority, independently of the record's subject, request ID, and source episode availability. The existing episode provenance links, unavailable-source text, lifecycle controls, and error boundaries SHALL remain intact.
+
+#### Scenario: Detail identifies the content author honestly
+
+- **WHEN** a fact or rule detail has owner, owner-device, third-party, system, mixed, or NULL content authority
+- **THEN** the page SHALL distinguish those classes and link an identified author to its entity page using its canonical name when resolved
+- **AND** it SHALL not infer a physical device name, scheduled execution, known record age, or owner authority from missing stamps or request metadata
+- **AND** unavailable episode sources SHALL remain non-links with their existing availability state
+
+#### Scenario: Endorsement and held guidance retain their actual meaning
+
+- **WHEN** a rule has a recorded endorsement
+- **THEN** its detail SHALL show the recorded endorser and date, keeping unresolved identity explicit
+- **WHEN** a live unendorsed rule is held
+- **THEN** its waiting link SHALL open the actual rules register filtered by held=true
+- **AND** maturity and pagination SHALL preserve that filter, with a visible way to clear it
+- **AND** retired, forgotten, or endorsed rules SHALL not be presented as guidance waiting for the owner
+
+### Requirement: Calendar workspace discloses what it holds back
+
+ID: REQ-dashboard-domain-pages-062
+Source: bu-5ii4gj.4 (run 26 move 4), slice D1
+Scope: v1-mandatory
+
+The calendar workspace read SHALL NOT drop events silently. A title that repeats more than 20 times
+on one display-timezone day on a page SHALL be left out of `entries` and returned in
+`suppressed_groups` with its title, day, count and entries. `has_more` and `next_cursor` SHALL be
+derived from the raw page, before cross-source dedup, the drop of rows with unusable timestamps and
+suppression, so a page that loses rows to any of them still reports the rows behind it. The page SHALL show each suppressed group as a counted chip that expands
+to its entries, and SHALL say so when the fetch ended at its page cap with `has_more` still true,
+rather than present the window as complete.
+
+#### Scenario: A packed day shows what was hidden
+
+- **WHEN** 25 events titled "Standup" fall on one day
+- **THEN** `entries` omits them and `suppressed_groups` holds one group with count 25 and those entries
+- **AND** the page shows "25 hidden: Standup on Tue 24 Nov" that expands to the 25 entries
+
+#### Scenario: Dedup does not end pagination
+
+- **WHEN** a full page of raw rows collapses below the page size through cross-source dedup
+- **THEN** `has_more` is true and `next_cursor` is set, and the next page continues from the last raw row
+
+#### Scenario: Suppression does not end pagination
+
+- **WHEN** a full page is entirely one suppressed group and more rows follow
+- **THEN** `has_more` is true and `next_cursor` is set
+
+#### Scenario: A capped fetch says it is incomplete
+
+- **WHEN** the client reaches its page cap and the last page still reports `has_more`
+- **THEN** the page shows that later events are not shown and does not present the window as complete
+
+### Requirement: The briefing day follows the owner's local clock
+
+ID: REQ-dashboard-domain-pages-063
+Source: bu-5ii4gj.2 (run 26 move 2), slice P1
+Scope: v1-mandatory
+
+The calendar day-briefing card SHALL target the day after the browser-local current day and SHALL
+recompute that day at local midnight, with a re-read at least every minute and on window focus,
+pageshow and tab visibility, so a page left open across midnight or an operating-system sleep
+never labels or fetches a stale day.
+
+#### Scenario: A tab left open across midnight
+
+- **WHEN** the page is open at 23:59 on 26 Nov and the clock passes midnight
+- **THEN** the briefing heading and request move to 28 Nov without a reload
+
+#### Scenario: A tab resumed after sleep
+
+- **WHEN** the clock jumps past midnight while no timer ran and the window regains focus
+- **THEN** the day is re-read at once
+
+### Requirement: The owner agenda shows in the shell and Overview
+
+ID: REQ-dashboard-domain-pages-064
+Source: bu-5ii4gj.2 (run 26 move 2), slice P3
+Scope: v1-mandatory
+
+The dashboard SHALL read `/api/now` through a `useNow` hook under the `['now']` query key and show a
+`NowStrip` in the Shell header and at the top of the Overview. The strip SHALL show only the
+`owner.agenda` line of the card (not the other signals), which is a door to its page or entry. The key SHALL be invalidated on `calendar` bus events and on a boundary timer, not polled.
+When the `/now` surface is off and answers 404, the strip SHALL render nothing and no invented
+line. A change of the agenda line SHALL be announced through a polite live region only when the
+line changes, and where two strips are on screen (Overview at md and wider) only one SHALL carry a
+live region, so a change is read once.
+
+#### Scenario: Agenda lines render with a door
+
+- **WHEN** `/api/now` returns an agenda line for an event
+- **THEN** the strip shows its text with a link to `/calendar?entry=` for that event
+
+#### Scenario: The surface is off
+
+- **WHEN** `/api/now` answers 404
+- **THEN** the strip is absent and no placeholder line appears
+
+#### Scenario: A calendar event refreshes the strip
+
+- **WHEN** a `calendar` bus event arrives
+- **THEN** the `['now']` query is invalidated
+
+### Requirement: The calendar shows a foreign-zone event's own clock
+
+ID: REQ-dashboard-domain-pages-065
+Source: bu-5ii4gj.5 (run 26 move 5), slice P3
+Scope: v1-mandatory
+
+The calendar grid, agenda and event detail SHALL show a timed event's start in its own zone beside
+the displayed time when its `source_timezone` is known and differs from the display zone at that
+instant (a different zone on the same offset adds nothing). An event in the display zone, an
+all-day event and an event with an unknown zone SHALL show no second time in the grid or agenda, and
+the detail panel SHALL say "zone unknown" for a provider event with no known zone rather than guess.
+
+#### Scenario: A foreign-zone event shows its own clock
+
+- **WHEN** a London event is shown under a Sydney display zone
+- **THEN** its block shows the Sydney time and "09:00 London", and a Sydney event in the same week shows no second time
+
 ## Source References
 
 - `frontend/src/index.css` — `--severity-low`, `--severity-medium`,

@@ -1115,6 +1115,686 @@ A broker-forwarded `calendar_update_event` whose verified assertion names the `r
 - **AND** the approvals record SHALL show a failed execution, never an executed one
 - **AND** the undo's write SHALL be etag-bound, sent exactly once, and a 412 SHALL also decline
 
+### Requirement: Organizer Verdict
+
+The calendar SHALL compute one verdict per organizer with a pure function `organizer_verdict`
+whose result is one of `owner`, `known_entity`, `known_domain`, `vouched`, `first_contact`,
+`blocked` or `unknown`, together with lure badges from the closed set `hidden_guest_list_large`,
+`organizer_domain_mismatch_conference`, `external_link_present`, `from_gmail` and `mass_invite`.
+Inputs SHALL be server-verified provider fields (organizer email, the owner's own email, attendee
+count, guests-hidden flag, event type, conference domain) and the owner-owned lookups passed in as
+values: the identity class of the organizer address, whether connector or global ingestion
+policy blocks it, and whether the owner vouched for it. The function SHALL NOT accept or read an event title, description, location or
+any other free text. Precedence SHALL be `owner`, then `blocked`, then `known_entity`, then
+`known_domain`, then `vouched`, then `first_contact`. When either lookup could not be read the verdict SHALL be
+`unknown`, never a `known_*` value and never `owner` unless the organizer address equals the
+owner's own address.
+
+ID: REQ-module-calendar-039
+Source: bu-5ii4gj.6 (run 26 move 6), slice S1
+Scope: v1-mandatory
+
+#### Scenario: Blocked outranks known
+
+- **WHEN** the organizer address resolves to a known entity and a connector rule blocks that sender
+- **THEN** the verdict is `blocked`
+
+#### Scenario: An unreadable lookup never admits
+
+- **WHEN** the identity lookup raises
+- **THEN** the verdict is `unknown`, not `first_contact` and not `known_entity`
+
+#### Scenario: Free text cannot change the verdict
+
+- **WHEN** an event title or description claims the organizer is the owner or a known contact
+- **THEN** the verdict is identical to the same event without that text, and the function signature has no text parameter
+
+### Requirement: Verdict Stamp and Re-Stamp Sweep
+
+The calendar projection SHALL stamp `organizer_verdict`, `lure_badges` and `verdict_version` into
+every provider event's metadata when it writes the event. A bounded, idempotent sweep SHALL stamp
+existing events that have no stamp or an older `verdict_version`, and SHALL re-stamp events when a
+verdict input changes; re-stamping the same (event id, `verdict_version`) with unchanged inputs
+SHALL write nothing. The cross-schema reads SHALL go through SECURITY DEFINER functions that
+return an error on a read failure rather than an empty result, so that a failure stamps `unknown`.
+
+ID: REQ-module-calendar-040
+Source: bu-5ii4gj.6 (run 26 move 6), slice S1
+Scope: v1-mandatory
+
+#### Scenario: Existing rows are stamped
+
+- **WHEN** an event projected before this change comes from an organizer matched by a connector block rule and the sweep runs
+- **THEN** its metadata carries `organizer_verdict = blocked` and the current `verdict_version`
+
+#### Scenario: The sweep is idempotent and bounded
+
+- **WHEN** the sweep runs twice with unchanged inputs and more unstamped events than its batch size
+- **THEN** each run stamps at most one batch, and the second run over stamped rows writes nothing
+
+### Requirement: Invitation Quarantine
+
+An invitation whose response status is `needsAction` and whose organizer verdict is
+`first_contact`, `blocked` or `unknown`, or which carries no stamp, SHALL be quarantined: it SHALL
+hold no time, SHALL NOT count toward day load or conflicts, SHALL NOT trigger prep, the meeting
+card or the debrief, and its title and description SHALL NOT reach a prompt. An event the owner
+has accepted, declined or marked tentative SHALL be unaffected regardless of verdict. A
+`known_entity`, `known_domain`, `vouched` or `owner` organizer SHALL NOT be quarantined. Readers SHALL
+exclude quarantined invitations before reading their text.
+
+ID: REQ-module-calendar-041
+Source: bu-5ii4gj.6 (run 26 move 6), slice S2
+Scope: v1-mandatory
+
+#### Scenario: A first-contact invite holds no time
+
+- **WHEN** a needsAction invitation from a `first_contact` organizer overlaps an accepted event
+- **THEN** no conflict is reported and the invitation appears in the quarantine section of the invitation list
+
+#### Scenario: The owner's accept wins
+
+- **WHEN** the owner has accepted an invitation whose organizer verdict is `blocked`
+- **THEN** the event counts toward load and conflicts as an accepted event
+
+#### Scenario: The quarantine section shows time and verdict only
+
+- **WHEN** the invitation list is read and a quarantined invitation exists
+- **THEN** its entry carries the entry id, start, end, timezone, verdict and lure badges, and no title, description, location, organizer or attendee
+
+#### Scenario: An unreadable verdict degrades the envelope
+
+- **WHEN** a needsAction invitation carries no verdict stamp
+- **THEN** it is listed as quarantined with verdict `unknown` and the response reports `issues_available = false`
+
+#### Scenario: No reader takes quarantined text into a prompt
+
+- **WHEN** the meeting card, prep, debrief, household context, context producer or Chronicler calendar adapter reads a quarantined invitation, including one on the owner's own calendar
+- **THEN** it contributes no time, no context and no text, and a contract test fails when a SQL statement reading `calendar_events` carries neither the quarantine predicate nor an inline `-- quarantine-exempt: <reason>` comment
+
+#### Scenario: Provider-direct event reads return a stub for a quarantined invitation
+
+- **WHEN** `calendar_list_events` or `calendar_get_event` returns an event whose owner attendee is unanswered and whose stored organizer verdict is `first_contact`, `blocked`, `unknown` or missing, or the verdict lookup fails
+- **THEN** the event is returned as its time, `organizer_verdict` and the title `[quarantined invitation]`, with no description, attendees or location
+
+#### Scenario: Provider free/busy is not a reader of stored invitations
+
+- **WHEN** free slots are computed from the provider's free/busy answer
+- **THEN** that answer is outside this requirement; the quarantine applies to the stored event rows only
+
+### Requirement: Organizer Vouch and Block
+
+The owner SHALL be able to Vouch for or Block the organizer of a stored invitation through an
+owner-only dashboard route that takes only the entry id and the verb. The organizer address SHALL
+be read from the stored event, never from the request, and the route SHALL refuse an entry whose
+organizer is missing or is the owner. A verb SHALL write ordinary ingestion rules scoped to the
+calendar connector only and never to `global`, one per registered calendar endpoint, in one
+transaction: Block writes `block` and Vouch writes `pass_through`, so a calendar Block never blocks
+the same sender's email or messages. A verb SHALL be idempotent, and a Vouch SHALL remove the Block
+rules the verb wrote and a Block the Vouch rules it wrote, keeping rules the owner wrote any other
+way. A Vouch SHALL yield the `vouched` verdict only for an organizer that is otherwise
+`first_contact`. A Vouch rule has priority 10 and is evaluated first among connector rules, so it
+beats a manual same-scope block at a higher priority number; a same-scope block at a lower number,
+or at 10 and older, still wins, and a global block always wins. Concurrent verbs on one organizer
+SHALL serialise. After the rules change the organizer's stored events SHALL be re-stamped at once, and
+`verdict_version` SHALL advance so earlier stamps are re-stamped by the sweep.
+
+ID: REQ-module-calendar-042
+Source: bu-5ii4gj.6 (run 26 move 6), slice S3
+Scope: v1-mandatory
+
+#### Scenario: A vouch lifts a first contact out of quarantine
+
+- **WHEN** the owner vouches for the organizer of a quarantined invitation
+- **THEN** one `pass_through` rule exists per calendar endpoint, the organizer's events are re-stamped `vouched`, and the invitation is no longer quarantined
+
+#### Scenario: A calendar block does not touch the sender's other channels
+
+- **WHEN** the owner blocks a calendar organizer who also writes to the owner by email
+- **THEN** only `connector:google_calendar:*` rules are written and no global or email rule changes
+
+#### Scenario: A vouch does not override a block
+
+- **WHEN** a global rule blocks the organizer and the owner vouches for the same address
+- **THEN** the stored events stay `blocked`
+
+#### Scenario: The organizer comes from the stored row
+
+- **WHEN** the request body carries an organizer address
+- **THEN** the route refuses it and no rule is written
+
+### Requirement: Calendar Event Participants
+
+Every provider calendar event SHALL have one participant record per attendee address in
+`calendar_event_participants`, written by the calendar projection when it writes the event. A row
+SHALL carry the normalized address, the organizer-supplied display name only for an `ambiguous` or
+`unresolved` address (untrusted, never shown to a reader), a role (`organizer`, `required`, `optional` or
+`resource`), the attendee's response status, a resolution state (`exact`, `ambiguous`,
+`unresolved`, `owner`, `resource` or `manual`), the resolved entity id when the state is `exact`,
+`owner` or `manual`, the resolver version and the resolution time. An empty attendee list SHALL
+delete the provider-derived rows of that event and keep its `manual` rows. The same payload
+synced twice SHALL produce identical rows. A participant row SHALL be an "invited" claim: it
+SHALL NOT be written as an interaction, an encounter or an owner assertion. A quarantined
+invitation (REQ-module-calendar-041) SHALL have no provider-derived participant rows. Readers
+SHALL receive entity ids and the entity's own canonical name, resolved at read time and never the
+organizer-supplied display name; a normalized address SHALL NOT appear in a prompt,
+a log line or an MCP response, and unresolved attendees SHALL be reported as a count.
+
+ID: REQ-module-calendar-043
+Source: bu-5ii4gj.3 (run 26 move 3), slice S1
+Scope: v1-mandatory
+
+#### Scenario: A synced meeting resolves its attendees
+
+- **WHEN** a Google event whose attendees are the owner, a known contact with one active `has-email` fact, an unknown address and a room resource is projected
+- **THEN** four rows exist with resolutions `owner`, `exact` (carrying the contact's entity id), `unresolved` and `resource`
+
+#### Scenario: A replay changes nothing
+
+- **WHEN** the same payload is projected twice
+- **THEN** the participant rows are identical
+
+#### Scenario: An empty attendee list keeps manual links
+
+- **WHEN** a provider update arrives with no attendees for an event that has provider rows and a manual row
+- **THEN** the provider rows are deleted and the manual row is kept
+
+#### Scenario: A quarantined invitation mints nothing
+
+- **WHEN** an unanswered invitation from a `first_contact` organizer is projected
+- **THEN** no provider-derived participant row exists for it, and a later accept by the owner derives them
+
+### Requirement: Deterministic Attendee Resolution
+
+Attendee addresses SHALL be resolved by a pure function over exact normalized (trimmed,
+case-folded) addresses and the active, live `has-email` claimants returned for them. An address
+with exactly one live claimant SHALL resolve to it; an address with two or more live claimants
+SHALL be `ambiguous` and SHALL name no entity; an address with none SHALL be `unresolved`. The
+resolver SHALL NOT use a model, a name, a domain, a prefix or any fuzzy comparison, and SHALL NOT
+create an entity. The claimants SHALL come from the SECURITY DEFINER function
+`public.attendee_identity_claims(text[])`, which SHALL accept at most 200 addresses, match them
+exactly, return no names, exclude merged, deleted and unidentified entities, and be executable by
+the calendar-hosting butler roles only. When that read fails, the event write SHALL still commit,
+the event's prior participant rows and resolver version SHALL stay, a failure counter SHALL
+increment, and readers SHALL be told the participants are unavailable rather than shown an empty
+list.
+
+ID: REQ-module-calendar-044
+Source: bu-5ii4gj.3 (run 26 move 3), slice S1
+Scope: v1-mandatory
+
+#### Scenario: Two claimants never guess
+
+- **WHEN** an attendee address is an active `has-email` of two live entities
+- **THEN** the row's resolution is `ambiguous` and its entity id is null
+
+#### Scenario: A failed read does not lose the event
+
+- **WHEN** the claimant read raises while a provider event is projected
+- **THEN** the event row is written, existing participant rows are unchanged, and the participants read as unavailable
+
+#### Scenario: The read cannot enumerate
+
+- **WHEN** the definer is called with more than 200 addresses or by a role that is not a calendar-hosting butler role
+- **THEN** it refuses
+
+### Requirement: Participants Follow Entity Rebind
+
+Entity rebind SHALL repoint `calendar_event_participants` rows from the source entity to the
+survivor in the same step that repoints `calendar_event_entities`, deleting a `manual` row that
+would duplicate the survivor's on the same event.
+
+ID: REQ-module-calendar-045
+Source: bu-5ii4gj.3 (run 26 move 3), slice S1
+Scope: v1-mandatory
+
+#### Scenario: A merge repoints participants
+
+- **WHEN** entity A is merged into entity B and an event has participant rows for A
+- **THEN** those rows carry B's entity id afterwards
+
+### Requirement: Participants Are Re-resolved When Claimants Change
+
+A change to who holds an address (a `has-email` fact that appears, is retracted, or gains a second
+holder) SHALL reach the participant rows of events whose attendee list did not change. A bounded
+sweep run after each successful provider sync SHALL re-derive the provider rows of non-quarantined
+provider events starting within 30 days before and 14 days after now that already have current
+provider rows (an event with no attendees is skipped, so it cannot spend the batch), nearest to
+now first, at most a fixed batch per run, skipping an event checked within the last hour. An unchanged event SHALL be left untouched, `manual` rows SHALL be kept, a failed
+claimant read SHALL leave the prior rows in place (never an empty list), and a sweep failure SHALL
+NOT fail the sync. Re-resolution SHALL NOT rewrite any interaction or encounter already written
+from earlier rows.
+
+ID: REQ-module-calendar-050
+Source: bu-5ii4gj.3 (run 26 move 3), slice S4
+Scope: v1-mandatory
+
+#### Scenario: A late has-email resolves an unresolved attendee
+
+- **WHEN** an event was synced with an address no entity held, then an entity gains that address as an active `has-email` fact, and the sweep runs
+- **THEN** the participant row for that address has resolution `exact` and that entity's id
+
+#### Scenario: A second holder makes the address ambiguous
+
+- **WHEN** a second entity gains an address an event's participant row resolved `exact`, and the sweep runs
+- **THEN** the row is `ambiguous` and carries no entity id
+
+#### Scenario: A lost claim unresolves the address
+
+- **WHEN** the only active `has-email` fact for an address is retracted and the sweep runs
+- **THEN** the participant row for that address is `unresolved`
+
+#### Scenario: The sweep is bounded and leaves the rest alone
+
+- **WHEN** the sweep runs
+- **THEN** it checks at most the batch size, skips events checked within the hour, ignores events outside the window and quarantined events, keeps `manual` rows, and writes nothing for an event whose rows are unchanged
+
+### Requirement: Write Overlap Check Spans Owner Time
+
+A calendar write that is overlap-checked (event create, event update, and a replan move) SHALL be
+checked against the calendar the write targets, through the provider's free/busy, and against
+every other owner calendar from the stored projection: every source whose stored role is `owner`
+or `butler`, and the primary calendar even when it has no source row yet. Another person's shared
+calendar SHALL NOT be consulted. Stored rows SHALL exclude cancelled events, free (transparent)
+events, invitations the owner declined and quarantined invitations (REQ-module-calendar-041), so an outsider's invite cannot veto a
+write, and an event being updated SHALL be excluded by its event id rather than by its time
+window. An owner calendar with no source row, or with no successful sync within
+`PROJECTION_STALENESS_MULTIPLIER` configured poll intervals (10 minutes at the 5 minute default,
+the sync deadman's own expression), SHALL make the check unavailable. When the check is unavailable, because
+free/busy, the role ledger or a stored read failed, the write SHALL be refused with "Couldn't read
+your calendars to check for overlaps. Try again, or allow overlap to write anyway."; a replan move
+SHALL be declined with the reason `conflict_check_unavailable`. Under the `allow_overlap` policy an
+unavailable check SHALL NOT block the owner's write, no conflict SHALL be claimed, and no approval
+SHALL be queued from it; a replan move is still declined. A source the owner switched off in the sources toggle SHALL be left out of the owner set, with one
+warning per check, and the result SHALL carry `conflict_check: "partial"` and
+`skipped_calendars` (a count, never ids); a no-park replan move SHALL be declined on a partial check
+like an unavailable one, while a plain owner write proceeds. Dates and naive datetimes SHALL be read in the candidate's timezone, so an
+all-day write is checked like any other. A write SHALL NOT report `clear` from a
+check that did not read the owner's calendars, except by that explicit `allow_overlap` choice.
+
+ID: REQ-module-calendar-046
+Source: bu-5ii4gj.4 (run 26 move 4), slice A
+Scope: v1-mandatory
+
+#### Scenario: A block over a primary-calendar meeting reports the conflict
+
+- **WHEN** a Butlers block is created over a meeting on the owner's primary calendar
+- **THEN** the result is a conflict naming that meeting and nothing is written
+
+#### Scenario: A shared calendar of another person is not checked
+
+- **WHEN** another person's shared calendar has an event in the window
+- **THEN** that calendar is not consulted and the write is not reported as conflicting
+
+#### Scenario: An unreadable check refuses the write
+
+- **WHEN** free/busy for an owner calendar, or the source role ledger, cannot be read
+- **THEN** the write is refused with the unavailable message, never reported as clear
+
+#### Scenario: A quarantined invitation does not block
+
+- **WHEN** a needsAction invitation from an untrusted organizer sits on the primary calendar in the write's window
+- **THEN** it is excluded from the owner's busy time and does not veto the write
+
+#### Scenario: A stale or never-synced owner calendar makes the check unavailable
+
+- **WHEN** the primary calendar has no successful sync within 10 minutes, or has no source row
+- **THEN** the write is refused as unavailable, not checked against a narrower set
+
+#### Scenario: An all-day write is checked against all-day events
+
+- **WHEN** an all-day event is created on a day the primary calendar already has an all-day event
+- **THEN** the conflict is reported, and an all-day write on a free day proceeds
+
+#### Scenario: A switched-off source does not block writes
+
+- **WHEN** the primary calendar's sync is switched off in the sources toggle
+- **THEN** it is left out of the owner set rather than reading as stale forever
+- **AND** the write result carries `conflict_check: "partial"` with `skipped_calendars: 1`, and a
+  no-park replan move is declined as `conflict_check_unavailable`
+
+#### Scenario: Allow overlap proceeds when the check cannot run
+
+- **WHEN** the policy is `allow_overlap` and the check is unavailable
+- **THEN** the write proceeds with no conflict claimed and no approval queued
+
+#### Scenario: A no-park move onto a primary-calendar meeting is declined
+
+- **WHEN** a replan move would land on a meeting on the owner's primary calendar
+- **THEN** the move is declined with the reason `conflicts` and nothing is written
+
+### Requirement: Scheduled-Task Mirrors Keep Their Truth
+
+A scheduled task mirrored to the Butlers calendar SHALL keep the caller's stable handle in
+`calendar_link_id` and SHALL reserve `calendar_event_id` for the provider's event id, so a
+butler-authored task is created on the provider instead of being patched at an id that does not
+exist. Each mirrored task SHALL record `mirror_state` (`pending`, `mirrored`, `failed` or
+`retiring`), its last error and attempt count. A failed create or update SHALL set `failed` and a
+failed delete of a disabled task's provider copy SHALL set `retiring`; both SHALL keep the provider
+id, log at warning and be retried on every sync, and the provider id SHALL be cleared only after the
+provider copy is deleted or reported missing. A task whose provider copy matches what was last sent
+SHALL send nothing. A provider copy reported missing on update SHALL be created again. Calendar sync
+health SHALL report the failed and retiring counts and SHALL mark the internal scheduler source
+failed while any are non-zero, and the dashboard workspace source freshness SHALL carry the same
+counts and report the internal scheduler source `failed` while any are non-zero.
+
+A failed mirror SHALL be retried with a bounded exponential backoff (a minute doubling to an hour)
+and the warning SHALL be logged only when the row enters a failure state, not on every retry. A
+failed create or update SHALL park after 8 attempts, no longer retried until what would be sent changes
+(not merely until the row is touched), and still count as failed. A retiring row SHALL keep retrying at the capped interval. A delete answered
+404 or 410 SHALL count as deleted.
+
+A create SHALL be idempotent: the provider event id SHALL be derived from the task id, passes over
+a module's mirrors SHALL NOT overlap, and a create answered 409 SHALL adopt the existing event. A
+failure to record one row SHALL NOT stop the remaining rows.
+
+Deleting a scheduled task, through `calendar_delete_butler_event`, `schedule_delete` or
+`deadline_delete`, SHALL NOT strand its provider copy. A task that has, or may have, a provider copy
+SHALL be retired: disabled, hidden from listings and lookups, and kept as `retiring` until the
+mirror has deleted the provider copy, then purged. A task that was never mirrored SHALL be deleted
+outright. A retired task SHALL NOT be dispatched, claimed by a tick that read it before the retire,
+triggered, edited, re-enabled, listed or projected as an event. A task deleted while its create is in flight SHALL have the just-created event removed.
+
+ID: REQ-module-calendar-048
+Source: bu-5ii4gj.4 (run 26 move 4), slice B
+Scope: v1-mandatory
+
+#### Scenario: A butler-authored task is mirrored and stays addressable
+
+- **WHEN** a task created with a link id is pushed
+- **THEN** the provider event is created, its id is stored apart from the link id, and both resolve the task
+
+#### Scenario: A failed push is visible and retried
+
+- **WHEN** the provider create or update fails
+- **THEN** the row is `failed` with its error and attempt count, sync health reports it, and the next sync retries
+
+#### Scenario: A failed delete leaves no unaddressable ghost
+
+- **WHEN** a disabled task's provider delete fails
+- **THEN** the provider id stays on the row as `retiring` and is deleted on a later sync before it is cleared
+
+#### Scenario: Deleting a mirrored task leaves no ghost
+
+- **WHEN** a mirrored task is deleted
+- **THEN** its row is retired and hidden, the mirror deletes the provider copy, and only then is the row purged
+- **AND** a delete that fails or is not yet allowed by the backoff leaves the row `retiring` and counted
+
+#### Scenario: A crash after a create does not duplicate the event
+
+- **WHEN** a create succeeded on the provider but its row was not recorded
+- **THEN** the next pass gets 409 for the derived id and adopts the event, so one provider event exists
+
+#### Scenario: A failing mirror backs off and parks
+
+- **WHEN** a mirror keeps failing
+- **THEN** it is not retried before its backoff elapses, warns once on entry, parks after 8 attempts, and still counts as failed
+
+#### Scenario: An unchanged mirror sends nothing
+
+- **WHEN** a mirrored task has not changed since its last push
+- **THEN** the sync sends no update to the provider
+
+### Requirement: The Default Calendar Is Fleet-Wide
+
+`calendar_set_primary` SHALL write the fleet-shared default-target key before changing anything and
+SHALL return an error, changing nothing, when that write fails. Every calendar butler SHALL re-read
+that key when it resolves a tool call, re-reading the provider's calendar list (at most every five minutes) when the
+stored id is unknown and ignoring it if it is still not a discovered calendar, keeping its last
+known value when the read fails and never overwriting a newer local choice with an older read, so a change made through one butler applies to
+all without a restart.
+
+ID: REQ-module-calendar-049
+Source: bu-5ii4gj.4 (run 26 move 4), slice B
+Scope: v1-mandatory
+
+#### Scenario: Another butler follows set_primary
+
+- **WHEN** one butler sets the primary calendar and a second butler then resolves a call
+- **THEN** the second butler uses the new default calendar
+
+#### Scenario: A failed save changes nothing
+
+- **WHEN** the shared key cannot be written
+- **THEN** the tool returns an error and the in-memory default is unchanged
+
+### Requirement: Owner day verdict
+
+ID: REQ-module-calendar-051
+Source: bu-5ii4gj.2 (run 26 move 2), slice P2
+Scope: v1-mandatory
+
+The calendar workspace SHALL expose a deterministic day verdict read, computed without a model,
+from the owner day sheet (REQ-module-calendar-036) so the two cannot disagree. It SHALL return the
+next commitment, committed minutes and the longest free window ahead of now for a local day, each
+with the entry it came from, the meeting in progress leading before the next one. Without a date it
+SHALL read the owner's today, or tomorrow from 18:00 owner-local. Tentative, declined and transparent events SHALL NOT count toward
+committed minutes. The opener SHALL order its clauses by urgency: the next commitment with a
+start-in countdown, then what needs the owner, then committed hours, then the longest free window,
+and each clause SHALL be a door to the entry or picker it names. A stale read SHALL withhold the
+free window, and only a readable, current day with nothing on it SHALL read "Nothing on today". A
+failed read SHALL return `available=false` and the opener SHALL render it as unknown with a
+degraded note, never as a clear, quiet or empty day.
+
+#### Scenario: A busy day is not quiet
+
+- **WHEN** a day holds six meetings, one tentative, one declined and one all-day out-of-office
+- **THEN** committed minutes cover only the attended meetings, and the next commitment and longest free window are named
+
+#### Scenario: Calm is earned
+
+- **WHEN** the day has no events and every source was read current
+- **THEN** the opener reads "Nothing on today"
+- **AND** with any source unreadable or stale it does not
+
+#### Scenario: Clauses are ordered doors
+
+- **WHEN** the day has a next meeting, committed time and a free window
+- **THEN** the clauses read next commitment with its countdown, needs-you count, committed hours, free window, in that order
+- **AND** the next clause opens that entry
+
+#### Scenario: The evening reads tomorrow
+
+- **WHEN** no date is given and the owner's local time is 19:00 on 26 Nov
+- **THEN** the verdict is for 27 Nov, labelled with that real date and not a fixed word
+
+#### Scenario: A daylight-saving day keeps true durations
+
+- **WHEN** the day is a 23-hour spring-forward or 25-hour fall-back day in the owner's zone
+- **THEN** committed minutes and the free window use elapsed time, not wall-clock subtraction
+
+#### Scenario: A failed read is unknown
+
+- **WHEN** the verdict query fails
+- **THEN** the response has `available=false` and the opener shows an unknown state with no "clear" or "quiet" wording
+
+### Requirement: Owner agenda situation
+
+ID: REQ-module-calendar-052
+Source: bu-5ii4gj.2 (run 26 move 2), slice P3
+Scope: v1-mandatory
+
+`/now` SHALL carry an `owner.agenda` line derived at read time from the day verdict
+(REQ-module-calendar-051), not from a stored slot, in the owner's local time. Its texts SHALL be
+"In meeting until HH:MM; next HH:MM" when in a meeting, "Free until HH:MM" when free with a later
+meeting, "No more today" when nothing remains, and "Unknown (last known ...)" when the calendar
+cannot be read or is stale. Declined and transparent events SHALL be ignored. The line SHALL carry
+`fresh_until`, the next boundary or the sync staleness bound, whichever is sooner, and the day
+rolls over at local midnight. An unreadable or stale calendar SHALL NOT produce a free claim, and
+with no last-known value (or one older than six hours) it SHALL read "Unknown (calendar ...)" with
+no time in it. The last-known value is held per process and in memory only. No text SHALL carry an
+event title, and a non-owner audience SHALL get no door to the event.
+
+#### Scenario: In a meeting
+
+- **WHEN** an attended event ends at 15:00 and the next starts at 16:00
+- **THEN** the line reads "In meeting until 15:00; next 16:00"
+
+#### Scenario: Declined and transparent events are ignored
+
+- **WHEN** the only event now is declined or transparent
+- **THEN** the line reads "Free until HH:MM" or "No more today", never "In meeting"
+
+#### Scenario: Unreadable calendar
+
+- **WHEN** the producer cannot read the calendar
+- **THEN** the line reads "Unknown (last known ...)" with the stale last value and makes no free-until claim
+
+#### Scenario: Non-owner audience
+
+- **WHEN** the text is rendered for a non-owner audience
+- **THEN** no event title appears
+
+### Requirement: Workspace entries keep the event's authoring zone
+
+ID: REQ-module-calendar-053
+Source: bu-5ii4gj.5 (run 26 move 5), slice P3
+Scope: v1-mandatory
+
+Each calendar workspace entry SHALL carry `source_timezone`, the IANA zone the event was authored in
+(the instance zone, else the event zone when the instance zone is invalid), alongside `timezone`, the zone `start_at` and `end_at`
+are converted to for display. The field SHALL be set only for a provider event whose payload carried
+a `timeZone` (recorded at mapping time as `source_zone_from_payload`). Internal events, scheduler
+rows (which store the `UTC` follow-the-owner sentinel) and provider events with no payload zone (which
+take the module config zone) SHALL read `null`, as SHALL a missing or invalid zone; a zone SHALL NOT
+be inferred from the display zone or any default.
+
+The grid and agenda show the event's own clock at the display zone's wall-clock geometry: an event
+whose own-zone start falls on another date or across a DST change is still placed by its display-zone
+time, and the second time is a label, not a placement.
+
+#### Scenario: A London event under a Sydney display zone
+
+- **WHEN** an event authored in `Europe/London` is read with a Sydney display zone
+- **THEN** `source_timezone` is `Europe/London`, `timezone` is `Australia/Sydney`, and the start is the Sydney wall time of the same instant
+
+#### Scenario: An invalid zone is unknown
+
+- **WHEN** the stored zone is blank or not a zone name
+- **THEN** `source_timezone` is `null`
+
+#### Scenario: A write-time default is not the event's zone
+
+- **WHEN** a scheduler row stores `UTC`, or a Google event arrives with no `timeZone`
+- **THEN** `source_timezone` is `null`
+
+### Requirement: Projected owner zone for future days
+
+ID: REQ-module-calendar-056
+Source: bu-5ii4gj.5 (run 26 move 5), slice P4
+Scope: v1-mandatory
+
+A deterministic projection SHALL answer which zone the owner will be in at a future instant from
+owner-confirmed itinerary legs and the home zone, with no model and no outside service. With no leg
+reached the zone is the home zone with basis `home_assumed`; after an owner-confirmed leg whose
+arrival the pinned table (or the owner's home city) names it is that place's zone with basis
+`confirmed_booking`; between a leg's departure and arrival, after an unconfirmed leg, and after a
+leg to a place the table does not name, the zone SHALL be unknown (`zone` absent) and no zone SHALL
+be guessed. A consumer SHALL NOT raise an off-hours observation for an unknown zone.
+
+The table is consulted by airport code first; a present airport code the table does not name is
+unmapped and SHALL NOT be rescued by the city name. The leg reached is the one with the latest
+arrival at or before the instant. Callers SHALL pass only the legs of current or future trips (a
+past trip would pin the owner to its destination) and SHALL pass the owner's home city whenever it
+is known; times SHALL be timezone-aware.
+
+#### Scenario: Confirmed trip then return
+
+- **WHEN** a confirmed outbound leg arrives in London and a confirmed return leg arrives home
+- **THEN** instants between arrival and the return departure project to `Europe/London`, the flight intervals are unknown, and instants after the return project to the home zone
+
+#### Scenario: An unconfirmed booking is not applied
+
+- **WHEN** the latest leg reached is not owner-confirmed
+- **THEN** the projected zone is unknown with basis `unconfirmed_booking`
+
+### Requirement: Off-hours meetings in the zone the owner will be in
+
+ID: REQ-module-calendar-060
+Source: bu-5ii4gj.5 (run 26 move 5), slice P4b
+Scope: v1-mandatory
+
+When the owner clock is live, the overcommitment radar SHALL raise one `off_hours_in_local_zone`
+owner condition for each timed owner meeting that touches local 23:00 to 07:00 in the projected
+zone, only when that zone is known from a confirmed booking and is not the home zone. The
+condition's text and metadata SHALL record the zone, the basis and the local start, and SHALL
+carry no title, attendee or location. An unknown zone (in flight, an unconfirmed booking, an
+unnamed place) SHALL raise nothing. An unreadable Travel schema SHALL make the tick incomplete, so
+an open condition is never resolved by the absence of legs.
+
+A Travel leg counts as a confirmed booking only when it carries a provider confirmation number and
+its trip is not cancelled or tentative. This rule is one named function (`leg_is_confirmed`) and is
+a stand-in: it is to be replaced by the owner clock's owner-confirm evidence (RFC 0038 S1,
+bu-dhloi1.21) in that one place.
+
+#### Scenario: A 09:00 home meeting during a confirmed London trip
+
+- **WHEN** a confirmed trip puts the owner in London and an owner meeting is at 09:00 in the home zone (02:00 in London)
+- **THEN** one open `off_hours_in_local_zone` condition records `Europe/London`, `confirmed_booking` and `02:00`
+
+#### Scenario: A booking without a confirmation number
+
+- **WHEN** the leg has no confirmation number
+- **THEN** no off-hours condition is raised
+
+#### Scenario: A trip that ended before the meeting is not read
+
+- **WHEN** the only confirmed trip ended before the meeting day
+- **THEN** its legs are not passed to the projection and no off-hours condition is raised
+
+### Requirement: Domain time claim projection
+
+ID: REQ-module-calendar-061
+Source: bu-5ii4gj.13 (run 26 move 13), slice S2
+Scope: v1-mandatory
+
+`CalendarModule` SHALL expose an in-process `reconcile_domain_claims(source_butler, claims,
+complete, window_start)` that the owning butler's own job calls inside its own daemon. For each claim with presence
+`block` or `reminder` it SHALL upsert one `lane="butler"` row in that butler's own
+`calendar_events`, keyed `(source_id, origin_ref = "claim:" + claim_key)`, carrying the claim's
+`record_version` in its metadata; a claim with presence `overlay` SHALL produce no row. A changed
+`record_version` SHALL update the row in place, as follows. The claim carries a span signature (its
+times, timezone, all-day flag and label). An unchanged `record_version`, presence and span signature
+SHALL write nothing, whatever the row's times or title now say. A new `record_version` whose span
+signature is unchanged SHALL refresh the claim's metadata only, leaving the owner's times and title
+on the row.
+A changed span signature, a changed presence or a revival SHALL rewrite the row from the claim and
+drop any owner override. A claim row the owner deleted SHALL stay gone until the claim's span
+signature changes. When `complete` is true, a `claim:` row of that
+butler whose claim is absent or whose status is `settled` or `cancelled` SHALL be retracted, but only
+if the row ends at or after `window_start`: a row that has slid out of the producer's window keeps
+its last state. A claim's label SHALL be at most 120 characters (producers clip longer labels with an ellipsis) and
+its door at most 2 KB serialized, or the claim is invalid. The result SHALL report the invalid claims
+and whether retraction ran. It SHALL
+write only the calling butler's own rows: no cross-schema write, no new MCP tool, and no write to the
+owner's primary calendar.
+
+#### Scenario: Reconcile is idempotent
+
+- **WHEN** the same complete claim set is reconciled twice
+- **THEN** the second run writes nothing
+
+#### Scenario: A row that left the window is not retracted
+
+- **WHEN** a complete reconcile no longer lists a claim whose row ended before `window_start`
+- **THEN** the row stays confirmed and the provider copy is not deleted
+
+### Requirement: A retracted claim row is cancelled, not deleted
+
+ID: REQ-module-calendar-062
+Source: bu-5ii4gj.13 (run 26 move 13), slice S2
+Scope: v1-mandatory
+
+Retracting a claim row SHALL set its status to cancelled, so the existing outbound push of cancelled
+butler-lane rows removes the provider's copy and the history stays (the push behaviour is unchanged;
+the reconcile is tested at that seam). A claim that returns (the record becomes active again) SHALL revive the
+same row, not create a second one. A butler's reconcile SHALL touch only rows whose `origin_ref`
+starts with `claim:`.
+
+#### Scenario: A returning claim revives its row
+
+- **WHEN** a retracted claim's record becomes active again
+- **THEN** the same row is un-cancelled, and the push recreates the provider copy if it was removed, or updates it otherwise
+
 ## Source References
 
 - Non-Negotiable Rule 1 (single-owner data sovereignty)
