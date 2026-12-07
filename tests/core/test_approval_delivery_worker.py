@@ -32,6 +32,8 @@ from butlers.core.approval_delivery_worker import (
     stop_approval_delivery_worker,
 )
 
+_TOKENS = {"approve": "od1:synthetic-approve", "reject": "od1:synthetic-reject"}
+
 
 class _IdleRepository:
     cancel_ineligible_presentations = AsyncMock(return_value=0)
@@ -362,6 +364,7 @@ async def test_recovery_transport_requires_kernel_peer_admission(tmp_path, monke
             cancel_ineligible_presentations=AsyncMock(return_value=0),
             claim_next=AsyncMock(return_value=claim),
             load_render_subject=AsyncMock(return_value=object()),
+            prepare_owner_delivery=AsyncMock(return_value=_TOKENS),
             mark_handoff_started=AsyncMock(return_value=True),
             heartbeat=AsyncMock(return_value=True),
             complete_handoff=AsyncMock(return_value=True),
@@ -449,6 +452,7 @@ async def test_lost_heartbeat_cancels_external_await_without_terminal_write() ->
         cancel_ineligible_presentations=AsyncMock(return_value=0),
         claim_next=AsyncMock(return_value=claim),
         load_render_subject=AsyncMock(return_value=object()),
+        prepare_owner_delivery=AsyncMock(return_value=_TOKENS),
         record_prestart_retry=AsyncMock(return_value=True),
         mark_handoff_started=AsyncMock(return_value=True),
         heartbeat=AsyncMock(return_value=False),
@@ -675,6 +679,7 @@ def _outcome_seam(scenario: str, stop: asyncio.Event) -> tuple[Any, Any]:
         load_render_subject=AsyncMock(
             return_value=None if scenario == "subject_unavailable" else object()
         ),
+        prepare_owner_delivery=AsyncMock(return_value=_TOKENS),
         record_prestart_retry=AsyncMock(return_value=True),
         mark_handoff_started=AsyncMock(return_value=scenario != "start_refused"),
         heartbeat=AsyncMock(return_value=True),

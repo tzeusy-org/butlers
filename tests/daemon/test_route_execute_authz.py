@@ -502,7 +502,7 @@ async def test_registered_approval_self_link_resolves_or_delivers_inert(
         },
         origin_butler="relationship",
         owner_recipient="12345",
-        callback_secret="synthetic-secret",
+        owner_tokens={"approve": "od1:synthetic-approve", "reject": "od1:synthetic-reject"},
         dashboard_base_url=origin,
     )
     if reference is not None:

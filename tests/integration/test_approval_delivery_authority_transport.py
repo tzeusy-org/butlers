@@ -289,7 +289,9 @@ async def _claimed_presentation(pool, *, ordinal, cohort=False):
         renderer.render_digest(subject, owner_recipient=_RECIPIENT)
         if cohort
         else renderer.render_single(
-            subject, owner_recipient=_RECIPIENT, callback_secret="synthetic-callback-secret"
+            subject,
+            owner_recipient=_RECIPIENT,
+            owner_tokens={"approve": "od1:synthetic-approve", "reject": "od1:synthetic-reject"},
         )
     )
     envelope["recovery"] = {
@@ -439,7 +441,6 @@ async def test_registered_source_authority_transport(authority_pools, case, capl
         # Registry routing applies this chart-owned host mapping before the
         # bound companion is called; it still never opens a TCP delivery path.
         monkeypatch.setenv("BUTLERS_HOST", "butlers-up.example.test")
-        from butlers.core.approval_callbacks import verify_approval_callback_token
         from butlers.credential_store import CredentialStore
         from butlers.modules.approvals.module import ApprovalsModule
 
@@ -532,17 +533,7 @@ async def test_registered_source_authority_transport(authority_pools, case, capl
                     if "callback_data" in button
                 ]
                 assert len(tokens) == 2
-                for token in tokens:
-                    verified = verify_approval_callback_token(
-                        token, requested_at=requested_at, secret="synthetic-secret"
-                    )
-                    assert verified is not None and verified.action_id == action_id
-                    assert (
-                        verify_approval_callback_token(
-                            token, requested_at=requested_at, secret="wrong-secret"
-                        )
-                        is None
-                    )
+                assert all(token.startswith("od1:") for token in tokens)
                 assert (
                     await pool.fetchval("SELECT status FROM pending_actions WHERE id=$1", action_id)
                     == "pending"

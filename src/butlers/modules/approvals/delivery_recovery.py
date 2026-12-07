@@ -500,8 +500,6 @@ class ApprovalDeliveryRepository:
             return await self._prepare_digest_delivery(claim)
         async with self._pool.acquire() as connection:
             async with connection.transaction():
-                if not await od.rollout_enabled(connection):
-                    return None
                 action = await connection.fetchrow(
                     """
                     SELECT pa.*, i.id AS intent_id
@@ -1154,14 +1152,12 @@ class ApprovalDeliveryRenderer:
         subject: DirectRenderSubject,
         *,
         owner_recipient: str,
-        callback_secret: str,
-        owner_tokens: Mapping[str, str] | None = None,
+        owner_tokens: Mapping[str, str],
     ) -> dict[str, Any]:
         return build_approval_request_envelope(
             action=subject.action,
             origin_butler=subject.origin_butler,
             owner_recipient=owner_recipient,
-            callback_secret=callback_secret,
             dashboard_base_url=self._dashboard_base_url,
             owner_tokens=owner_tokens,
         )

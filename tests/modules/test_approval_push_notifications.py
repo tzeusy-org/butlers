@@ -23,7 +23,7 @@ def _pending_action() -> dict[str, object]:
     }
 
 
-def test_build_approval_request_is_templated_and_carries_signed_actions() -> None:
+def test_build_approval_request_is_templated_and_carries_owner_delivery_actions() -> None:
     """The push is fixed daemon text, with both one-tap tokens and an edit link."""
     from butlers.modules.approvals.notifications import build_approval_request_envelope
 
@@ -36,7 +36,7 @@ def test_build_approval_request_is_templated_and_carries_signed_actions() -> Non
         action=action,
         origin_butler="relationship",
         owner_recipient="100200300",
-        callback_secret="test-secret",
+        owner_tokens={"approve": "od1:synthetic-approve", "reject": "od1:synthetic-reject"},
         dashboard_base_url="https://dashboard.example.test",
     )
 
@@ -54,7 +54,7 @@ def test_build_approval_request_is_templated_and_carries_signed_actions() -> Non
     assert "Reversibility: `compensable`" in envelope["delivery"]["message"]
     assert "Expires:" in envelope["delivery"]["message"]
     assert envelope["actions"][0]["verb"] == "approve"
-    assert envelope["actions"][0]["callback_token"].startswith("apr1:")
+    assert envelope["actions"][0]["callback_token"] == "od1:synthetic-approve"
     assert envelope["actions"][1]["verb"] == "reject"
     assert envelope["actions"][2] == {
         "verb": "open_dashboard",

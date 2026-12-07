@@ -149,8 +149,8 @@ class ApprovalDeliveryRepository(Protocol):
 
     async def complete_handoff(self, claim: DeliveryClaim, result: HandoffResult) -> bool: ...
 
-    # Optional (bu-dhloi1.13): ``prepare_owner_delivery(claim, owner_recipient)`` returns
-    # the card's single-use owner-delivery tokens, or ``None`` while that path is off.
+    # Optional: ``prepare_owner_delivery(claim, owner_recipient)`` returns the card's
+    # single-use owner-delivery tokens, or ``None`` when it cannot (the card then retries).
 
 
 class ApprovalDeliveryRenderer(Protocol):
@@ -161,8 +161,7 @@ class ApprovalDeliveryRenderer(Protocol):
         subject: Any,
         *,
         owner_recipient: str,
-        callback_secret: str,
-        owner_tokens: Mapping[str, str] | None = None,
+        owner_tokens: Mapping[str, str],
     ) -> dict[str, Any]: ...
 
     def render_digest(
@@ -298,33 +297,22 @@ class ApprovalDeliveryWorker:
 
         try:
             if claim.presentation_mode == "single":
-                try:
-                    callback_secret = await self._runtime.resolve_callback_secret()
-                except Exception:
-                    callback_secret = None
-                if not isinstance(callback_secret, str) or not callback_secret:
-                    await self._prestart_retry(claim, "callback_secret_unavailable")
-                    return True
-                # Canonical owner delivery (bu-dhloi1.13, default off): the repository
-                # opens the subject and this card's presentation and returns its
-                # single-use tokens, which replace the legacy HMAC buttons.
+                # Canonical owner delivery (RFC 0038 owner_delivery) is the only writer of a
+                # card's decision tokens: the repository opens the subject and this card's
+                # presentation and returns its single-use tokens. A repository that cannot
+                # supply them retries the card before it starts; nothing else mints a button.
                 prepare: Callable[..., Awaitable[Mapping[str, str] | None]] | None = getattr(
                     self._repository, "prepare_owner_delivery", None
                 )
                 owner_tokens = await prepare(claim, owner_recipient) if prepare else None
                 if owner_tokens is None:
-                    envelope = self._renderer.render_single(
-                        subject,
-                        owner_recipient=owner_recipient,
-                        callback_secret=callback_secret,
-                    )
-                else:
-                    envelope = self._renderer.render_single(
-                        subject,
-                        owner_recipient=owner_recipient,
-                        callback_secret=callback_secret,
-                        owner_tokens=owner_tokens,
-                    )
+                    await self._prestart_retry(claim, "transport_unavailable")
+                    return True
+                envelope = self._renderer.render_single(
+                    subject,
+                    owner_recipient=owner_recipient,
+                    owner_tokens=owner_tokens,
+                )
             else:
                 # A digest has no tokens; the repository only defers it under an owner mode.
                 prepare_digest: Callable[..., Awaitable[Mapping[str, str] | None]] | None = getattr(

@@ -90,40 +90,28 @@ def _decision_tokens(envelope: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def test_card_carries_owner_delivery_tokens_instead_of_legacy_hmac() -> None:
+def test_card_carries_the_owner_delivery_tokens() -> None:
     approve, _ = od.mint_token()
     reject, _ = od.mint_token()
     envelope = build_approval_request_envelope(
         action=_action(),
         origin_butler="relationship",
         owner_recipient="9001",
-        callback_secret="legacy-secret",
         owner_tokens={"approve": approve, "reject": reject},
     )
     assert _decision_tokens(envelope) == {"approve": approve, "reject": reject}
 
 
 def test_card_without_mintable_tokens_offers_open_only() -> None:
-    """A presentation already handed off yields no tokens: never fall back to apr1."""
+    """A presentation already handed off yields no tokens: the card offers Open only."""
     envelope = build_approval_request_envelope(
         action=_action(),
         origin_butler="relationship",
         owner_recipient="9001",
-        callback_secret="legacy-secret",
         owner_tokens={},
     )
     assert _decision_tokens(envelope) == {}
     assert [action["verb"] for action in envelope["actions"]] == ["open_dashboard"]
-
-
-def test_legacy_card_unchanged_while_owner_delivery_is_off() -> None:
-    envelope = build_approval_request_envelope(
-        action=_action(),
-        origin_butler="relationship",
-        owner_recipient="9001",
-        callback_secret="legacy-secret",
-    )
-    assert all(token.startswith("apr1:") for token in _decision_tokens(envelope).values())
 
 
 class _Repository:
@@ -180,14 +168,19 @@ async def test_worker_renders_the_owner_tokens_the_repository_prepared() -> None
 
 
 @pytest.mark.parametrize("define_prepare", [True, False])
-async def test_worker_keeps_the_legacy_render_while_owner_delivery_is_off(
+async def test_worker_retries_the_card_when_no_owner_tokens_can_be_prepared(
     define_prepare: bool,
 ) -> None:
+    """No repository hook or no tokens: the card is retried before it starts, never rendered."""
     repository = _Repository(None, define_prepare=define_prepare)
     renderer = _Renderer()
     worker = ApprovalDeliveryWorker(repository, renderer, _Runtime())
     assert await worker.process_one() is True
-    assert "owner_tokens" not in renderer.calls[0]
+    assert renderer.calls == []
+    repository.record_prestart_retry.assert_awaited_once_with(
+        repository.claim, "transport_unavailable"
+    )
+    repository.mark_handoff_started.assert_not_awaited()
 
 
 async def test_worker_retries_before_handoff_when_owner_delivery_refuses() -> None:

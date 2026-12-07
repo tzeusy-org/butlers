@@ -1,8 +1,8 @@
 # Owner delivery: subjects, presentations and single-use action tokens
 
-> **Status:** source-complete and **dark**. No token is minted until
-> `public.owner_delivery_rollout.enabled` is set (default `false`); see
-> [Flag semantics](#flag-semantics). Contract: RFC 0038 S6,
+> **Status:** the only writer of a Telegram approval card's decision tokens. The retired
+> RFC 0023 `apr1` HMAC writer is gone; `public.owner_delivery_rollout.enabled` still gates the
+> side features listed in [Flag semantics](#flag-semantics). Contract: RFC 0038 S6,
 > `openspec/changes/generalist-lead-focused-delegation/specs/owner-delivery/spec.md`
 > (REQ-owner-delivery-001..004). Bead: bu-dhloi1.13.
 
@@ -142,10 +142,13 @@ routes (`_is_approval_callback_route`).
 
 ## Delivery path
 
-With the flag on, the RFC 0023 worker stays the transport queue: for a single card,
+The RFC 0023 worker stays the transport queue: for a single card,
 `ApprovalDeliveryRepository.prepare_owner_delivery` opens the subject and the Telegram
 presentation under the claim's action lock, maps the RFC 0023 intent/presentation in
-`owner_delivery_source_map`, and returns fresh tokens that replace the `apr1` buttons. The
+`owner_delivery_source_map`, and returns the card's single-use tokens, its only decision buttons. A repository that cannot
+return them (no ledger on the schema, no owner entity, a refusal) leaves the card to be retried
+before it starts (`provider_preflight_failed`, or `transport_unavailable` when the repository has
+no such hook); the worker never renders another kind of button. The
 handoff marker moves the presentation to `unknown` in the same transaction; the handoff
 result settles it (`confirmed → sent` with the provider message id, `safe_retry → failed`,
 an ambiguous result stays `unknown` and doesn't mark the subject delivered; a later dashboard
@@ -159,8 +162,7 @@ original decision window (the first expiry minus `requested_at`, recorded on the
 no expiry keeps none. In the same transaction it locks the open subject and moves it to a new
 generation, so every token minted so far is stale, a sent card falls to `/retractions`, and
 dashboard and unsent rows retract at once. When the successor comes due, the worker presents it as
-a new row with fresh tokens and its own provider message id. With the flag off it carries `apr1`
-buttons instead. An action with no subject yet has nothing to move until
+a new row with fresh tokens and its own provider message id. An action with no subject yet has nothing to move until
 the successor opens one. No receipt records the move itself; `approval_events` records the defer.
 
 A generation already handed off when the defer lands keeps its result as evidence, and a `safe_retry`
@@ -301,34 +303,32 @@ State map for backfilled cards: `ready/claimed/retry_wait → pending`,
 `handoff_started/ambiguous → unknown`, `delivered → sent`,
 `cancelled/superseded/collapsed → retracted`.
 
-Cutover (operator, separately authorized; not executed by this change), per schema:
+Cutover (executed on dev; see the bead bu-dhloi1.36): for each schema, `bridge_existing`
+opened a subject per pending delivered action and mapped its RFC 0023 rows, `parity` reported
+`ok`, and the `apr1` writer was then removed, so `od1` tokens are the only ones minted. The
+backfill and parity functions stay for a schema with cards sent before that.
 
-1. `owner_delivery_bridge.bridge_existing(conn, owner_recipient=…)` with the trusted owner
-   route: opens a subject per pending delivered action and maps its RFC 0023 rows. It mints
-   no token; a backfilled card keeps its `apr1` buttons, whose decision closes the subject.
-   Idempotent.
-2. `owner_delivery_bridge.parity(conn)` must report `ok` (every subject agrees with its
-   action; every delivered pending card is mapped).
-3. Enable `public.owner_delivery_rollout`. From then on new cards carry only `od1` tokens,
-   so this is the sole token writer.
-
-Rollback: disable the flag (see below). Verifiers, receipts and source maps stay; consumed
-and stale tokens stay unusable; core_317's downgrade refuses while any subject exists.
+Rollback: revert the change that removed the `apr1` writer; the ledger, verifiers, receipts and
+source maps stay, consumed and stale tokens stay unusable, and core_317's downgrade refuses while
+any subject exists.
 
 ## Flag semantics
 
-The rollout flag governs **minting only**:
+`public.owner_delivery_rollout.enabled` no longer selects the token type: a single Telegram card
+always carries `od1` tokens. It still gates the owner-delivery side features, each of which reads
+it per call and does nothing while it is off:
 
-- off: `prepare_owner_delivery` and the dashboard dossier mint nothing; new cards carry
-  `apr1` buttons as before.
-- tokens already minted stay redeemable after the flag is turned off, so live `od1` cards are
-  not stranded. Their decisions still run through `transition_pending_action` with the same
+- the dashboard dossier's tokens (`GET /api/approvals/{id}` presents the action with fresh tokens;
+  off, the dossier carries none and the dashboard decides on its displayed-call routes);
+- digest-card holds under an owner mode, decision-set cards, and the goal-ledger, owner-failure
+  and owner-recovery cards;
+- `owner_delivery_bridge.bridge_existing` and `present_on_dashboard`.
+
+- tokens already minted stay redeemable after the flag is turned off, so live `od1` cards
+  are not stranded. Their decisions still run through `transition_pending_action` with the same
   checks.
 - the retraction drain and its timer (`GET/POST /retractions`) run regardless of the flag, so
-  stale cards from an enabled period are still retracted after a rollback. With no ledger rows
-  the listing is empty, so a deployment that never enabled the flag retracts nothing.
-- with the flag off the dossier carries no tokens, so the dashboard decides on its
-  displayed-call routes.
+  stale cards are still retracted after a rollback. With no ledger rows the listing is empty.
 
 To stop `od1` decisions entirely, the subject must close (decide, expire or cancel the
 action), which stales its tokens; turning the flag off is not a kill switch for live cards.

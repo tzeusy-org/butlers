@@ -53,6 +53,11 @@ async def delivery_pool(db):
         "UPDATE approval_delivery_rollout "
         "SET admission_enabled = true, worker_enabled = false WHERE singleton"
     )
+    if not await pool.fetchval("SELECT count(*) FROM public.entities WHERE 'owner' = ANY(roles)"):
+        await pool.execute(  # owner delivery is the only card writer: it needs the owner entity
+            "INSERT INTO public.entities (canonical_name, entity_type, roles) "
+            "VALUES ('Synthetic owner', 'person', ARRAY['owner'])"
+        )
     return pool
 
 

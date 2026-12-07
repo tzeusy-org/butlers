@@ -501,12 +501,29 @@ async def _deliver(ledger_pool: asyncpg.Pool, result: HandoffResult) -> _Runtime
     return runtime
 
 
-async def test_worker_sends_canonical_tokens_only_when_enabled(ledger_pool) -> None:
+class _PreCutoverRepository(ApprovalDeliveryRepository):
+    """Reproduces a card the removed apr1 writer sent: tokens, but no owner-delivery rows."""
+
+    async def prepare_owner_delivery(self, claim, owner_recipient):
+        return {"approve": "apr1:synthetic-approve", "reject": "apr1:synthetic-reject"}
+
+
+async def _deliver_pre_cutover(ledger_pool: asyncpg.Pool, result: HandoffResult) -> _Runtime:
+    runtime = _Runtime(result)
+    worker = ApprovalDeliveryWorker(
+        _PreCutoverRepository(ledger_pool), ApprovalDeliveryRenderer(), runtime
+    )
+    assert await worker.process_one() is True
+    return runtime
+
+
+async def test_worker_always_sends_canonical_tokens(ledger_pool) -> None:
+    """The flag no longer selects the token type: with it off a card is still od1-only."""
     await _park(ledger_pool, card=True)
     runtime = await _deliver(ledger_pool, HandoffResult("confirmed", provider_reference="77"))
-    legacy = _card_tokens(runtime.envelopes[0])
-    assert len(legacy) == 2 and all(t.startswith("apr1:") for t in legacy)
-    assert await ledger_pool.fetchval("SELECT count(*) FROM public.owner_delivery_subjects") == 0
+    first = _card_tokens(runtime.envelopes[0])
+    assert len(first) == 2 and all(t.startswith("od1:") for t in first)
+    assert await ledger_pool.fetchval("SELECT count(*) FROM public.owner_delivery_subjects") == 1
 
     await _enable(ledger_pool)
     action_id = await _park(ledger_pool, ordinal=1, card=True)
@@ -529,7 +546,7 @@ async def test_worker_sends_canonical_tokens_only_when_enabled(ledger_pool) -> N
     stores = await ledger_pool.fetch(
         "SELECT source_store FROM public.owner_delivery_source_map ORDER BY source_store"
     )
-    assert [r["source_store"] for r in stores] == [
+    assert sorted({r["source_store"] for r in stores}) == [
         "approval_action",
         "rfc0023_intent",
         "rfc0023_presentation",
@@ -558,7 +575,7 @@ async def test_ambiguous_provider_result_stays_unknown_and_claims_no_delivery(le
 
 async def test_cutover_backfill_maps_old_cards_and_reaches_parity(ledger_pool) -> None:
     action_id = await _park(ledger_pool)
-    await _deliver(ledger_pool, HandoffResult("confirmed", provider_reference="91"))
+    await _deliver_pre_cutover(ledger_pool, HandoffResult("confirmed", provider_reference="91"))
     async with ledger_pool.acquire() as conn, conn.transaction():
         # Before the backfill, parity names the delivered card with no subject.
         assert (await parity(conn)).mismatches == ((str(action_id), "presentation_unmapped"),)
@@ -852,8 +869,8 @@ async def test_a_schema_without_the_ledger_is_simply_off(db) -> None:
         assert await owner_presentation_for(conn, uuid.uuid4(), 1) is None
 
 
-async def test_worker_still_delivers_legacy_cards_on_a_schema_without_the_ledger(db) -> None:
-    """No ledger reads as off: the card is handed off, not retried under a preflight reason."""
+async def test_worker_retries_a_card_on_a_schema_without_the_ledger(db) -> None:
+    """No ledger, no tokens: the card is retried before it starts and nothing is handed off."""
     approvals_only = await db("approvals")
     now = datetime.now(UTC)
     action_id, intent_id = uuid.uuid4(), uuid.uuid4()
@@ -889,13 +906,12 @@ async def test_worker_still_delivers_legacy_cards_on_a_schema_without_the_ledger
 
     runtime = await _deliver(approvals_only, HandoffResult("confirmed", provider_reference="83"))
 
-    tokens = _card_tokens(runtime.envelopes[0])
-    assert len(tokens) == 2 and all(t.startswith("apr1:") for t in tokens)
+    assert runtime.envelopes == []
     row = await approvals_only.fetchrow(
         "SELECT state, last_reason_code FROM approval_delivery_presentations WHERE intent_id = $1",
         intent_id,
     )
-    assert dict(row) == {"state": "delivered", "last_reason_code": None}
+    assert dict(row) == {"state": "retry_wait", "last_reason_code": "provider_preflight_failed"}
 
 
 async def test_handoff_result_and_token_reject_on_one_card_never_deadlock(ledger_pool) -> None:
@@ -2075,7 +2091,7 @@ async def test_defer_stales_the_dashboard_card_and_the_next_render_can_decide(
     assert won.outcome == "won"
 
 
-async def test_with_the_flag_off_a_deferred_card_comes_back_with_legacy_buttons(
+async def test_with_the_flag_off_a_deferred_card_comes_back_with_canonical_buttons(
     ledger_pool,
 ) -> None:
     action_id = await _park(ledger_pool, card=True)
@@ -2085,8 +2101,8 @@ async def test_with_the_flag_off_a_deferred_card_comes_back_with_legacy_buttons(
     second = await _deliver(ledger_pool, HandoffResult("confirmed", provider_reference="78"))
 
     tokens = _card_tokens(second.envelopes[0])
-    assert len(tokens) == 2 and all(t.startswith("apr1:") for t in tokens)
-    assert await ledger_pool.fetchval("SELECT count(*) FROM public.owner_delivery_subjects") == 0
+    assert len(tokens) == 2 and all(t.startswith("od1:") for t in tokens)
+    assert await ledger_pool.fetchval("SELECT count(*) FROM public.owner_delivery_subjects") == 1
 
 
 async def test_defer_after_the_flag_is_turned_off_still_retracts_the_minted_card(
@@ -2101,7 +2117,7 @@ async def test_defer_after_the_flag_is_turned_off_still_retracts_the_minted_card
 
     assert await _retractions(ledger_pool) == ["77"]
     second = await _deliver(ledger_pool, HandoffResult("confirmed", provider_reference="78"))
-    assert all(t.startswith("apr1:") for t in _card_tokens(second.envelopes[0]))
+    assert all(t.startswith("od1:") for t in _card_tokens(second.envelopes[0]))
 
 
 async def test_a_deferred_cohort_member_gets_its_own_card_and_the_digest_stays_sendable(

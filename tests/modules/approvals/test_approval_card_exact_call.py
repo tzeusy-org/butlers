@@ -36,7 +36,7 @@ def _envelope(tool_name: str, tool_args: Any, **overrides: Any) -> dict[str, Any
         action=action,
         origin_butler="general",
         owner_recipient="100200300",
-        callback_secret="test-secret",
+        owner_tokens={"approve": "od1:synthetic-approve", "reject": "od1:synthetic-reject"},
         dashboard_base_url="https://dash.example.test",
     )
 

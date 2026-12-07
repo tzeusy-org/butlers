@@ -855,7 +855,19 @@ async def _park_presented_email(approval_pool, monkeypatch: pytest.MonkeyPatch) 
     subject = await repository.load_render_subject(claim)
     envelope = ApprovalDeliveryRenderer(
         dashboard_base_url="https://dash.example.test"
-    ).render_single(subject, owner_recipient="9001", callback_secret=_SECRET)
+    ).render_single(
+        subject,
+        owner_recipient="9001",
+        owner_tokens={
+            verb: mint_approval_callback_token(
+                action_id=action_id,
+                verb=letter,
+                requested_at=subject.action["requested_at"],
+                secret=_SECRET,
+            )
+            for verb, letter in (("approve", "a"), ("reject", "r"))
+        },
+    )
     assert await repository.mark_handoff_started(claim)
     return action_id, envelope["delivery"]["message"]
 
