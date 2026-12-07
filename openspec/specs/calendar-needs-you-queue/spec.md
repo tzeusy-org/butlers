@@ -1,4 +1,10 @@
-## ADDED Requirements
+# Calendar Needs-You Queue
+
+## Purpose
+
+Gives the calendar page one keyboard-driven Needs-you queue composed from reads the page already makes (unanswered invitations, overlap issues, pending proposals, pending meeting debriefs and calendar changes). The queue orders its items deterministically, names any kind it could not read instead of reading the failure as nothing to do, states its own count, and acts only through the existing invitation response, proposal and overlap resolve paths.
+
+## Requirements
 
 ### Requirement: One queue gathers everything that needs the owner
 

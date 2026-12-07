@@ -1,4 +1,10 @@
-## ADDED Requirements
+# Calendar Invitation Docket
+
+## Purpose
+
+Lets owner-written, typed RSVP policies prepare exact invitation answers that the owner approves. Policies live in `public.calendar_rsvp_policies` behind owner-only dashboard routes; a pure evaluator matches them against verified event facts; the `calendar_rsvp_docket` job parks one approvals card per matched invitation and never sends an answer itself; the dashboard docket approves the cards the owner ticks, one by one, through the existing approve path; and an informational ledger (`public.calendar_rsvp_ledger`) counts how the owner dealt with each prepared answer without ever widening autonomy.
+
+## Requirements
 
 ### Requirement: Owner-Written RSVP Policies
 

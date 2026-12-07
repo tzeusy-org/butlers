@@ -92,7 +92,7 @@ it for the current names and signatures. The families:
   implementation (a crash mid-send reads `pending` until the executor retry settles it); it is undone from the dashboard's response-inverse flow, not by the plan undo. An approved move records the etag it left and the times
   it replaced; `calendar_undo_plan(plan_id)` then parks one approvals card per applied step, each
   bound to that recorded etag (`changed_since_move` if the event changed since), and never reverses
-  a declined, pending, skipped or uncertain step (`openspec/changes/calendar-change-plans`).
+  a declined, pending, skipped or uncertain step (`openspec/specs/calendar-change-plans/spec.md`).
 - **Calendar and sync management** -- list calendars, set the primary calendar, check sync
   status, and force a sync cycle.
 

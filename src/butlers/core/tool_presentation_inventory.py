@@ -11107,8 +11107,7 @@ CATEGORY_SPECS = MappingProxyType(
         "email": _spec("module-email"),
         "finance": _spec("butler-finance"),
         "general": _spec("butler-general"),
-        # The unarchived change delta; on archive use _spec("module-gmail").
-        "gmail/mailbox": ("openspec/changes/owner-gmail-actions/specs/module-gmail/spec.md",),
+        "gmail/mailbox": _spec("module-gmail"),
         "google_drive": _spec("module-google-drive"),
         "google_health": _spec("module-google-health"),
         "health": _spec("butler-health"),

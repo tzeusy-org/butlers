@@ -1,4 +1,10 @@
-## ADDED Requirements
+# Calendar Changes Feed
+
+## Purpose
+
+Shows the owner what organizers changed under them. `GET /api/calendar/workspace/changes` lists each organizer-made move, cancellation or location change from the calendar revision journal with its before and after values, reads the journal only through a narrow `SECURITY DEFINER` reader, leaves out the owner's own edits, and reports an unreadable or truncated read as unknown rather than empty. The calendar page's Needs-you queue counts these items as its `changes` kind.
+
+## Requirements
 
 ### Requirement: The feed lists organizer-made changes with before and after
 

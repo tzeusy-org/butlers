@@ -1,4 +1,21 @@
-## ADDED Requirements
+# Gmail Module
+
+## Purpose
+
+The Gmail module lets the generalist lead search, read, archive and label the owner's own Gmail through four tools: `gmail_list_mailboxes`, `gmail_search`, `gmail_get_thread` and `gmail_modify_threads`. Messenger owns it (`[modules.gmail]` in `roster/messenger/butler.toml`). It registers its tools only while the RFC 0038 goal-runtime switch is on, so it stays dark until that switch. It never sends, drafts, trashes or deletes mail and never returns attachment content.
+
+The D4 descriptors its tools carry, declared in `src/butlers/core/tool_presentation_inventory.py`:
+
+| Tool | effect_class | output_trust | resource params | idempotency |
+| --- | --- | --- | --- | --- |
+| `gmail_list_mailboxes` | read | untrusted | none | none |
+| `gmail_search` | read | untrusted | `account` | none |
+| `gmail_get_thread` | read | untrusted | `account`, `thread_id` | none |
+| `gmail_modify_threads` | record | untrusted | `account`, `thread_ids` | none |
+
+All four are `owner_authority=False`. The `external:gmail` store lists `gmail_modify_threads` as its record capability and `GmailModule._modify_threads` as its native writer.
+
+## Requirements
 
 ### Requirement: Mailbox listing
 

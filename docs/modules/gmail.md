@@ -2,7 +2,7 @@
 
 The module lets the generalist lead search, read, archive and label the owner's own Gmail. It is
 owned by Messenger (`[modules.gmail]` in `roster/messenger/butler.toml`) and is dark: it registers
-no tool until the RFC 0038 goal-runtime switch turns on. Spec: `openspec/changes/owner-gmail-actions`.
+no tool until the RFC 0038 goal-runtime switch turns on. Spec: `openspec/specs/module-gmail/spec.md`.
 
 ## Tools
 

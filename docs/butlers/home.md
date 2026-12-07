@@ -102,7 +102,7 @@ The **Devices → Who counts as you** panel, behind dashboard owner-auth, edits
 `home:presence:owner_entities`: the Home Assistant entity ids (any domain, including room sensors)
 that the presence producer treats as the owner. `GET/PUT /api/home/settings/presence/owner-entities`
 implement the adopted `home-presence-configuration` contract
-(`openspec/changes/specify-home-presence-owner-entity-configuration/`): exact ids only (no trimming,
+(`openspec/specs/home-presence-configuration/spec.md`): exact ids only (no trimming,
 case-folding or name lookup), at most 50, each already present in `ha_entity_snapshot` (unseen ids are
 one count-only `422 INVALID_REFERENCE`); writes serialize on a fixed advisory lock and compare-and-swap
 the state row's version (identical list is a no-op at any version, a stale changed list is `409`); a

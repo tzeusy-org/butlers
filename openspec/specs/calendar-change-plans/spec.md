@@ -1,4 +1,10 @@
-## ADDED Requirements
+# Calendar Change Plans
+
+## Purpose
+
+Lets the owner change a batch of calendar events with one verb instead of one edit and one approval at a time. A pure, deterministic compiler turns `clear_window` or `shift_window` into an ordered list of steps and stated skips; `calendar_plan_change` returns that plan and writes nothing; `calendar_apply_plan` parks every step that touches an owner's event as its own approvals card and records a per-step receipt; `calendar_undo_plan` offers one approvals card per reversal. The tools are MCP-only and belong to the calendar module (`src/butlers/core/temporal/change_plans.py`, `src/butlers/modules/calendar/plan_tools.py`, `plan_apply.py`, `plan_undo.py`). An `anchor_moved` trigger and `running_late` or `away_window` verbs are not part of this capability.
+
+## Requirements
 
 ### Requirement: A change plan is compiled deterministically
 
