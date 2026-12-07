@@ -239,8 +239,8 @@ async def bridge_existing(conn: Any, *, owner_recipient: str | None) -> BridgeRe
     Each action gets its subject; the current RFC 0023 single presentation becomes the
     generation-1 Telegram presentation with its old state and provider reference, and
     older generations and attempts map to the subject without a presentation. No token
-    is minted: a backfilled card keeps its legacy ``apr1`` buttons, whose decision still
-    runs through ``transition_pending_action`` and so closes the subject. Idempotent.
+    is minted: a backfilled card keeps its legacy ``apr1`` buttons, and a tap on one now
+    answers "expired" and decides nothing (the reader is retired). Idempotent.
 
     ``owner_recipient`` is the trusted owner route the caller resolved (the same one the
     delivery worker uses); without it cards map to the subject but are not presentations,
