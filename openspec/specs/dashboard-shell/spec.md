@@ -726,7 +726,7 @@ state, telemetry payload, or event-bus payload. Route chunks SHALL use the brows
 
 #### Scenario: Implementation rollback requires no data repair
 
-- **WHEN** the future unified-hook implementation is reverted before adoption
+- **WHEN** the unified-hook implementation is reverted
 - **THEN** predecessor hook wiring can be restored atomically
 - **AND** no server schema, query key, persisted cache format, credential, or provider state needs
   migration or repair
