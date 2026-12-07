@@ -1330,12 +1330,10 @@ other effect beyond ordinary client navigation.
 default `all`. Query validation MUST reject any other value with HTTP 422
 before either source fetch begins. After the existing owner and entity gates,
 the selected source MUST control execution as follows. This selector extends
-`Entity activity aggregator (cross-butler read surface)` as rebuilt in this
-same artifact from the separately proposed source-union contract. Relationship
+`Entity activity aggregator (cross-butler read surface)` in this spec, which
+carries the source-union contract (PR #4058). Relationship
 means both active local stores (narrative and identity), read independently;
-it never means only the identity store. That source-union contract at PR #4058
-`652257065e7fda464979f6ce2bd76075052e4d78` must be adopted first and integrated before this derivative is integrated.
-Its row projection, source-qualified identity, ordering, and default `all`
+it never means only the identity store. The aggregator's row projection, source-qualified identity, ordering, and default `all`
 behavior remain binding; this requirement adds no second activity authority:
 
 | `source` | Source work | Successful response | Selected-source failure |
