@@ -369,7 +369,7 @@ Source: RFC 0014 Amendment 1; [Observed] `src/butlers/connectors/google_health.p
 The Helm-managed Google Health connector SHALL wait for Health's route acceptance before starting its polling process, after the existing OAuth and Switchboard startup gates. This deployment gate SHALL leave runtime account discovery and polling profiles unchanged and SHALL NOT add target gates to other connectors.
 
 ID: REQ-connector-google-health-016
-Source: vision.md Non-Negotiable Rules 4 and 7; RFC 0008 Internal Observer and Deployment Readiness Boundary; daemon _identity_facts; bu-1jkc89
+Source: vision.md Non-Negotiable Rules 4 and 7; RFC 0008 Internal Observer and Deployment Readiness Boundary; daemon _identity_facts; bu-1jkc89; owner decision bu-un8ey6 (verified HTTPS in the opt-in Health TLS mode)
 Scope: v1-mandatory
 
 #### Scenario: Expected Health identity releases startup
