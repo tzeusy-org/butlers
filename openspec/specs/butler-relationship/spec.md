@@ -330,7 +330,7 @@ owned by that module under the canonical MCP name `memory_entity_create`; the
 Relationship module MUST NOT register a bare `entity_create` alias.
 
 ID: REQ-butler-relationship-003
-Source: Closed bu-t89d9m option A (2026-10-20 14:36 UTC), RFC 0002 and relationship-facts read contracts
+Source: Closed bu-t89d9m option A (2026-10-20 14:36 UTC), RFC 0002 and relationship-facts read contracts; RFC 0004 (entity and contact resolution); Non-Negotiable Rules 2, 5 and 6; owner decision bu-uedyz Choice C
 Scope: v1-mandatory
 
 #### Scenario: Selecting the read group registers the exact six reads

@@ -2147,7 +2147,7 @@ card adds no route, classification or answer form: the `meeting-debrief` session
 answer.
 
 ID: REQ-dashboard-api-071
-Source: bu-q7vx1q.63; openspec change add-meeting-debrief task 3.1
+Source: bu-q7vx1q.63
 Scope: v1-mandatory
 
 #### Scenario: Pending debriefs match the tool
