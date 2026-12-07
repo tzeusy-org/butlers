@@ -313,3 +313,187 @@ MUST NOT be activated while it still exposes both reads and writes.
 - **AND** no bare `entity_create` MCP tool or alias SHALL be registered
 - **AND** the separately configured memory module MAY expose
   `memory_entity_create` under that canonical prefixed name
+
+### Requirement: Read-only Relationship entity tool group
+
+The Relationship module's `entity` tool group SHALL contain exactly six
+read-only MCP tools: `entity_resolve`, `entity_get`, `entity_neighbors`,
+`relationship_fact_evidence`, `relationship_predicate_coverage`, and
+`relationship_lookup`. The mutating tools `entity_update`,
+`relationship_record_coverage`, and `entity_set_posture` MUST belong to a separate `entity_write` group,
+which the Relationship roster MUST leave inactive. The approved-action handler
+`relationship_assert_fact` MUST remain registered independently of both groups
+and retain its existing approval behavior.
+
+The memory module's group taxonomy is independent. Entity creation MUST remain
+owned by that module under the canonical MCP name `memory_entity_create`; the
+Relationship module MUST NOT register a bare `entity_create` alias.
+
+ID: REQ-butler-relationship-003
+Source: Closed bu-t89d9m option A (2026-10-20 14:36 UTC), RFC 0002 and relationship-facts read contracts
+Scope: v1-mandatory
+
+#### Scenario: Selecting the read group registers the exact six reads
+
+- **WHEN** Relationship module tools are registered on FastMCP with
+  `groups = ["entity"]`
+- **THEN** `entity_resolve`, `entity_get`, `entity_neighbors`,
+  `relationship_fact_evidence`, `relationship_predicate_coverage`, and
+  `relationship_lookup` MUST be registered
+- **AND** `entity_update`, `relationship_record_coverage`, and `entity_set_posture` MUST NOT be
+  registered
+- **AND** `relationship_assert_fact` MUST remain registered independently
+- **AND** a bare `entity_create` tool MUST NOT be registered
+
+#### Scenario: Omitting both entity groups prunes every grouped entity tool
+
+- **WHEN** Relationship module tools are registered with an explicit group
+  allowlist containing neither `entity` nor `entity_write`
+- **THEN** all six read-group tools MUST be absent from FastMCP
+- **AND** `entity_update`, `relationship_record_coverage`, and `entity_set_posture` MUST be absent
+- **AND** `relationship_assert_fact` MUST remain registered for approved replay
+
+#### Scenario: Roster activation has an exact relevant inventory
+
+- **WHEN** the implementation approved by closed `bu-t89d9m` option A
+  (2026-10-20 14:36 UTC) activates `entity` but not
+  `entity_write` in `[modules.relationship].groups`
+- **THEN** the six read-group tools MUST be present on the Relationship module
+  surface and the three grouped writes MUST be absent
+- **AND** the separately configured memory module MAY expose
+  `memory_entity_create` under that prefixed canonical name
+- **AND** the combined daemon surface MUST NOT contain a bare `entity_create`
+  alias
+
+#### Scenario: Missing evidence and unchecked coverage stay explicit
+
+- **WHEN** `relationship_fact_evidence` is called with an unknown fact id
+- **THEN** it MUST return
+  `{fact: null, provenance: null, evidence: []}` rather than claim that a known
+  fact has no evidence
+- **WHEN** `relationship_predicate_coverage` finds no coverage receipt for an
+  available entity and requested predicate
+- **THEN** that predicate's state MUST be `unknown`, never `absent_proven`
+- **AND** a missing or merged-away target MUST be reported as `unavailable`,
+  never as proof that the predicate is absent
+
+#### Scenario: Read failures remain distinguishable from domain misses
+
+- **WHEN** a backing store or handler needed by any of the six read-group tools
+  fails
+- **THEN** the MCP call MUST surface a failure through the normal error path
+- **AND** it MUST NOT return a fabricated successful miss, empty collection,
+  `unknown`, `unavailable`, or `absent_proven` result
+
+### Requirement: Meeting debrief job
+
+The Relationship butler SHALL run a deterministic, zero-LLM `meeting_debrief` job that records one
+`relationship.meeting_debriefs` row per `(event_id, occurrence_start)` for each ended, non-cancelled,
+non-transparent, non-all-day calendar occurrence that the owner did not decline and that has at
+least one other attendee, and proposes one batched insight listing the unprompted debriefs.
+Recurring series SHALL be debriefed per occurrence. The job SHALL list and count only people whose
+posture is `active`, and SHALL NOT prompt about a meeting whose other attendees are all non-active.
+
+#### Scenario: Excluded meetings
+
+- **WHEN** the job runs over a declined meeting, a solo block, an owner-only meeting and a
+  transparent block
+- **THEN** none of them gets a debrief row
+
+#### Scenario: Idempotent per occurrence
+
+- **WHEN** the job runs twice over the same ended meeting
+- **THEN** exactly one debrief row exists and the meeting is prompted at most once
+
+#### Scenario: Non-active attendee is never asked about
+
+- **WHEN** the only other attendee of an ended meeting has posture `memorial`
+- **THEN** no debrief prompt mentions the meeting
+
+#### Scenario: Prompt failure retries
+
+- **WHEN** the insight broker returns an error
+- **THEN** no debrief is marked prompted and the next run proposes them again
+
+### Requirement: Meeting debrief answer tools
+
+The Relationship butler SHALL register `meeting_debrief_pending` and `meeting_debrief_answer` in its
+`tracking` tool group. `meeting_debrief_answer` SHALL record `none_agreed` or `captured` exactly
+once per debrief and SHALL create commitments only through `create_commitment`.
+
+Exactly once SHALL include concurrent distinct answers and a competing empty answer. Answer
+admission, all commitment effects and eligible projections, and the final answered state SHALL
+commit in one owning transaction after the locked debrief state is rechecked. The losing call
+SHALL report `already_answered` without changing commitments, evidence, answered state, timestamp
+or session. Full batch validation SHALL precede its first effect. A propagated failure or
+cancellation before commit SHALL roll back the answer's effects and leave its prior state intact;
+the tool SHALL acknowledge `captured` or `none_agreed` only after commit. A response lost during
+commit acknowledgment SHALL NOT license a second answer: retry SHALL observe the durable state
+and either return `already_answered` for a committed answer or accept a new whole answer only
+after rollback. A stale job snapshot SHALL NOT move an answered debrief back to answerable state.
+
+#### Scenario: None agreed is a recorded answer
+
+- **WHEN** the owner answers a debrief with nothing agreed
+- **THEN** the debrief state is `none_agreed` with `answered_at` set and no commitment is created
+
+#### Scenario: Re-answering does not duplicate
+
+- **WHEN** an answered debrief is answered again
+- **THEN** the second call reports `already_answered` and creates nothing
+
+
+#### Scenario: Concurrent distinct answers accept one whole set
+
+- **WHEN** two actual calls concurrently answer the same unanswered debrief with different valid commitment sets
+- **THEN** exactly one call SHALL report `captured` and the other SHALL report `already_answered`
+- **AND** only the winning set's commitments, meeting evidence and eligible graph effects SHALL commit
+
+#### Scenario: None and captured compete for the same answer
+
+- **WHEN** an empty answer and a non-empty answer concurrently target the same unanswered debrief
+- **THEN** exactly one complete `none_agreed` or `captured` result SHALL commit
+- **AND** the loser and any post-commit retry SHALL change no commitment, evidence, answered timestamp or session
+
+#### Scenario: Failure after a real commitment write rolls back the whole answer
+
+- **WHEN** a propagated later commitment, eligible graph, final-state error or cancellation occurs after an answer has written an actual commitment but before commit
+- **THEN** the outer transaction SHALL roll back every effect executed by that answer and retain the debrief's prior unanswered state
+- **AND** separate-connection readback SHALL find no surviving new commitment or graph rows and no partial updates to existing evidence or conditional premise effects
+
+#### Scenario: An invalid later item refuses the entire answer
+
+- **WHEN** an answer includes a valid item followed by an item rejected by common commitment validation
+- **THEN** the tool SHALL return `invalid` after any transaction has rolled back and SHALL create no item from that answer
+- **AND** current attendee/null and declared-sphere validation SHALL remain in force
+
+#### Scenario: Counterparty no longer active refuses the answer
+
+- **WHEN** an answer names a counterparty whose posture is no longer `active` (`memorial`, `quiet` or `no_contact`) at answer time
+- **THEN** the tool SHALL return `invalid` with a fixed reason that does not state the posture, SHALL create no commitment from that answer, and SHALL leave the debrief answerable
+- **AND** posture SHALL be read on the answer transaction's connection under the debrief row lock, through the same active-posture predicate the prompt path uses
+- **AND** a null counterparty and an `active` counterparty SHALL behave as before, and a later answer without that item MAY be captured
+
+#### Scenario: Lost acknowledgment does not permit a second answer
+
+- **WHEN** the client loses the result while a complete answer is being committed and retries
+- **THEN** the tool SHALL lock and inspect durable debrief state rather than infer permission from the missing response
+- **AND** a committed result SHALL yield `already_answered`; a rolled-back result MAY accept one new complete answer
+- **AND** no reply SHALL acknowledge `captured` or `none_agreed` before its commit is confirmed
+
+#### Scenario: A stale prompt snapshot cannot reopen answered state
+
+- **WHEN** the prompt job selected a pending unaskable debrief before an answer committed and later tries to expire that stale selection
+- **THEN** `captured` or `none_agreed`, answered timestamp and session SHALL remain intact and the next answer SHALL report `already_answered`
+- **AND** a genuinely still-pending unaskable debrief SHALL retain ordinary expiry behavior
+
+### Requirement: Meeting debrief back-off
+
+After three consecutive prompts without an answer the job SHALL propose a debrief batch at most
+once every seven days, and the batch that crosses the threshold SHALL tell the owner the cadence has
+dropped to weekly. An answer SHALL restore the daily cadence.
+
+#### Scenario: Weekly cadence after disengagement
+
+- **WHEN** three consecutive prompt batches are unanswered
+- **THEN** a run within seven days of the last prompt proposes nothing
