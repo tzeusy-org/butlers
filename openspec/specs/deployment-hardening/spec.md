@@ -318,7 +318,7 @@ Scope: v1-mandatory
 
 #### Scenario: The export is not yet activated
 - **WHEN** the interface is installed but no export identity is configured
-- **THEN** the current dark artifact states that DND history is absent and does not satisfy the required full-inclusion or restore acceptance; activation and the unavailable perception implementation remain outstanding
+- **THEN** the current dark artifact states that DND and perception history are absent and does not satisfy the required full-inclusion or restore acceptance; activation remains outstanding
 
 #### Scenario: A perception relation exists without an exporter
 - **WHEN** a relation registered as perception is created while its manifest status is not exported
