@@ -1940,7 +1940,7 @@ class TestEntityActivity:
 
 # ===========================================================================
 # GET /entities/{id}/commitments — read-only entity commitment view
-# (entity-chronicles-and-commitment-doors). Real-SQL selection, ordering and
+# (openspec/specs/dashboard-relationship). Real-SQL selection, ordering and
 # pagination live in test_entity_life_graph_reads_integration.py.
 # ===========================================================================
 
