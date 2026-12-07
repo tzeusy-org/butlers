@@ -12,7 +12,7 @@ cached-view discipline for per-event attendee context.
 
 ### Requirement: Cross-Schema Overlay View
 
-A SQL view `calendar.v_overlay_contributions` SHALL provide read-only access to overlay contribution state entries across the four contributing specialist schemas. The view SHALL union `butler`, `key`, and `value` columns from the `state` table of each contributing schema (`finance`, `travel`, `relationship`, `health`) filtered to keys matching `calendar/overlay/%`. Each UNION term SHALL include an explicit `butler` column as a string literal identifying the source schema (e.g. `SELECT 'finance' AS butler, key, value FROM finance.state WHERE key LIKE 'calendar/overlay/%'`), mirroring `general.v_briefing_contributions` (migration `core_063`). The view SHALL be empty (zero rows) when no specialist has written a contribution.
+A SQL view `calendar.v_overlay_contributions` SHALL provide read-only access to overlay contribution state entries across the contributing specialist schemas. The view SHALL union `butler`, `key`, and `value` columns from the `state` table of each contributing schema (`finance`, `travel`, `relationship`, `health`, `education`) filtered to keys matching `calendar/overlay/%`. Each UNION term SHALL include an explicit `butler` column as a string literal identifying the source schema (e.g. `SELECT 'finance' AS butler, key, value FROM finance.state WHERE key LIKE 'calendar/overlay/%'`), mirroring `general.v_briefing_contributions` (migration `core_063`). The view SHALL be empty (zero rows) when no specialist has written a contribution.
 
 This view is a sanctioned exception to schema isolation (RFC 0006), reusing the RFC 0010 Cross-Butler Briefing Exception under RFC-0020's accepted criteria. The five guardrails are inherited verbatim and encoded as the scenarios below: read-only/DB-enforced, hardcoded source column, key-filtered, migration-tracked reversible grants, and zero-LLM in the read path.
 
@@ -97,7 +97,7 @@ Each contributing specialist butler MUST write its daily overlay contribution as
 
 ### Requirement: Per-Butler Overlay Contribution Job
 
-Each contributing specialist butler — and exactly the set `finance`, `travel`, `relationship`, `health` — SHALL implement a `calendar_overlay_contribution` deterministic job that queries its own domain tables and writes per-date overlay envelopes. The job MUST be a pure deterministic Python/SQL function with zero LLM cost, and SHALL be registered in the existing `_DETERMINISTIC_SCHEDULE_JOB_REGISTRY` under the specialist's butler name (reusing the briefing contribution registry, not a parallel system). Lifestyle, Home, and Education are excluded because their domain data is not date-keyed calendar events.
+Each contributing specialist butler — and exactly the set `finance`, `travel`, `relationship`, `health`, `education` — SHALL implement a `calendar_overlay_contribution` deterministic job that queries its own domain tables and writes per-date overlay envelopes. The job MUST be a pure deterministic Python/SQL function with zero LLM cost, and SHALL be registered in the existing `_DETERMINISTIC_SCHEDULE_JOB_REGISTRY` under the specialist's butler name (reusing the briefing contribution registry, not a parallel system). Education contributes only its aggregated daily reviews-due claim (REQ-calendar-overlay-aggregation-010). Lifestyle and Home are excluded because their domain data is not date-keyed calendar events.
 
 #### Scenario: Finance overlay entries
 - **WHEN** the Finance butler runs `calendar_overlay_contribution`
@@ -125,7 +125,7 @@ Each contributing specialist butler — and exactly the set `finance`, `travel`,
 - **BECAUSE** the whole RFC 0010 / RFC-0020 justification is avoiding LLM sessions for deterministic cross-schema work
 
 #### Scenario: Non-contributing butlers are excluded
-- **WHEN** a butler NOT in the contributing set (`education`, `home`, `lifestyle`, `general`, `calendar`, or any staffer) starts
+- **WHEN** a butler NOT in the contributing set (`home`, `lifestyle`, `general`, `calendar`, or any staffer) starts
 - **THEN** it has no `calendar_overlay_contribution` handler in `_DETERMINISTIC_SCHEDULE_JOB_REGISTRY`
 - **AND** it has no `calendar_overlay_contribution` schedule entry
 
@@ -362,8 +362,8 @@ The producers SHALL be the butlers that own the record: finance (bills, subscrip
 `cancel_by`), travel (legs, accommodations, reservations, check-in reminders, document expiry),
 health (the visits Health booked, read from its calendar projection by the same structural rule
 the visit brief uses, never from `appointment` facts), relationship (important dates, follow-ups) and education (one aggregated daily
-"N reviews due" claim, never one per node). The contributing set of the existing job requirement
-widens to include education for this claim only. The finance and travel agent instructions SHALL no
+"N reviews due" claim, never one per node). Education is in the contributing set of the job requirement
+for this claim only. The finance and travel agent instructions SHALL no
 longer tell a model to create reminders or block flights for records a claim now covers.
 
 #### Scenario: Education claims are aggregated

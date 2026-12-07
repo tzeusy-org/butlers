@@ -1732,7 +1732,7 @@ The dashboard SHALL read `/api/now` through a `useNow` hook under the `['now']` 
 `NowStrip` in the Shell header and at the top of the Overview. The strip SHALL show only the
 `owner.agenda` line of the card (not the other signals), which is a door to its page or entry. The key SHALL be invalidated on `calendar` bus events and on a boundary timer, not polled.
 When the `/now` surface is off and answers 404, the strip SHALL render nothing and no invented
-line; the surface is dark behind `perception.flags.NOW_LIVE`, so this is the state today. A change of the agenda line SHALL be announced through a polite live region only when the
+line; the surface is dark while `perception.flags.NOW_LIVE` is off. A change of the agenda line SHALL be announced through a polite live region only when the
 line changes, and where two strips are on screen (Overview at md and wider) only one SHALL carry a
 live region, so a change is read once.
 

@@ -1407,7 +1407,7 @@ unavailable check SHALL NOT block the owner's write, no conflict SHALL be claime
 SHALL be queued from it; a replan move is still declined. A source the owner switched off in the sources toggle SHALL be left out of the owner set, with one
 warning per check, and the result SHALL carry `conflict_check: "partial"` and
 `skipped_calendars` (a count, never ids); a no-park replan move SHALL be declined on a partial check
-like an unavailable one, while a plain owner write proceeds. Dates and naive datetimes SHALL be read in the candidate's timezone, so an
+like an unavailable one, while a plain owner write proceeds (no-park replan moves are dark while `REPLAN_MOVES_LIVE` is off; every move parks until then). Dates and naive datetimes SHALL be read in the candidate's timezone, so an
 all-day write is checked like any other. A write SHALL NOT report `clear` from a
 check that did not read the owner's calendars, except by that explicit `allow_overlap` choice.
 
@@ -1715,8 +1715,8 @@ ID: REQ-module-calendar-060
 Source: bu-5ii4gj.5 (run 26 move 5), slice P4b
 Scope: v1-mandatory
 
-When the owner clock is live (`perception.flags.OWNER_CLOCK_LIVE`, off today, so this condition is
-dark), the overcommitment radar SHALL raise one `off_hours_in_local_zone`
+When the owner clock is live (`perception.flags.OWNER_CLOCK_LIVE`; the condition is dark while
+the flag is off), the overcommitment radar SHALL raise one `off_hours_in_local_zone`
 owner condition for each timed owner meeting that touches local 23:00 to 07:00 in the projected
 zone, only when that zone is known from a confirmed booking and is not the home zone. The
 condition's text and metadata SHALL record the zone, the basis and the local start, and SHALL
