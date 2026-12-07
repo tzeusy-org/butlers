@@ -24,7 +24,7 @@ payload (a readable-to-blocked flip is never a location change). A resync revisi
 diffed against its previous revision like any other, so a burst of resyncs that changes no named field
 yields nothing. An item SHALL be returned only while the event's new start (its prior start, for a
 cancellation) is still in the future; a client-held seen cursor hides them in that browser, and
-there is no persisted dismiss until bu-5ii4gj.11.2, so items age out and do not clear. A `since` in
+there is no persisted dismiss (bu-5ii4gj.24 tracks it), so items age out and do not clear. A `since` in
 the future (client clock skew) SHALL read as now, and an age up to five minutes past the bound SHALL
 still be served.
 

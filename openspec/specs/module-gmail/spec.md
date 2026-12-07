@@ -177,7 +177,7 @@ Scope: v1-mandatory
 
 The module SHALL register its four tools only while the RFC 0038 switch is on
 (`enforcement_enabled()`), and SHALL register none while it is off. Each tool SHALL carry the D4
-descriptor in the change design (RFC 0038 D4 to D7).
+descriptor listed in this spec's Purpose (RFC 0038 D4 to D7).
 
 ID: REQ-module-gmail-008
 Source: bu-kqme7f.5; RFC 0038 D4 to D7
