@@ -3,8 +3,10 @@
 This implementation follows the adopted bu-dhloi1.17 contract (PR4980).
 It changes rendering, explicit context mutation and routine delivery gates;
 it does not activate RFC0038 runtime features.
-See the [active change](../../openspec/changes/specify-safe-context-rendering-and-bounded-read-failures/design.md)
-for numerical source bindings and the complete requirement/test accounting.
+The requirements live in the canonical [context-bus spec](../../openspec/specs/context-bus/spec.md)
+(REQ-context-bus-009, -011 to -013 and -016). The source change's design, with its
+numerical source bindings and requirement/test accounting, is in git history under
+the deleted change `specify-safe-context-rendering-and-bounded-read-failures`.
 
 ## Producer and prompt boundary
 

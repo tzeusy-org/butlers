@@ -1474,7 +1474,7 @@ async def run_insight_scan(db_pool: asyncpg.Pool, *, now: datetime | None = None
 
     # Reconciled after the candidate loop: an early exit in sections 1-3 skips
     # it for that run, which only delays (never falsely resolves) -- accepted
-    # latency per the add-owner-condition-producers design (D8).
+    # latency (REQ-owner-condition-ledger-010; design D8 in git history).
     if budget_items is not None:
         await _reconcile_owner_conditions(
             db_pool,

@@ -172,7 +172,7 @@ cancellation SHALL cancel and await every registered loop, including calendar
 deadman, and SHALL NOT restart a loop cancelled for shutdown.
 
 ID: REQ-infrastructure-reliability-001
-Source: `[Observed] src/butlers/core/qa/sources/infra_state.py` unconfigured-assurance observation; RFC 0015 §D1; add-owner-condition-producers D2 (bu-vcjgo8)
+Source: `[Observed] src/butlers/core/qa/sources/infra_state.py` unconfigured-assurance observation; RFC 0015 §D1; bu-vcjgo8 (design D2 of the deleted change add-owner-condition-producers, git history); owner-condition-ledger REQ-owner-condition-ledger-007
 Scope: v1-mandatory
 
 #### Scenario: Unexpected loop return is restarted

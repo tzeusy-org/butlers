@@ -525,7 +525,7 @@ The spawner SHALL resolve the model dynamically at spawn time using the model ca
 
 ### Requirement: Runtime Failure Classification
 - The spawner SHALL classify runtime failures before deciding whether automatic model failover is safe.
-- A strict typed terminal is_error=true or provider equivalent is failure even at process exit0 and even with result text. Its dispatch outcome is runtime_failure as required by bu-s11n0s.6; eligibility remains separately default closed for max-turns/budget/permission/unknown and merges existing daemon tool-call evidence. This narrow correction is the explicit exception to evidence-only no-routing-change: false success no longer resets route health. Unknown ordinary exceptions and all previous side-effect/guardrail/allowance/cancellation gates retain their existing outcomes and retry rules.
+- A strict typed terminal is_error=true or provider equivalent is failure even at process exit0 and even with result text. Its dispatch outcome is runtime_failure as required by bu-s11n0s.6; eligibility remains separately default closed for max-turns/budget/permission/unknown and merges existing daemon tool-call evidence. This is the one routing effect of serving evidence: a false success does not reset route health. Unknown ordinary exceptions and all previous side-effect/guardrail/allowance/cancellation gates retain their existing outcomes and retry rules.
 
 ID: REQ-core-spawner-017
 Source: bu-s11n0s.6 original outcome; protected 6cfc4eeac9003c0321a892d02b9865113cdccb72; serving protocol P1-P9

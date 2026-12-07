@@ -5,10 +5,9 @@ Provides shared situational awareness across butlers via a `public.user_context`
 
 ## Requirements
 
-The adopted [bounded-read amendment](../../changes/specify-safe-context-rendering-and-bounded-read-failures/specs/context-bus/spec.md)
-additionally governs suppression-read availability (REQ-context-bus-016). Its ADDED
-requirement remains in that active change until archival; the implemented behavior
-and operational qualifications are described in [context security](../../../docs/concepts/context-security.md).
+Suppression-read availability is governed by "Bounded Suppression Read Failures"
+(REQ-context-bus-016) below; the implemented behavior and operational qualifications
+are described in [context security](../../../docs/concepts/context-security.md).
 
 Note on signatures: every context-bus function that takes a connection `pool` (`get_active_context`, `is_user_in_context`, `set_context`, `clear_context`) is implemented as an `async def` and must be awaited (`src/butlers/context_bus.py`). The function-call notation in the scenarios below omits the `async`/`await` keywords for brevity.
 
