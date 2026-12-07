@@ -38,8 +38,8 @@ Consult `about/heart-and-soul/README.md` for the canonical reading order and usa
 ## Non-Negotiable Rules
 
 Read the seven rules in `about/heart-and-soul/vision.md`; do not rely on a copy.
-Since 2026-10-14 the doctrine describes goal-based reasoning: one lead per goal,
-optional depth-1 children, grants derived from goal origin and enforced by the
+The doctrine describes goal-based reasoning: one lead per goal, optional depth-1
+children, grants derived from goal origin and enforced by the
 Switchboard broker (RFC 0038). Discovery and task prompts never confer
 authority. The code reaches this design in one hard cutover; until then the
 classify-and-route path is frozen to fixes.

@@ -131,9 +131,8 @@ does not ship.
    for the whole surface. If any condition stops holding, the exception lapses.
    It covers outside clients calling Butlers. It admits no outside server as a
    Butlers data source and leaves unchanged the owner's rule that no outside
-   server gets a write, send or spend effect (`bu-mzvel0`). Its manifest,
-   grants, network placement and failure behavior are governed by RFC 0039
-   (owner decision, 2026-11-04, recorded in
+   server gets a write, send or spend effect. Its manifest, grants, network
+   placement and failure behavior are governed by RFC 0039 (decision record:
    `about/legends-and-lore/decisions/2026-11-04-doctrine-public-mcp-read-surface.md`);
    expansion requires a new owner-approved
    doctrine and RFC decision. These three named carve-outs do not create a

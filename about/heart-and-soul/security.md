@@ -92,8 +92,7 @@ specifies the mechanism. The rules it must satisfy:
   through an amendment to RFC 0038. A reservation request is a message:
   asking a venue to hold a table or slot through an approval-gated message
   is `communicate`; any step that accepts a fee, deposit, card hold or
-  cancellation charge is `book` and stays disabled (owner decision,
-  2026-10-20).
+  cancellation charge is `book` and stays disabled.
 - **Grants only narrow.** A lead's grant is at most its goal's ceiling. A
   child's grant is a subset of its lead's, without `administer`. Discovery,
   skills, and task prompts never grant anything.
@@ -259,11 +258,11 @@ a held Vouch, Contain or mode action.
 
 [RFC 0039](../legends-and-lore/rfcs/0039-public-mcp-read-surface.md) admits
 exactly one internet-reachable Butlers workload: a deterministic MCP server
-through which the owner's own outside AI clients read Butlers data (owner
-decision, 2026-11-04, recorded in
-[the decision record](../legends-and-lore/decisions/2026-11-04-doctrine-public-mcp-read-surface.md)). It covers outside clients calling Butlers. It admits no
-outside server as a Butlers data source, and the owner's rule that no outside
-server gets a write, send or spend effect (`bu-mzvel0`) is unchanged.
+through which the owner's own outside AI clients read Butlers data
+([decision record](../legends-and-lore/decisions/2026-11-04-doctrine-public-mcp-read-surface.md)).
+It covers outside clients calling Butlers. It admits no outside server as a
+Butlers data source, and the owner's rule that no outside server gets a write,
+send or spend effect is unchanged.
 
 **Guarantees.** The exception holds only while all four hold:
 
@@ -382,9 +381,8 @@ hold:
   handling alone does not satisfy this boundary.
 
 `RUNTIME_PROBE_CONTROL_SIGNING_KEY` is the first approved use of this exception.
-The owner adopted this amendment and its refined deployment-key contract on
-2026-08-10. It authenticates the private Dashboard API/scheduler control client
-to Switchboard. The Dashboard API process is the only private-key reader;
+It authenticates the private Dashboard API/scheduler control client to
+Switchboard. The Dashboard API process is the only private-key reader;
 Switchboard and the all-butlers runtime receive verification material only.
 Missing or mismatched key material makes the control plane unavailable and
 never falls back to a credential tier, unsigned request, or shared bearer
@@ -392,9 +390,8 @@ secret. Adding another process-bound deployment control key requires an
 explicit doctrine and capability-spec amendment; this exception is not a
 general file-secret escape hatch.
 
-The owner approved `GOAL_BROKER_SIGNING_KEY` as the second use on 2026-10-14
-(RFC 0038, decision 6). Only the Switchboard control-plane process reads it, to
-sign call assertions; domain butlers receive verification keys only. Its
+`GOAL_BROKER_SIGNING_KEY` is the second approved use (RFC 0038, decision 6).
+Only the Switchboard control-plane process reads it, to sign call assertions; domain butlers receive verification keys only. Its
 provisioning, rotation, and fail-closed behavior are specified in RFC 0038 D7.
 These two are the only approved uses.
 
@@ -542,15 +539,15 @@ own act: an owner-set privacy label may lift an adapter-set one.
 Provenance and subject sit beside this order: provenance governs use after
 sharing, and subject only selects which predicates the allowlist names.
 
-### Owner decisions that fix the line (2026-11-09)
+### Owner decisions that fix the line
 
 - `finance.payment_destinations.last4` and `public.entities` `aliases` and
   `canonical_name` are `personal_record`, published under OD17.
 - `finance.transactions.receipt_url` and `finance.subscriptions.cancellation_url`
   stay published as `third_party_content`.
 
-Reclassifications applied in the same review (PR #5645), label-only and not
-owner decisions: merchant and payee columns, fact content and search text of the
+These classifications are label-only and not owner decisions: merchant and
+payee columns, fact content and search text of the
 relationship and general domains, and `entity_facts.object` are
 `third_party_content`, because a person's name or other people's text can sit in
 them.
