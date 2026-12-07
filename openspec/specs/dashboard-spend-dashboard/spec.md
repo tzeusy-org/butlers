@@ -373,6 +373,34 @@ The dashboard SHALL have a page at `/spend` rendered in the Dispatch design lang
   - **Anomaly section**: deferred. The page carries only a source-code TODO comment in the forecast section; no anomaly copy is rendered to the user.
 - **AND** no recharts or other chart library is loaded for this page.
 
+### Requirement: Provider-Reported Cost Comparison
+Spend SHALL expose bounded per-model usage and separate CLI-reported versus computed comparable costs without double counting totals or hiding unavailable coverage. A provider_vs_computed_cost comparison MUST require compatible invocation scope and explicit pricing/identity authority. The existing token divergence, caches, ceiling and source-degraded contracts remain.
+
+ID: REQ-dashboard-spend-dashboard-005
+Source: bu-s11n0s.6 original outcome; serving protocol P1-P9
+Scope: v1-mandatory
+
+#### Scenario: Comparable reported and computed costs diverge visibly
+- **WHEN** a real normalized/persisted invocation has complete model-scoped usage, known prices and a differing reported estimate
+- **THEN** the spend router returns provider_vs_computed_cost with finite separate bases and the existing page renders it alongside token divergence
+
+#### Scenario: Total and breakdown are counted once
+- **WHEN** one attempt contains total_cost_usd plus two model cost entries
+- **THEN** the comparison chooses one complete basis and never adds the total to its own breakdown; existing operational aggregate remains one row
+
+#### Scenario: Missing price and missing report are distinct from zero
+- **WHEN** a valid reported model is unrecognized/unpriced or cost is absent, while an explicit subscription/local zero-priced companion exists
+- **THEN** the unknown/unpriced record is visible and no incomplete amount is presented as zero; the positive classified-zero companion remains numeric zero
+
+#### Scenario: Source failure never looks reconciled
+- **WHEN** serving/cost comparison query fails independently of aggregate ledger reads
+- **THEN** healthy original aggregates remain independently labelled and the comparison is unavailable rather than empty/reconciled
+
+#### Scenario: Zero denominator and cumulative scope remain honest
+- **WHEN** computed comparable cost is zero or a result is cumulative without a proven predecessor
+- **THEN** absolute comparable differences can be shown with ratio null, while unproven incremental costs stay unknown and are not charged again
+
+
 ## Source References
 - Live code: `src/butlers/api/routers/spend.py` (spend API, rules, ceiling),
   `frontend/src/pages/SpendPage.tsx` (page), `frontend/src/hooks/use-spend.ts` and

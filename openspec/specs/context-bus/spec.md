@@ -587,3 +587,41 @@ source is healthy before deriving `at_home` from `ha_entity_snapshot`.
   `home_assistant`
 - **THEN** the producer SHALL continue to apply its configured-owner,
   freshness, and home-versus-away rules to `ha_entity_snapshot`
+
+### Requirement: Bounded Suppression Read Failures
+Routine attention consumers SHALL distinguish a successful no-suppressor/absent-invalid policy result from transient storage-read failure. An unavailable read SHALL hold/refuse the current routine delivery attempt rather than authorize immediate delivery or record a chosen destructive suppression. A durable hold SHALL carry an explicit finite deadline derived only from already-confirmed state: the original suppressor expiry and the existing consumer max-hold (where applicable), or the confirmed policy end; failure SHALL NOT extend that deadline or invent a fallback duration/timezone. If no confirmed finite anchor exists, or it expires while reads remain unavailable, the attempt SHALL finish unavailable without sending or fabricating a queued wake time; it SHALL NOT persist an indefinite hold or silently drop the underlying pending work. Recovery SHALL re-read current policy/context and re-evaluate normal TTLs, deduplication and delivery rules before release. Expiry/recovery SHALL NOT itself prove delivery or authorize a duplicate send. Deterministically authorized safety/urgent bypass SHALL remain ahead of routine suppression, including unavailable reads; source text or a model-assigned label SHALL NOT create safety authority. A failed best-effort attention-ledger write SHALL NOT turn an unavailable read into successful delivery.
+
+ID: REQ-context-bus-016
+Source: RFC 0009 §§Context Preamble for LLM Sessions, Owner Attention Policy Sleep Producer, Bounded Suppression Read Failures (proposed amendment bu-dhloi1.17); RFC 0038 D5
+Scope: v1-mandatory
+
+#### Scenario: Successful empty read permits ordinary evaluation
+- **WHEN** policy/context reads succeed and no valid suppressor is active
+- **THEN** normal delivery policy evaluation continues without an outage hold
+
+#### Scenario: Routine store outage holds without delivery
+- **WHEN** a routine suppression read fails with a confirmed unexpired hold anchor
+- **THEN** the attempt does not send and any durable hold retains that finite anchor
+- **AND** read failure is distinguishable from valid quiet hours, empty data and delivered status
+
+#### Scenario: No known wake anchor refuses the attempt
+- **WHEN** a routine read fails before any finite policy/context deadline is confirmed
+- **THEN** the attempt ends unavailable without immediate delivery or an invented queued wake time
+
+#### Scenario: Repeated outage cannot move the deadline
+- **WHEN** routine reads keep failing across retries
+- **THEN** the original confirmed deadline is not refreshed and no sleeping/DND assertion is minted
+
+#### Scenario: Expired outage hold is not blind permission
+- **WHEN** the retained deadline expires while current reads still fail
+- **THEN** the finite hold ends and the attempt remains unavailable without sending or retaining an indefinite hold
+
+#### Scenario: Recovery re-evaluates and releases only eligible work
+- **WHEN** current reads recover with no remaining active suppression
+- **THEN** normal pending-work evaluation resumes subject to existing expiry and deduplication rules
+- **AND** recovery neither resurrects expired work nor duplicates a previously sent notification
+
+#### Scenario: Authorized deterministic safety bypass survives outage
+- **WHEN** an existing trusted deterministic safety/urgent path reaches its unchanged bypass contract while routine reads fail
+- **THEN** routine hold logic does not block that authorized path
+- **AND** third-party/model text cannot select the bypass

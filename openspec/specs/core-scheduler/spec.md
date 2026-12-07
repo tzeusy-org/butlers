@@ -434,3 +434,49 @@ Scope: v1-mandatory
 - **WHEN** the eligibility lookup raises
 - **THEN** the tick dispatches nothing, logs at ERROR, and `next_run_at` stays due
 - **AND** the first tick after the registry is readable dispatches the preserved work once
+
+### Requirement: Always-Quiet Schedule Warning
+When `sync_schedules()` is given a usable owner quiet-window policy, it SHALL log one
+warning per prompt-mode schedule that references `notify` and whose every firing in the
+next seven days, at both its nominal instant and the latest instant the schedule stagger can
+move it to, falls inside the quiet window, because its notifications would always be held or
+dropped.
+The check SHALL be warn-only: it SHALL NOT reject a schedule or stop synchronization, and it
+SHALL NOT warn when the policy is missing or invalid, the window is empty, the cron is
+invalid or fires irregularly often, or the schedule is job-mode or does not reference
+`notify`.
+
+#### Scenario: A schedule that only fires while quiet is warned about once
+- **WHEN** the quiet window is 22:00 to 07:00 in the owner zone and a notifying prompt-mode schedule fires only at 23:00
+- **THEN** sync logs exactly one warning naming the schedule and still writes its row
+
+#### Scenario: A schedule with a firing outside the window is not warned about
+- **WHEN** at least one firing in the week falls outside the quiet window
+- **THEN** sync logs no quiet-window warning for that schedule
+
+#### Scenario: Uncertain cases stay silent
+- **WHEN** no owner policy is configured, or the schedule is job-mode
+- **THEN** sync logs no quiet-window warning
+
+#### Scenario: A firing that only staggers into the window is not warned about
+- **WHEN** the quiet window starts at 22:00 and a notifying schedule fires at 21:50 with a 15 minute stagger
+- **THEN** sync logs no warning, because the nominal firing is outside the window
+
+### Requirement: TOML Schedule Timezone Key
+A `[[butler.schedule]]` entry MAY set `timezone` to an IANA zone name. The config parser
+and `sync_schedules()` SHALL refuse the follow-the-owner sentinel values, the literal `UTC`
+in any case and an empty or blank string, with an error that names `Etc/UTC`, because the
+scheduler would otherwise silently re-resolve them to the owner timezone; real UTC is
+pinned with `Etc/UTC`. An unknown zone or a non-string value SHALL be a configuration
+error. When only the declared `timezone` of an existing TOML row differs, `sync_schedules()`
+SHALL update that row, recompute `next_run_at`, and store the new zone.
+
+#### Scenario: The UTC sentinel is refused with a pointer to Etc/UTC
+- **WHEN** a TOML schedule sets `timezone = "UTC"`, `"utc"` or `""`
+- **THEN** loading the configuration fails with an error naming `Etc/UTC`
+- **AND** `sync_schedules()` given the same value raises a `ValueError` naming `Etc/UTC`
+
+#### Scenario: A timezone-only change updates the existing row
+- **WHEN** an existing TOML row matches the schedule in every field except that the TOML now declares `timezone = "Etc/UTC"`
+- **THEN** `sync_schedules()` updates the row, recomputes `next_run_at` in `Etc/UTC`, and stores `Etc/UTC`
+- **AND** a row whose stored zone already equals the declared zone is not updated

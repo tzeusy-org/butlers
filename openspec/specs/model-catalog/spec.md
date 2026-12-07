@@ -502,3 +502,50 @@ MUST NOT change routing eligibility, ordering, or selection.
 - **AND** the session UI discloses why the model won
 - **WHEN** no receipt was recorded for a historical or static-fallback session
 - **THEN** the API returns null and the UI says `No receipt recorded.`
+
+### Requirement: Bounded Serving Evidence Per Attempt
+Each invoked dispatch SHALL persist a versioned, bounded, content-free serving record with separate requested/configured, CLI-reported and actual response-derived identities, reported CLI version, scoped cost and closed terminal error evidence. Absent or ambiguous evidence MUST remain unknown; no prompt, response, raw error, denial arguments or provider session identifier is captured. Idempotent attempt replay MUST preserve the first complete receipt and zero-effect refusal on conflict. Every mutable evidence producer SHALL use an invocation-owned worker/collector and SHALL copy its immutable evidence before persistence awaits or worker reuse. Discretion SHALL instantiate a fresh existing create_worker() for each invocation instead of consuming the cached parent's mutable last-call metadata; the spawner SHALL preserve its exclusive pooled worker lifecycle. Competing, cancelled, early-failed and late-final invocations SHALL NOT exchange metadata or refill an unknown record from another call.
+
+ID: REQ-model-catalog-010
+Source: bu-s11n0s.6 original outcome; serving protocol P1-P9
+Scope: v1-mandatory
+
+#### Scenario: Recorded Claude multi-model metadata preserves scope
+- **WHEN** a genuinely recorded pinned init plus final modelUsage contains two model identities
+- **THEN** both validated reported IDs and independent usage rows are retained once, their authority/scope is explicit, and init/requested identity is never promoted into actual serving
+
+#### Scenario: Exit-zero terminal failure cannot be successful
+- **WHEN** a recorded result has is_error=true, subtype error_max_turns and exit0
+- **THEN** the attempt outcome is runtime_failure, the existing route breaker observes it, and max-turns does not automatically authorize a retry
+
+#### Scenario: No model usage remains explicitly unknown
+- **WHEN** a recorded result lacks modelUsage or model identity
+- **THEN** the original aggregate tokens are retained when measurable, actual serving and absent costs are unknown, and requested model is never copied into served
+
+#### Scenario: Pinned Codex cannot supply omitted identity fields
+- **WHEN** the pinned Codex turn.completed has aggregate usage but no model, CLI version or cost
+- **THEN** measured tokens survive and each missing identity/version/cost is unknown; free-text banners/messages do not fill fields
+
+#### Scenario: Gemini fallback provenance cannot prove actual serving
+- **WHEN** Gemini stats.models can derive from response.modelVersion or req.model without a discriminator
+- **THEN** bounded CLI-reported per-model usage is retained with fallback-ambiguous authority and requested_not_served or actual model-quality credit is withheld
+
+#### Scenario: Malformed metadata is bounded and content free
+- **WHEN** metadata has URL/path/message/control text, numeric bool/negative/NaN/overflow, excessive models or conflicting finals
+- **THEN** the rejected content is not stored/logged/displayed, a closed unknown/malformed/truncated state survives and complete absence/cost claims are prohibited
+
+#### Scenario: Failure and replay preserve one atomic evidence bundle
+- **WHEN** same-key replay/concurrency/conflict or any mandatory evidence insert failure occurs
+- **THEN** exact replay returns one stable parent and usage bundle, conflict adds no effects, rollback leaves all planted controls unchanged and independent-role readback proves durable state
+
+#### Scenario: Serving truth does not rewrite route authority
+- **WHEN** a reported or proven model differs from requested catalog route
+- **THEN** the requested receipt/breaker/quota subject remains route reliability, actual serving is attributed only on response evidence, and model mismatch causes no new invocation or capability enablement
+
+#### Scenario: Cumulative costs are not repeated attempt bills
+- **WHEN** a resumed result reports a cumulative total with missing or conflicting predecessor scope
+- **THEN** the snapshot stays labelled CLI estimate/conversation cumulative and incremental comparison stays unknown rather than charging that total again
+
+#### Scenario: All invoked producers share the same evidence contract
+- **WHEN** spawner/discretion/static or an internally retried, timed-out or cancelled adapter is used
+- **THEN** every actual execution exposes normalized evidence and no omitted retry/unknown execution disappears; non-invoked provenance has no fabricated usage
