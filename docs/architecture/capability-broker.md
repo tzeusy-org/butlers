@@ -795,17 +795,38 @@ runtime-probe keyring codec (one current entry, at most one retiring). A domain
 with no valid keyring refuses every call; there is no unsigned or shared-secret
 fallback.
 
-Every assertion names its `principal`. A `goal` assertion, the only kind the
-broker signs, carries its goal and invocation as UUIDs. A `dashboard` assertion
-is the owner acting directly through the authenticated dashboard (D7
+Every wire assertion names its `principal`. A `goal` assertion, the only kind
+the broker signs, carries its goal and invocation as UUIDs. A `dashboard`
+assertion is the owner acting directly through the authenticated dashboard (D7
 service-plane callers), forwarded by Switchboard's dashboard call route: origin
 `owner`, depth 0, unexposed, and goal, invocation, effect and approval all null.
-The signer, the verifier and `VerifiedLineage` each refuse any other principal,
-a goal assertion with a null goal or invocation, and a dashboard assertion with
-any other origin or a non-null goal, effect or approval. A dashboard call so
-carries owner authority, stamps no taint and approves nothing by itself: a gated
-call that messages someone other than the owner parks in the domain's approvals
-gate unless a standing rule matches.
+The signer and the wire verifier refuse any other principal, a goal assertion
+with a null goal or invocation, and a dashboard assertion with any other origin
+or a non-null goal, effect or approval. A dashboard call so carries owner
+authority, stamps no taint and approves nothing by itself: a gated call that
+messages someone other than the owner parks in the domain's approvals gate
+unless a standing rule matches.
+
+For in-process replay of an owner-decided, non-goal pending action (dashboard
+approve or dispatch, Telegram callback, `approve_action`, Retry, deferred
+calendar sweep), the domain's approvals executor (`modules.approvals.executor`
+via `modules.approvals.replay_lineage`) builds an `approved_replay`
+`VerifiedLineage` under the `FOR UPDATE` lock on `pending_actions`. Wire
+assertions never carry `approved_replay`, and domains hold verify-only keyrings.
+The builder admits a row only when it is non-goal (`goal_id` null, `goal_origin`
+null or `legacy`), still pending execution (`status = approved`,
+`execution_result` null), owner-decided (`decided_by` is a human actor,
+`approval_rule_id` null), and matches the called tool name and RFC 8785 digest
+of `tool_args`. Rule-approved rows (including on Retry), goal effects,
+non-pending rows and digest mismatches are refused. The lineage binds
+`principal = approved_replay`, fixed non-owner `origin = approved_replay`,
+`depth = 0`, `approval_ref = <action_id>`, exact-task verification for its one
+capability, and the exposure and D6 taint anchor (`park_exposed`, `park_origin`,
+`park_taint_goal_id`, `park_taint_invocation_id`, added by `approvals_026`)
+captured from the parking call's lineage when the non-goal row was parked. A
+row with no recorded parking lineage replays as exposed. `approved_replay` does
+not activate `approving_lineage` (which stays broker-signed goal approvals
+only), so non-goal handlers keep using the executor's `ApprovalExecutionContext`.
 
 The verified lineage is bound (`core.goal_lineage`) for exactly that call and
 replaces the spawner-derived context:
@@ -885,10 +906,10 @@ replaces the spawner-derived context:
   broker's write-back replaces the claim marker with the settled outcome; a
   crash between claim and write-back leaves the action `approved` with the
   marker, stalled and never re-run, and the broker effect shows `unknown`;
-- memory authority is `third_party` when exposed or third-party, `owner` for
-  unexposed owner lineage and `system` for obligation and staffer lineage; an
-  explicit owner-class authority, or an owner-class fact report, under exposure
-  is refused;
+- memory authority is `third_party` when exposed, third-party or
+  `approved_replay`, `owner` for unexposed owner lineage and `system` for
+  obligation and staffer lineage; an explicit owner-class authority, or an
+  owner-class fact report, under exposure or `approved_replay` is refused;
 - an exposed write stamps `taint_goal_id` / `taint_invocation_id` on every D6
   store: memory episodes, facts and rules (`mem_017`; contact notes and
   decision memory are facts), relationship entity facts (`rel_039`), captures,
@@ -930,8 +951,8 @@ unchanged.
   tool declared `presentable=False` in `tool_presentation_inventory` is exempt from
   the assertion requirement (security-relevant, `service_plane_tool_names()`). The
   exemption is a marker naming that one tool and its task (`service_plane_scope`), so
-  nested or spawned model-reachable calls are still refused. The approved-action
-  replay carries no lineage yet and fails closed under enforcement (bu-m1u7zy.22).
+  nested or spawned model-reachable calls without a verified broker assertion or an
+  admitted `approved_replay` lineage are refused.
 - The M7 goal tools on the MCP endpoint (`handle.read`, extract, `goal.return`,
   `goal.await`), a production `Extractor`, `quarantine_reads` and an owner
   Contain route (the step-up interface admits `contain` since bu-dhloi1.29).

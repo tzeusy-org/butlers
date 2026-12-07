@@ -683,8 +683,44 @@ origin is `owner`, principal `dashboard`, and `goal_id` null. These calls
 follow the two owner rules of D4 like any goal call: a dashboard call that
 messages someone other than the owner is parked for owner approval unless a
 standing rule matches. Any other model-reachable call without a valid
-assertion is refused. Inventorying the existing direct call sites is a
-dark-build task.
+assertion, other than an admitted `approved_replay` execution below, is
+refused. Inventorying the existing direct call sites is a dark-build task.
+
+**Approved-action replay of non-goal actions.** When the domain's approvals
+executor replays an owner-decided, non-goal pending action in-process
+(dashboard approve or dispatch, Telegram approval callback, `approve_action`,
+Retry, or deferred calendar sweep), the domain builds an in-process
+`approved_replay` lineage from its own locked `pending_actions` row rather than
+relying on a service-plane exemption or holding a broker signing key. The
+domain's keyring stays verify-only, and no wire `X-Butlers-Assertion` ever
+carries `approved_replay`.
+
+An `approved_replay` lineage binds `principal = approved_replay`, fixed
+non-owner `origin = approved_replay`, `depth = 0`, null `goal_id`,
+`invocation_id` and `effect_id`, `approval_ref` equal to the action id, the
+capability name, and the RFC 8785 canonical digest of the stored arguments,
+scoped to the executor's asyncio task for that one invocation. The executor
+admits a row only under its `FOR UPDATE` row lock when every check passes:
+
+- the row is non-goal (`goal_id` is null and `goal_origin` is null or `legacy`);
+  goal-effect replay remains broker-only;
+- the row is still pending execution (`status = approved` and
+  `execution_result` is null);
+- the row is owner-decided (`decided_by` names a human actor and
+  `approval_rule_id` is null); a rule-approved row, including on Retry, is
+  refused;
+- the stored tool name and canonical digest of the stored arguments match the
+  call being executed.
+
+Replayed writes carry the fixed non-owner origin `approved_replay`: they never
+receive owner authority, land as `third_party`, and refuse any owner-class
+authority report. Every non-goal park records the parking call's lineage
+exposure, origin, and D6 taint anchor `(taint_goal_id, taint_invocation_id)` on
+the pending action; replay carries that exposure and taint anchor, and any row
+with no recorded parking lineage fails closed and replays as exposed. The
+service-plane marker remains scoped to the declared service tool itself: any
+model-reachable call nested in a service tool without a verified broker
+assertion or an admitted `approved_replay` lineage is refused.
 
 **Outside the broker: the public read surface and non-goal domain jobs.**
 RFC 0039's public read surface is not a session, a service-plane caller or a
@@ -700,7 +736,8 @@ the switch, with no goal, invocation, broker grant or assertion. Parking is not
 a model-reachable call: the job runs no model and executes nothing. The
 importer's actions wait for the owner's per-event approval, never a standing
 rule, and never feed standing-rule promotion (D13); the owner's approve call
-reaches the domain through the dashboard service-plane path above.
+reaches the domain through the dashboard service-plane path and replays the
+stored non-goal action under the `approved_replay` lineage above.
 
 **Service-plane relays.** Service-to-service traffic that today rides the
 generic `route` tool moves to named endpoints on the control plane's service
@@ -1736,6 +1773,7 @@ hard-cutover gates or alter the private-custody boundary.
 | 2026-11-04, owner (RFC 0039 OD2 to OD4, OD8) | Accepts the doctrine change for a public read surface: one deterministic MCP server for the owner's outside AI clients over a replicated projection, with `propose_fact` applied only after the owner's approval and no LLM on the request path. | D5 states the surface admits no goal; D6 stamps applied proposals `third_party` with `external_mcp` fact provenance; D7 places the surface outside the broker and lets non-goal domain jobs park; D13 keeps standing rules off the importer's actions. No new decision number and no new goal origin. Adds `REQ-capability-authorization-022` and `-023`, adopted through the same conformance review. |
 | 2026-11-22T13:17Z, `bu-6qaju2.6` (`d20-live-link-sanitising` = C, `d20-live-search-trigger` = A, `d20-exact-text-read` = B) | Every citation link keeps its full recorded address, cached or live, with its destination host shown beside each live link. An exposed goal may mark a search "ask the owner for live"; the owner approves each one, single-use and pinned to the exact question, and a declined, expired or Stopped request runs nothing with no cached fallback. The owner waived the exact-text read and the separate queue approval for this amendment only. | D20 Amendment 1 is adopted through independent conformance review. Adds `REQ-capability-authorization-025`; probes share the D20 caps with no new spend; approval expiry is the existing 48-hour goal-approval lifetime; citation handles go inert after Stop. |
 | 2026-11-29, owner in the live coordinator session (`bu-5ii4gj.8.1`) | Asked "can an RSVP to the goal's own invite wake or settle the goal?" and answered yes (wake+settle): a closed-enum RSVP on the goal's own invite may wake the goal (exposed) and settle it deterministically on accept. | S4 gains the `attendee_response` leaf and the settle marker; the echo is a trusted third-party-valued source, closed-enum only, exposed on wake. Conforming text under the recorded decision (owner rule, 2026-10-21); nothing is live before `bu-dhloi1.305` PR5. |
+| 2026-12-07T15:19Z, owner (`bu-m1u7zy.22-replay-lineage` = A) | Domains execute owner-decided, still-pending-execution, non-goal pending actions in-process under a new `approved_replay` lineage built from the locked approval row (`approval_ref`, action id, stored-args digest), with fixed non-owner origin `approved_replay` (writes land as `third_party`; owner-class reports refused), refusing rule-approved rows including on Retry, and recording exposure, origin and taint anchor on every non-goal park (unrecorded rows replay as exposed). | D7 adds the `approved_replay` in-process replay lineage rule while keeping domain keyrings verify-only and goal-effect replay broker-only. |
 
 ## Proposed shared switch and M7 interfaces (2026-10-24)
 
