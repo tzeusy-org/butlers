@@ -48,8 +48,9 @@ def _approved_parties(stored_args: Any, row: Any) -> set[str]:
     recorded at park time when the owner decided it.
 
     A standing rule judges arguments, and no rule can pin an existing attendee the arguments never
-    name (RFC 0038 D13: a rule approves the parties the call names), so a rule-approved action
-    covers only the named parties; the recorded audience is the owner's alone.
+    name (RFC 0038 D4 / REQ-module-calendar-030: notifying existing non-owner attendees requires
+    per-event owner approval), so a rule-approved action covers only the named parties; the
+    recorded audience is the owner's alone.
     """
     named = stored_args.get("attendees") if isinstance(stored_args, dict) else None
     approved = {

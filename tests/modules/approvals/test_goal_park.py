@@ -249,3 +249,92 @@ async def test_the_rule_approved_insert_stamps_cause_and_rule_possible(
     [args] = connection.inserted
     # (effect, tool, rule, now, args, goal, invocation, depth, exposed, origin, cause, possible)
     assert (args[8], args[9], args[10], args[11]) == (exposed, "third_party", stored_cause, True)
+
+
+@pytest.mark.parametrize(
+    ("case", "args", "audience", "approved"),
+    [
+        (
+            "unnamed non-owner alongside named guest",
+            {"event_id": "e1", "attendees": ["guest@example.test"]},
+            ["existing@example.test", "guest@example.test"],
+            False,
+        ),
+        (
+            "unnamed non-owner alongside owner",
+            {"event_id": "e1"},
+            ["owner@example.test", "existing@example.test"],
+            False,
+        ),
+        (
+            "unread marker",
+            {"event_id": "e1", "attendees": ["guest@example.test"]},
+            {"unavailable": "unread"},
+            False,
+        ),
+        (
+            "too_many marker",
+            {"event_id": "e1", "attendees": ["guest@example.test"]},
+            {"unavailable": "too_many"},
+            False,
+        ),
+        (
+            "empty audience",
+            {"event_id": "e1", "attendees": ["guest@example.test"]},
+            [],
+            True,
+        ),
+        (
+            "named party only with case and spacing",
+            {"event_id": "e1", "attendees": [" Guest@Example.test "]},
+            ["guest@example.test"],
+            True,
+        ),
+        (
+            "owner only",
+            {"event_id": "e1"},
+            ["owner@example.test"],
+            True,
+        ),
+        (
+            "owner and named party",
+            {"event_id": "e1", "attendees": ["guest@example.test"]},
+            ["owner@example.test", "guest@example.test"],
+            True,
+        ),
+    ],
+)
+async def test_recorded_audience_governs_standing_rule_admission_and_rule_possible(
+    monkeypatch, case, args, audience, approved
+):
+    async def owner_only(pool, parties):
+        return all(identifier == "owner@example.test" for _, identifier in parties)
+
+    monkeypatch.setattr(goal_park, "parties_are_owner", owner_only)
+    writes = []
+
+    class Connection(_Connection):
+        async def execute(self, sql, *params):
+            writes.append((sql, params))
+            return "UPDATE 1"
+
+    rule = _rule("calendar_update_event", {"event_id": _exact("e1")})
+    connection = Connection([rule])
+    outcome = await park_goal_effect(
+        _Pool(connection),
+        lineage=GoalLineage(uuid4(), uuid4(), 0, False, "owner", uuid4()),
+        tool_name="calendar_update_event",
+        tool_args=args,
+        allow_standing_rule=True,
+        recipient_is_owner=False,
+        origin_butler="calendar",
+        audience=audience,
+    )
+    assert (outcome.rule_id is not None) is approved, case
+    assert connection.claimed == ([rule["id"]] if approved else []), case
+    if approved:
+        [inserted] = connection.inserted
+        assert (inserted[11], inserted[12]) == (True, audience), case
+    else:
+        [(sql, params)] = [w for w in writes if "goal_rule_possible" in w[0]]
+        assert (params[-2], params[-1]) == (False, audience), case

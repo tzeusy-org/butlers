@@ -164,7 +164,9 @@ NULL means none recorded; `[]` means the event had no one else; an `{"unavailabl
 "too_many"}` marker means no list could be recorded and only the named parties can be reached. It
 is write-once and only while the action is pending before and after the update (a trigger enforces
 both), is shown in full as "Also reaches" in `lineage_facts`, and lets the calendar party gate
-accept those parties for an owner-decided approval only; a standing-rule approval never covers it.
+accept those parties for an owner-decided approval only; a standing-rule approval never covers it,
+and park-time rule admission skips calls whose recorded audience reaches an unnamed non-owner or is
+unavailable so they park for per-event owner approval without consuming a rule use.
 
 Both owner surfaces show the same lineage lines, built once by `lineage_facts` from that park record: the
 Telegram card ("Parked by a goal") and the dashboard approval detail (`goal.facts` on

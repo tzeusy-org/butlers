@@ -257,3 +257,128 @@ async def test_the_check_refuses_every_shape_but_an_array_or_one_key_marker(brok
                 effect,
                 json.dumps(shape),
             )
+
+
+OWNER_ID = uuid4()
+OWNER_EMAIL = "owner-audience@example.test"
+
+
+async def _seed_owner(pool) -> None:
+    await pool.execute(
+        "UPDATE public.entities SET roles = array_remove(roles, 'owner') "
+        "WHERE 'owner' = ANY(roles) AND id <> $1",
+        OWNER_ID,
+    )
+    await pool.execute(
+        "INSERT INTO public.entities (id, canonical_name, roles) VALUES "
+        "($1, 'Audience Test Owner', ARRAY['owner']) ON CONFLICT DO NOTHING",
+        OWNER_ID,
+    )
+    await pool.execute(
+        "DELETE FROM relationship.entity_facts "
+        "WHERE subject = $1 AND predicate = 'has-email' AND object = $2",
+        OWNER_ID,
+        OWNER_EMAIL,
+    )
+    await pool.execute(
+        "INSERT INTO relationship.entity_facts (subject, predicate, object, object_kind, src,"
+        " conf, observed_at, validity, content_authority, verified) VALUES ($1, 'has-email',"
+        " $2, 'literal', 'relationship', 1.0, now(), 'active', 'owner', true)",
+        OWNER_ID,
+        OWNER_EMAIL,
+    )
+
+
+async def _insert_update_rule(pool, event_id: str):
+    rule_id = uuid4()
+    await pool.execute(
+        "INSERT INTO approval_rules (id, tool_name, arg_constraints, description, max_uses) "
+        "VALUES ($1, 'calendar_update_event', $2::jsonb, 'update rule', 3)",
+        rule_id,
+        {"event_id": {"type": "exact", "value": event_id}},
+    )
+    return rule_id
+
+
+@pytest.mark.parametrize(
+    "audience",
+    [
+        ["existing@example.test", "guest@example.test"],
+        [OWNER_EMAIL, "existing@example.test"],
+        UNREAD,
+        TOO_MANY,
+    ],
+)
+async def test_standing_rule_skips_and_parks_when_audience_has_unnamed_non_owner_or_marker(
+    broker_db_url, audience
+):
+    async with _pool(broker_db_url) as pool:
+        await _seed_owner(pool)
+        event_id = f"evt-{uuid4()}"
+        rule_id = await _insert_update_rule(pool, event_id)
+        effect = uuid4()
+
+        outcome = await park_goal_effect(
+            pool,
+            lineage=GoalLineage(uuid4(), uuid4(), 0, False, "owner", effect),
+            tool_name="calendar_update_event",
+            tool_args={"event_id": event_id, "attendees": ["guest@example.test"]},
+            allow_standing_rule=True,
+            recipient_is_owner=False,
+            origin_butler="calendar",
+            audience=audience,
+        )
+
+        assert outcome.rule_id is None
+        row = await _row(pool, effect)
+        assert row["status"] == "pending"
+        assert row["approval_rule_id"] is None
+        assert row["decided_by"] is None
+        assert row["goal_audience"] == audience
+        assert row["goal_rule_possible"] is False
+        use_count = await pool.fetchval(
+            "SELECT use_count FROM approval_rules WHERE id = $1", rule_id
+        )
+        assert use_count == 0
+
+
+@pytest.mark.parametrize(
+    "audience",
+    [
+        [],
+        ["guest@example.test"],
+        [OWNER_EMAIL],
+        [OWNER_EMAIL, "guest@example.test"],
+    ],
+)
+async def test_standing_rule_auto_approves_when_audience_is_only_owner_or_named_parties(
+    broker_db_url, audience
+):
+    async with _pool(broker_db_url) as pool:
+        await _seed_owner(pool)
+        event_id = f"evt-{uuid4()}"
+        rule_id = await _insert_update_rule(pool, event_id)
+        effect = uuid4()
+
+        outcome = await park_goal_effect(
+            pool,
+            lineage=GoalLineage(uuid4(), uuid4(), 0, False, "owner", effect),
+            tool_name="calendar_update_event",
+            tool_args={"event_id": event_id, "attendees": [" Guest@Example.test "]},
+            allow_standing_rule=True,
+            recipient_is_owner=False,
+            origin_butler="calendar",
+            audience=audience,
+        )
+
+        assert outcome.rule_id == rule_id
+        row = await _row(pool, effect)
+        assert row["status"] == "approved"
+        assert row["approval_rule_id"] == rule_id
+        assert row["decided_by"] == f"rule:{rule_id}"
+        assert row["goal_audience"] == audience
+        assert row["goal_rule_possible"] is True
+        use_count = await pool.fetchval(
+            "SELECT use_count FROM approval_rules WHERE id = $1", rule_id
+        )
+        assert use_count == 1

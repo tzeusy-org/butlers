@@ -10,7 +10,11 @@ actuation), through the approval gate's own admission
 (``gate.admit_standing_rule``): owner-permission admission for fact rules and
 every safety argument pinned. A tool whose rule approval must freeze its
 arguments (``gate.RULE_PREPARED_TOOLS``) always parks here: the freeze would
-rewrite the arguments the broker's effect digest commits to.
+rewrite the arguments the broker's effect digest commits to. When a recorded
+``audience`` holds a non-owner party the arguments do not name, or is an
+``{"unavailable": ...}`` marker, standing-rule admission is skipped and the
+call parks for per-event owner approval (RFC 0038 D4 / REQ-module-calendar-030),
+consuming no rule use.
 
 For an exposed lineage only two kinds of rule apply
 (REQ-capability-authorization-006), judged on the rule itself, never on the
@@ -36,6 +40,7 @@ from butlers.modules.approvals.goal_claim import GOAL_CLAIM_PREDICATE
 from butlers.modules.approvals.models import ActionStatus
 from butlers.modules.approvals.park import park_pending_action
 from butlers.modules.approvals.rules import claim_rule_use_sql, parse_constraints
+from butlers.modules.party_approval import parties_are_owner
 
 _PARK_LIFETIME = timedelta(hours=48)
 
@@ -85,6 +90,42 @@ def _exposed_eligible(
     return (recipient_is_owner and pinned(named)) or pinned(list(args))
 
 
+def _named_attendees(tool_args: dict[str, Any]) -> set[str]:
+    """Normalised attendee addresses explicitly named in the call's arguments."""
+    named = tool_args.get("attendees") if isinstance(tool_args, dict) else None
+    if not isinstance(named, list):
+        return set()
+    return {item.strip().lower() for item in named if isinstance(item, str) and item.strip()}
+
+
+async def _audience_allows_standing_rule(
+    pool: Any,
+    tool_args: dict[str, Any],
+    audience: list[str] | dict[str, str] | None,
+) -> bool:
+    """True when the recorded audience adds no unnamed non-owner party (REQ-module-calendar-030).
+
+    ``None`` means no extra audience was recorded. An ``{"unavailable": ...}`` marker (or any
+    non-list value) fails closed so the call parks for per-event owner approval instead of being
+    auto-approved and refused at dispatch.
+    """
+    if audience is None:
+        return True
+    if not isinstance(audience, list):
+        return False
+    named = _named_attendees(tool_args)
+    unnamed: list[str] = []
+    for item in audience:
+        if not isinstance(item, str) or not item.strip():
+            return False
+        address = item.strip().lower()
+        if address not in named:
+            unnamed.append(address)
+    if not unnamed:
+        return True
+    return await parties_are_owner(pool, [("email", address) for address in dict.fromkeys(unnamed)])
+
+
 async def _set_lineage(
     connection,
     lineage: GoalLineage,
@@ -122,16 +163,21 @@ async def park_goal_effect(
 ) -> GoalParkOutcome:
     """Park (or rule-approve) one goal effect with its lineage, atomically."""
     now = datetime.now(UTC)
-    # The broker's own park-time answer to "may a standing rule ever match this call". An
-    # explanation shown to the owner, never authority: admission below still judges the rule.
-    rule_possible = allow_standing_rule and tool_name not in RULE_PREPARED_TOOLS
+    # Whether a standing rule may match this call at park time (also shown to the owner as an
+    # explanation, never authority: admission below still judges the rule). A prepared tool or a
+    # recorded audience reaching unnamed non-owners (or unavailable) always parks per-event.
+    rule_possible = (
+        allow_standing_rule
+        and tool_name not in RULE_PREPARED_TOOLS
+        and await _audience_allows_standing_rule(pool, tool_args, audience)
+    )
     async with pool.acquire() as connection, connection.transaction():
         existing = await connection.fetchrow(
             "SELECT id, approval_rule_id FROM pending_actions WHERE id = $1", lineage.effect_id
         )
         if existing is not None:
             return GoalParkOutcome(existing["id"], existing["approval_rule_id"])
-        if allow_standing_rule and tool_name not in RULE_PREPARED_TOOLS:
+        if rule_possible:
             admission = await admit_standing_rule(
                 connection,
                 tool_name,

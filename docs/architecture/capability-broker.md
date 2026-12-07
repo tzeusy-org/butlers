@@ -862,11 +862,15 @@ replaces the spawner-derived context:
   calendar party gate accepts a party that is owner, named in the approved
   arguments, or in the recorded audience; a party the live event adds after the
   park is refused. A standing-rule approval never reaches the recorded audience:
-  a rule judges arguments and cannot pin an attendee they do not name (owner
-  decision 9 gives non-owner communication per-event owner approval or an
-  owner-created rule), so a rule-approved update covers only the parties its
-  arguments name. This is the stricter reading, it fails closed, and it is a
-  decision point for the owner;
+  a rule judges arguments and cannot pin an attendee they do not name (RFC 0038
+  D4 and `REQ-module-calendar-030` require per-event owner approval when
+  notifying existing non-owner attendees). At park time (`bu-m1u7zy.25`), when
+  the recorded audience holds any non-owner party the arguments do not name, or
+  is an `{"unavailable": ...}` marker, standing-rule admission is skipped (no
+  rule use is consumed) and the call parks for per-event owner approval; a
+  matching rule still auto-approves when the recorded audience contains only
+  owner and/or named parties, and at dispatch a rule-approved update covers
+  only owner and named parties;
 - the domain approval gate runs such a call once instead of parking it again.
   It requires the domain's own action to be `approved`, unsettled, for this
   goal and tool, and to store arguments that digest to the call's
