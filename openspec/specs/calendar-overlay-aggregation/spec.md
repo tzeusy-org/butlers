@@ -148,10 +148,11 @@ Each contributing specialist butler SHALL have a `calendar_overlay_contribution`
 
 ### Requirement: Meeting-Prep Contribution Schema and State Key Convention
 
-Each contributing specialist butler SHALL write a structured per-event meeting-prep envelope into its own `state` store under the key `calendar/prep/<event_id>`. The envelope MUST be deterministic and contain no generated prose. It MUST carry a hardcoded `butler` source field, the `event_id`, the event title and start time, a `has_context` boolean, and an `attendees` array. Each attendee entry MUST carry `entity_id`, `name`, an optional `dunbar_tier` (the relationship letter-mark source), a `notes` list, `last_met` / `last_met_event` (from the most recent prior co-attended event), and a `message_context` list reserved for email/message-owning butlers. Each attendee entry MUST also carry a `commitments` list containing active commitment-class `owner_conditions` rows where the attendee's `entity_id` matches `metadata->>'counterparty_entity_id'`. Each commitment entry MUST carry `kind`, `direction`, `summary` (the condition's `label`), `deadline` (from metadata, nullable), `escalation_level` as one of the established `L0`, `L1`, `L2`, or `L3` labels, and `fingerprint`. The list MUST be capped at a configurable maximum per attendee (default 10), ordered `L3` through `L0`, and MUST be empty -- not absent -- when no active commitments exist for the attendee.
+Each contributing specialist butler SHALL write a structured per-event meeting-prep envelope into its own `state` store under the key `calendar/prep/<event_id>`. The envelope MUST be deterministic and contain no generated prose. It MUST carry a hardcoded `butler` source field, the `event_id`, the event title and start time, a `has_context` boolean, and an `attendees` array. Each attendee entry MUST carry `entity_id`, `name`, an optional `dunbar_tier` (the relationship letter-mark source), a `notes` list, `last_met` / `last_met_event` (from the most recent prior co-attended event that could have been held: never a native reminder, never an event the owner declined or did not accept, never one this attendee declined; INTERIM until the encounter ledger records what happened), and a `message_context` list reserved for email/message-owning butlers. Each attendee entry MUST also carry a `commitments` list containing active commitment-class `owner_conditions` rows where the attendee's `entity_id` matches `metadata->>'counterparty_entity_id'`. Each commitment entry MUST carry `kind`, `direction`, `summary` (the condition's `label`), `deadline` (from metadata, nullable), `escalation_level` as one of the established `L0`, `L1`, `L2`, or `L3` labels, and `fingerprint`. The list MUST be capped at a configurable maximum per attendee (default 10), ordered `L3` through `L0`, and MUST be empty -- not absent -- when no active commitments exist for the attendee.
 
 ID: REQ-calendar-overlay-aggregation-005
-Source: RFC 0026 §Out of Scope ("Moment Prep integration — consumes commitment query surface")
+Source: bu-5ii4gj.3 slice E1; RFC 0026 §Out of Scope ("Moment Prep integration — consumes commitment query surface")
+Scope: v1-mandatory
 
 #### Scenario: Relationship writes per-event prep envelopes
 - **WHEN** the relationship `calendar_prep_contribution` job runs for an entity-linked event in its lookahead window
@@ -193,6 +194,14 @@ Source: RFC 0026 §Out of Scope ("Moment Prep integration — consumes commitmen
   is unaffected
 - **BECAUSE** the prep rail's honest empty-state contract requires fail-open
   behavior per RFC-0020
+
+#### Scenario: Last met ignores plans that were not meetings
+
+- **WHEN** an attendee's most recent prior linked event is a native reminder, an event the owner declined or never accepted, or one that attendee declined
+- **THEN** that event SHALL NOT set `last_met` or `last_met_event`, and an earlier held candidate SHALL
+- **AND** a butler-created event linked by the owner, which has no provider participants, SHALL still count
+- **AND** an event with no owner participant row counts when its `metadata.organizer` is an address the owner holds, as in interaction sync
+- **AND** this differs from interaction sync on purpose for a provider event that was never backfilled: sync logs nothing without participant rows, while an owner-made link is the owner's own word
 
 ### Requirement: Cross-Schema Prep View and Migration
 
