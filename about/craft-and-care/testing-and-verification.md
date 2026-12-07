@@ -62,9 +62,9 @@ That one broad result is the merge queue's `merge_group` run, which validates
 the exact tree about to land. Every pull request and every push to `main`
 runs the same complete pipeline; nothing is skipped by path, so the one
 required check, `alls-green`, means the same thing on every event. The
-suite has no hard test-count cap: the owner decided on 2026-11-03 that test
-growth is governed by CI duration targets (see the Five-Minute Routine-Lane
-Target below), not by a collected-test budget. Tests are production code with a
+suite has no hard test-count cap: test growth is governed by CI duration
+targets (see the Five-Minute Routine-Lane Target below), not by a
+collected-test budget. Tests are production code with a
 run-time cost on every merge; more of them is not free.
 
 Every event runs all five unit and six integration groups beside fresh lane collection for
@@ -87,18 +87,18 @@ both lane budgets. Lane children, Vitest and the browser job (which builds its o
 bundle) start immediately beside guards; `alls-green` requires every one of them to succeed. The
 required lane groups publish per-test durations, and the nightly `durations-refresh` job merges
 those of the latest successful merge group and opens a pull request with the merged file instead
-of pushing to main (bu-29wkwj.2, bu-q1hzqn.13).
+of pushing to main.
 
 The scheduled weight observer, the computed partition and inventory collector, and the manual
-shard-watchdog diagnostic are retired (owner decision on bu-29wkwj.8, 2026-11-02). Required and
-nightly lanes use `scripts/ci_lanes.py`; every job keeps its finite `timeout-minutes` watchdog.
+shard-watchdog diagnostic are retired. Required and nightly lanes use `scripts/ci_lanes.py`;
+every job keeps its finite `timeout-minutes` watchdog.
 
 The `smoke` job runs the dedicated smoke command
 `uv run pytest tests/ --ignore=tests/e2e -m smoke -q --tb=short` (through `scripts/ci_smoke.py`)
 on every event, and nightly coverage preflight runs it too. Its release evidence records the actual command, checkout
 SHA, exit code, status, elapsed time and skipped classes. Smoke evidence is not derived from
 backend group identities.
-Coverage runs nightly, not per pull request (owner decision bu-w72da2 = A). The scheduled or
+Coverage runs nightly, not per pull request. The scheduled or
 manually dispatched nightly workflow runs all eleven covered groups, checks their counts and
 budgets against fresh lane collections, and validates every actual CoverageData database before
 combination. `ci-coverage.v2` metadata binds each input to the checkout head, workflow run, attempt,
@@ -115,7 +115,7 @@ selection, workers, markers, timeouts and collected-count publication. Nightly g
 Frontend lint, copy/coercion gates, knip, the one build and existing bounded Node/owner-time/CSS
 survivors run in guards. Two locked Vitest children independently prove complete disjoint
 actual test membership, reconciled by `frontend-assurance`. The Playwright browser job runs on
-every event and is required through `alls-green` (owner decision bu-w72da2 = A). Browser
+every event and is required through `alls-green`. Browser
 builds its own checked-out frontend, independently of guards, and retains the locked
 browser version, mandatory OS dependencies on cache hits/misses (two bounded attempts with privileged
 group cleanup), then three bounded browser attempts within the 720-second installer budget.
@@ -159,7 +159,7 @@ after stable measurements. Each reduction needs scoped before/after timing and
 an account of the public behavior or contract that still protects each removed
 case. Preserve architecture, wire, privacy, authorization, migration, retry,
 and idempotency coverage. Test counts, mocks, or similar-looking cases alone
-are not grounds for deletion. As of 2026-11-03 there is no test-count cap, so
+are not grounds for deletion. There is no test-count cap, so
 lane duration is the only growth pressure; it is a target today, with no
 enforced duration gate beyond job `timeout-minutes`. A missed target keeps the phase open with its
 limiting domains recorded in the owning Beads task.
@@ -205,9 +205,9 @@ import-linter. A structural rule that needs parsing (string literals, an
 enclosing function, or a call shape) uses `butlers.testing.source_guard`.
 Do not add a test file with a private walker for each new invariant.
 
-Raw-text checks for retired names belong in the bu-ly3lv5.13 retired-surfaces
-rows; surviving doc/RFC phrase contracts belong in the bu-ly3lv5.12 doc-phrase
-rows. Those checkers remain prerequisites for their planned migrations; this
+Raw-text checks for retired names belong in the retired-surfaces rows
+(`scripts/retired_surfaces.toml`); surviving doc/RFC phrase contracts belong in
+the doc-phrase rows (`scripts/doc_phrase_pins.toml`). Those checkers remain prerequisites for their planned migrations; this
 guidance does not create substitutes or declare them delivered. Data validators
 remain behavior tests. Choose the species that enforces the actual invariant
 without duplicating it in another gate. Existing checks stay until their

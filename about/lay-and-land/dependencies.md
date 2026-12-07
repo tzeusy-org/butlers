@@ -60,7 +60,7 @@ and cannot ingest events.
 
 The OwnTracks connector has one more Switchboard dependency for raw fix expiry
 (`OWNTRACKS_RAW_RETENTION_ENABLED`, on in the chart; Chronicler offers nothing until the owner
-turns expiry on, bu-s11n0s.75): it reads Chronicler's ready
+turns expiry on): it reads Chronicler's ready
 retention grants through the `location_retention.grants_ready` named relay on the same
 `:41100` listener, with its workload token, and Switchboard forwards to Chronicler. If the
 relay, Switchboard or Chronicler is unavailable, or refuses, nothing is deleted; raw fixes

@@ -151,7 +151,7 @@ an already-processing dashboard turn first reconciles its durable predecessor.
 If that predecessor is not provably terminal, recovery marks the route row for
 operator attention and does not automatically replay a second runtime.
 
-**Approved ingestion recovery target (2026-09-23):** Ordinary non-dashboard
+**Approved ingestion recovery target:** Ordinary non-dashboard
 ingestion-to-domain routing has a Switchboard-owned durable per-target intent
 before the first `route.execute` call. Its stable acceptance identity is
 `(ingestion_event_id, target_butler, segment_id)`; the target atomically
@@ -333,11 +333,11 @@ records a tombstone and a receipt in `connectors` in the same transaction. An un
 a refusal or a malformed reply deletes nothing. No connector reaches a butler's MCP server.
 The worker runs only with `OWNTRACKS_RAW_RETENTION_ENABLED=true` (set in the chart), is inert
 before the connector has a workload token, and is offered nothing unless the owner has turned
-raw expiry on (`location_retention_policy.enforced`, bu-s11n0s.75).
+raw expiry on (`location_retention_policy.enforced`).
 
 Before a grant is ready, Chronicler asks Switchboard to forget its `message_inbox` copies of the
-granted fixes through the `location_retention.forget_copies` named relay (bu-s11n0s.7 S4c-3;
-only while the owner has raw expiry on). Only `(butlers-up, chronicler)` may call it, with exactly the grant id and its distinct
+granted fixes through the `location_retention.forget_copies` named relay (only while the owner
+has raw expiry on). Only `(butlers-up, chronicler)` may call it, with exactly the grant id and its distinct
 OwnTracks logical keys. Switchboard answers it itself (a local relay, no MCP tool) and returns a
 count-only receipt; Chronicler records it and makes the grant ready only when it is `complete`.
 
@@ -408,7 +408,7 @@ Job; the subscriber DDL is in the owner step; DDL is never replicated. Row-filte
 matching (reclassified, restricted) arrives as a DELETE. Chronicler publishes source-owned
 `episodes_public` and `rollups_public` tables, because its corrections live in an overlay a row
 filter cannot see. No JSONB column is published: entity flags, finance overlays and health
-values reach the projection through trigger-maintained plain columns or tables, and since OD17
+values reach the projection through trigger-maintained plain columns or tables, and under OD17
 every scalar leaf of a finance or health JSONB column reaches it through
 `finance.json_fields_public` and `health.json_fields_public`, skipping credential-named paths.
 Finance and health publish everything they hold except credentials (OD17); the other domains

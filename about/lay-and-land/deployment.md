@@ -158,7 +158,7 @@ role sees only its own schema and `public`, and its `search_path` is
 `dashboard-api` migrations initContainer (`db migrate`).
 
 Planned second database (RFC 0039 D2-D4, D9; Draft): `butlers_public` on the same CNPG cluster
-`postgres-<env>` (owner decision OD10), with no backups of its own because it rebuilds from the
+`postgres-<env>` (OD10), with no backups of its own because it rebuilds from the
 primary. The primary has one publication, `butlers_public_v1`, whose column lists and row filters
 `butlers public-mcp reconcile` generates from `src/butlers/knowledge_read/projection.toml`
 in the migration Job (the `dashboard-api` `db migrate` initContainer above; RFC 0039 uses OD14's
@@ -174,7 +174,7 @@ migrations did not reconcile), `scripts/k8s/public-mcp-owner-step.sh` renders th
 git tree in the deployer's checkout (never from the privileged `dashboard-api` pod), checks it
 against a psql meta-command allowlist and pipes it to the superuser `psql` in the primary;
 a failure fails the deploy loudly and rolls nothing back, and once the public chart exists
-(`bu-y66o00.6`) a success also upgrades it at the same tag. Elsewhere the owner runs it. It pre-creates the slot with
+a success also upgrades it at the same tag. Elsewhere the owner runs it. It pre-creates the slot with
 `pg_create_logical_replication_slot(..., 'pgoutput')`, creates the subscription with
 `create_slot = false` on the local socket and hands it to `mcp_subscription_owner`, refreshes it,
 purges and re-copies after a narrowing, and records the applied digest. It must run at the
@@ -195,7 +195,7 @@ them everywhere else, and rejects every TCP login as the publisher; that, with t
 boundary between projection and primary, since the network cannot separate two databases on one
 instance and the shared pod range cannot separate pods. The projection shares the primary's
 volume, WAL, backups and restore drill (the drill drops it or keeps its subscription disabled).
-`max_slot_wal_keep_size = 10GB` caps a stalled slot [Observed: homelab PR #40]. [Observed] Dev
+`max_slot_wal_keep_size = 10GB` caps a stalled slot [Observed: homelab `values.dev.yaml`]. [Observed] Dev
 and prod data share one 1.4T disk, 90 % full with 144G free, with PVC sizes not enforced, so a
 full disk stops both clusters.
 
@@ -221,7 +221,7 @@ is [`docs/identity_and_secrets/environment-variables.md`](../../docs/identity_an
   See [Kubernetes Deployment](../../docs/operations/kubernetes-deployment.md#deploy)
   for prerequisites and the workflow.
 - Retained pre-cutover off-cluster Compose path (`butlers deploy`), pending
-  deletion in bu-dss7he.14:
+  deletion:
   [Docker Deployment](../../docs/operations/docker-deployment.md#production-deploys-butlers-deploy).
 
 ---
@@ -296,8 +296,8 @@ list, because its Role can read Secrets in every namespace it watches.
 Everything else in `butlers-public-<env>` is denied by default. On `postgres-<env>` the change
 widens nothing: NetworkPolicies are additive, and a new policy on pods that had none would isolate
 them from the primary's other clients, so the allow is added only where a default-deny already
-selects the instance pods. [Observed: homelab report, 2026-11-04] None selects the `postgres-dev`
-pods and there is no cluster-wide or CNI policy, so no policy was added. The importer and the subscription
+selects the instance pods. [Observed: homelab report] None selects the `postgres-dev`
+pods and there is no cluster-wide or CNI policy, so no policy is added. The importer and the subscription
 need no new path. Because the instance pods also serve the primary, the network cannot separate
 the projection from it: `pg_hba` and grants are the boundary, and the `mcp_proposals_reader`
 grant and its `pg_hba` line are what limit the importer, since production `butlers up` runs every
@@ -324,8 +324,8 @@ Per environment, declared by homelab in its CNPG chart values
 admit `mcp_public_ro` and `mcp_proposals_reader` only to it from the node's pod range plus the
 publisher's reject line, the `local` `pg_ident` line for the publisher's peer login,
 `max_slot_wal_keep_size`, and the password Secrets; plus a `postgres-<env>` allow only where a
-default-deny selects the instance pods. Homelab PR Tzeusy/homelab#40 applied these to dev
-(`values.dev.yaml`, `10GB`, pod range `10.42.0.0/24`; no allow was needed). The namespace
+default-deny selects the instance pods. On dev, homelab's `values.dev.yaml` declares these
+(`10GB`, pod range `10.42.0.0/24`; no allow is needed). The namespace
 `butlers-public-<env>` is the chart's, not an owner act. Automatic on dev, so not owner acts
 there: the `scripts/init-db.sql` rerun with the publisher grants and `statement_timeout`
 (`make deploy-dev` runs `bootstrap-dev` first) and the owner step at first sync, after each
