@@ -64,6 +64,10 @@ The dashboard SHALL maintain a single, append-only audit log used by every mutat
 ### Requirement: Audit Log Read API
 The dashboard SHALL expose paginated read access to the audit log.
 
+ID: REQ-dashboard-audit-log-001
+Source: bu-q7vx1q.57; owner schedule mutations in the privileged audit view
+Scope: v1-mandatory
+
 #### Scenario: List audit entries
 - **WHEN** `GET /api/audit-log?since=&from_date=&to_date=&actor=&action=&key=&result=&kind=&limit=` is called
 - **THEN** the response is `PaginatedResponse[AuditLogEntry]` with rows ordered `ts DESC`
@@ -75,7 +79,9 @@ The dashboard SHALL expose paginated read access to the audit log.
 - **AND** `key` filters by normalised credential key
 - **AND** `kind=privileged` returns only consequence-bearing actions
   (`approval.*`, the legacy `approvals.policy` mutation, `model.*`,
-  `permission.*`, `data.*`, `webhook.*`, the
+  `permission.*`, `data.*`, `webhook.*`, `spend.*`, the owner schedule
+  mutations `schedule.*` (`schedule.create`, `schedule.update`,
+  `schedule.delete`, `schedule.trigger`, `schedule.toggle`), the
   `runtime_config_patch` runtime-config PATCH action, the
   `PUT /api/butlers/{name}/model-overrides` model-override PUT action, and the
   defined credential lifecycle actions) or rows with `result = 'error'`
