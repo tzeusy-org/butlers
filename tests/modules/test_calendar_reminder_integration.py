@@ -964,3 +964,29 @@ async def test_a_due_reminder_push_reads_first_and_receipts_an_unseen_edit(db_po
     assert await _receipt_statuses(db_pool) == ["applied"], "the edit was seen before the push"
     assert provider.events[event_id].title == "Renamed in Butlers"
     assert provider.events[event_id].start_at == starts_at
+
+
+async def test_a_reminder_deleted_on_google_with_no_stored_fingerprint_is_receipted(
+    db_pool, monkeypatch
+):
+    from butlers.modules.calendar import mirror_drift
+
+    async def _broker(pool, receipt_id, payload, origin, now):
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _broker)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, _starts_at = await _mirrored_reminder(db_pool, provider)
+    # First pass after a deploy, or after a failed store: nothing says what was last sent.
+    await db_pool.execute(
+        "UPDATE calendar_events SET metadata = metadata - 'mirror_fingerprint' - 'mirror_view' "
+        "WHERE id = $1",
+        reminder_id,
+    )
+    provider.google_delete(event_id)
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert await _receipt_statuses(db_pool) == ["applied"], "put back with a receipt, not silently"
+    assert event_id in provider.events and event_id not in provider.cancelled

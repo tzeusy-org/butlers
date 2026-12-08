@@ -895,3 +895,27 @@ async def test_a_failed_restore_is_read_back_again_and_lands_with_one_receipt(db
     assert event_id in provider.events and event_id not in provider.cancelled
     assert (await _row(db_pool, task_id))["mirror_state"] == "mirrored"
     assert [r["action_status"] for r in await _receipts(db_pool)] == ["applied"]
+
+
+async def test_a_failed_row_retry_inside_the_throttle_window_reads_before_it_writes(db_pool):
+    task_id = await _task(db_pool)
+    provider = _Provider()
+    mod = _module(db_pool, provider)
+    await mod._push_internal_events_to_provider()
+    event_id = (await _row(db_pool, task_id))["calendar_event_id"]
+    # A push fails (the row parks as failed), then the owner deletes the copy on Google, and
+    # the retry comes inside the throttle window of the read that preceded the failure.
+    provider.fail_update = CalendarRequestError(status_code=500, message="boom")
+    await db_pool.execute(
+        "UPDATE scheduled_tasks SET mirror_state = 'failed' WHERE id = $1", task_id
+    )
+    _forget_checks()
+    await mod._push_internal_events_to_provider()  # a read happens now; the copy is intact
+    provider.google_delete(event_id)
+    provider.fail_update = None
+    await _age(db_pool, task_id)
+
+    await mod._push_internal_events_to_provider()  # no _forget_checks: the throttle is open
+
+    assert len(await _receipts(db_pool)) == 1, "the delete was receipted before the retry wrote"
+    assert event_id in provider.events and event_id not in provider.cancelled
