@@ -11,6 +11,6 @@
 
 ## 3. Deferred
 
-- [ ] 3.1 Action-needed condition for `executor_env_unfit` (needs a producer; follow-up bead).
+- [x] 3.1 Action-needed condition for `executor_env_unfit` (reusing `#5997` `qa_loop_capability` marker; `bu-ejow5p.19`).
 - [ ] 3.2 Healing shares the profile (separate decision).
 - [ ] 3.3 Hosted CI receipt (real-PostgreSQL routing tests run only in CI).

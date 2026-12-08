@@ -21,7 +21,7 @@ PROFILE_VERSION: Final[int] = 1
 EXECUTOR_PROFILE_SOURCE: Final[str] = f"engineering_executor_profile@v{PROFILE_VERSION}"
 #: Trigger sources launched with the executor profile. Healing is a separate follow-up.
 EXECUTOR_TRIGGER_SOURCES: Final[frozenset[str]] = frozenset({"qa"})
-#: Dispatch reason when the profile cannot be read; not counted toward the circuit breaker.
+#: Error reason carried by :class:`ExecutorProfileUnavailable` when the profile cannot be read.
 PROFILE_UNAVAILABLE_REASON: Final[str] = "executor_profile_unavailable"
 
 #: Dispatch-attempt outcome for a provider auth failure inside the executor sandbox. Not in the

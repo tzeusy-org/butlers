@@ -244,7 +244,10 @@ rules keep it apart from butler sessions:
   resolver's.
 - **Sandbox auth failures.** A provider auth rejection inside an executor sandbox is classified
   `executor_env_unfit` and recorded with that outcome. It is not a breaker-qualifying outcome, so it
-  never opens the fleet-visible catalog-entry breaker.
+  never opens the fleet-visible catalog-entry breaker. When failover cannot recover, the spawner
+  prefixes the returned session error with `executor_env_unfit:` so the QA remediation-loop
+  controller opens a `qa_loop_capability` condition (`cause=executor_env_unfit`) in
+  `public.infra_conditions`.
 
 ## Token Quotas
 

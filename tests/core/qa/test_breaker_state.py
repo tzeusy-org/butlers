@@ -89,5 +89,7 @@ def test_the_page_copy_of_the_cause_labels_matches_the_canonical_file() -> None:
     )
     assert page_copy == CAUSE_LABELS
     assert cause_label("publisher_unconfigured") == "no publisher configured"
+    assert cause_label("executor_unavailable") == "executor unavailable"
+    assert cause_label("executor_env_unfit") == "executor environment unfit"
     assert cause_label("some_new_cause") == "some new cause"
     assert cause_label(None) is None

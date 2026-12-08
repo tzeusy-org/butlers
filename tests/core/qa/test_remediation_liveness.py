@@ -22,8 +22,10 @@ class ScriptedPool:
     def __init__(self, script: dict[str, Any], *, fail: bool = False) -> None:
         self.script = script
         self.fail = fail
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
 
-    def _lookup(self, sql: str) -> Any:
+    def _lookup(self, sql: str, args: tuple[Any, ...] = ()) -> Any:
+        self.calls.append((sql, args))
         if self.fail:
             raise RuntimeError("db down")
         for key, value in self.script.items():
@@ -32,13 +34,13 @@ class ScriptedPool:
         raise AssertionError(f"unscripted sql: {sql[:80]}")
 
     async def fetch(self, sql: str, *args: Any) -> Any:
-        return self._lookup(sql)
+        return self._lookup(sql, args)
 
     async def fetchrow(self, sql: str, *args: Any) -> Any:
-        return self._lookup(sql)
+        return self._lookup(sql, args)
 
     async def fetchval(self, sql: str, *args: Any) -> Any:
-        return self._lookup(sql)
+        return self._lookup(sql, args)
 
 
 def _attempt(status: str, detail: str | None, closed: datetime = NOW) -> dict[str, Any]:
@@ -51,6 +53,20 @@ PUB = "publication_unavailable: automated QA publication is disabled"
 def test_cause_classification_and_dominance() -> None:
     assert rl.classify_cause(PUB) == "publisher_unconfigured"
     assert rl.classify_cause("publication_unretained: x") == "proposal_retention_unavailable"
+    assert rl.classify_cause("executor_unavailable: binary missing") == "executor_unavailable"
+    assert (
+        rl.classify_cause("no_model_available: ModelResolutionError: none")
+        == "executor_unavailable"
+    )
+    assert rl.classify_cause("executor_profile_unavailable") == "executor_unavailable"
+    assert (
+        rl.classify_cause("ExecutorProfileUnavailable: executor_profile_unavailable")
+        == "executor_unavailable"
+    )
+    assert rl.classify_cause("executor_env_unfit: RuntimeError: 401") == "executor_env_unfit"
+    assert rl.is_structural("executor_unavailable") is True
+    assert rl.is_structural("executor_env_unfit") is True
+    assert rl.is_structural(rl.EXECUTION_FAILURE) is False
     assert rl.classify_cause("agent crashed") == rl.EXECUTION_FAILURE
     assert rl.classify_cause(None) == rl.EXECUTION_FAILURE
     assert rl.dominant_cause([]) is None
@@ -76,15 +92,28 @@ def test_parse_cause_ref(raw: str | None, expected: tuple[str, str] | None) -> N
     assert rl.parse_cause_ref(raw) == expected
 
 
-async def test_capability_condition_names_the_structural_cause() -> None:
-    pool = ScriptedPool({"ORDER BY closed_at DESC LIMIT 1": _attempt("failed", PUB)})
+@pytest.mark.parametrize(
+    ("detail", "expected_cause"),
+    [
+        (PUB, "publisher_unconfigured"),
+        ("publication_unretained: export_pruned", "proposal_retention_unavailable"),
+        ("executor_unavailable: runtime missing", "executor_unavailable"),
+        ("no_model_available: ModelResolutionError: none", "executor_unavailable"),
+        ("ExecutorProfileUnavailable: executor_profile_unavailable", "executor_unavailable"),
+        ("executor_env_unfit: RuntimeError: authentication failed", "executor_env_unfit"),
+    ],
+)
+async def test_capability_condition_names_the_structural_cause(
+    detail: str, expected_cause: str
+) -> None:
+    pool = ScriptedPool({"ORDER BY closed_at DESC LIMIT 1": _attempt("failed", detail)})
     measurement = await rl.measure_capability(pool)
     assert measurement.state == "present"
     assert measurement.observation is not None
-    assert measurement.observation.fingerprint == rl.capability_fingerprint(
-        "publisher_unconfigured"
-    )
-    assert measurement.observation.metadata["cause"] == "publisher_unconfigured"
+    assert measurement.observation.fingerprint == rl.capability_fingerprint(expected_cause)
+    assert measurement.observation.metadata["cause"] == expected_cause
+    # Pre-session executor-unavailability prefixes are passed so NULL-session refusals are visible.
+    assert pool.calls[0][1] == (list(rl._PRE_SESSION_CAPABILITY_MARKERS),)
 
 
 async def test_capability_absent_for_execution_failure_and_unmeasurable_without_evidence() -> None:
@@ -121,6 +150,9 @@ async def test_breaker_condition_needs_a_trip_older_than_the_threshold() -> None
 async def test_funnel_is_unmeasurable_with_zero_opportunities() -> None:
     zero = ScriptedPool({"opportunities": {"opportunities": 0, "merged": 0}})
     assert (await rl.measure_funnel(zero)).state == "unmeasurable"
+    # Executor-level causes fail before publication and must never be counted as funnel opportunities.
+    marker_patterns = zero.calls[0][1][2]
+    assert marker_patterns == ["publication_unavailable%", "publication_unretained%"]
     assert (await rl.measure_funnel(ScriptedPool({}, fail=True))).state == "unmeasurable"
 
 
@@ -213,25 +245,47 @@ async def test_reset_refused_while_the_named_structural_cause_is_still_present()
         assert decision.reason == "structural_cause_present:publisher_unconfigured"
 
 
-RETENTION = ["publication_unretained: x"] * 5
-
-
-async def test_a_cause_without_a_probe_accepts_a_fresh_reference_as_unprobed() -> None:
+@pytest.mark.parametrize(
+    ("cause", "sample_detail"),
+    [
+        ("proposal_retention_unavailable", "publication_unretained: x"),
+        ("executor_unavailable", "no_model_available: ModelResolutionError: none"),
+        ("executor_env_unfit", "executor_env_unfit: RuntimeError: 401"),
+    ],
+)
+async def test_a_cause_without_a_probe_accepts_a_fresh_reference_as_unprobed(
+    cause: str, sample_detail: str
+) -> None:
     """Unknown is not present: with no probe the breaker must not wedge, and the claim is recorded."""
-    assert "proposal_retention_unavailable" not in rl.PROBED_CAUSES
-    decision = await rl.evaluate_reset(
-        ScriptedPool({"breaker_resets": None}), "proposal_retention_unavailable:PR-9", RETENTION
-    )
+    assert cause not in rl.PROBED_CAUSES
+    streak = [sample_detail] * 5
+    wrong = await rl.evaluate_reset(ScriptedPool({}), "execution_failure:retry", streak)
+    assert not wrong.allowed and wrong.reason == f"structural_cause_not_named:{cause}"
+
+    pool = ScriptedPool({"breaker_resets": None})
+    decision = await rl.evaluate_reset(pool, f"{cause}:PR-9", streak)
     assert decision.allowed and decision.unprobed and decision.reason == "unprobed"
     assert decision.cause_ref == "PR-9"
+    expected_markers = [m for m, c in rl.STRUCTURAL_CAUSE_MARKERS.items() if c == cause]
+    assert pool.calls[0][1][2] == expected_markers
 
 
-async def test_an_unprobed_reference_is_refused_once_the_same_failure_recurs() -> None:
+@pytest.mark.parametrize(
+    ("cause", "sample_detail"),
+    [
+        ("proposal_retention_unavailable", "publication_unretained: x"),
+        ("executor_unavailable", "executor_unavailable: runtime missing"),
+        ("executor_env_unfit", "executor_env_unfit: RuntimeError: 401"),
+    ],
+)
+async def test_an_unprobed_reference_is_refused_once_the_same_failure_recurs(
+    cause: str, sample_detail: str
+) -> None:
     decision = await rl.evaluate_reset(
-        ScriptedPool({"breaker_resets": 1}), "proposal_retention_unavailable:PR-9", RETENTION
+        ScriptedPool({"breaker_resets": 1}), f"{cause}:PR-9", [sample_detail] * 5
     )
     assert not decision.allowed
-    assert decision.reason == "structural_cause_unchanged:proposal_retention_unavailable"
+    assert decision.reason == f"structural_cause_unchanged:{cause}"
 
 
 async def test_a_probed_cause_whose_probe_raises_is_evidence_unreadable(

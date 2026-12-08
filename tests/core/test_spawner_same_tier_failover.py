@@ -2239,3 +2239,51 @@ class TestExecutorEnvUnfitLeavesTheBreakerUntouched:
         calls = await self._run(tmp_path / "route", "route")
         failed = next(c for c in calls if c.kwargs["catalog_entry_id"] == _PRIMARY_CATALOG_ID)
         assert failed.kwargs["outcome"] == "runtime_failure"
+
+    async def test_terminal_executor_env_unfit_surfaces_capability_marker_on_error(
+        self, tmp_path: Path
+    ) -> None:
+        """Exhausted executor auth failure prefixes SpawnerResult.error with executor_env_unfit:
+        so QA remediation-loop liveness opens the qa_loop_capability condition (bu-ejow5p.19)."""
+        results: dict[str, Any] = {}
+        for trigger in ("qa", "route"):
+            config_dir = tmp_path / trigger / "config"
+            config_dir.mkdir(parents=True)
+            adapter = _FailThenSuccessAdapter(
+                fail_count=5,
+                error=RuntimeError("Claude CLI exited with code 1: authentication failed"),
+            )
+            with (
+                patch("butlers.core.spawner.session_create", new_callable=AsyncMock) as mock_create,
+                patch("butlers.core.spawner.session_complete", new_callable=AsyncMock),
+                patch(
+                    "butlers.core.spawner.resolve_model_with_effective_tier",
+                    new_callable=AsyncMock,
+                    return_value=_catalog_primary(model="primary-model"),
+                ),
+                patch(
+                    "butlers.core.spawner.check_token_quota",
+                    new_callable=AsyncMock,
+                    return_value=_QUOTA_ALLOWED,
+                ),
+                patch(
+                    "butlers.core.spawner.next_same_tier_candidate",
+                    new_callable=AsyncMock,
+                    return_value=None,
+                ),
+                patch("butlers.core.spawner._write_dispatch_attempt", new_callable=AsyncMock),
+            ):
+                mock_create.return_value = _SESSION_ID
+                results[trigger] = await Spawner(
+                    config=_make_config(),
+                    config_dir=config_dir,
+                    pool=AsyncMock(),
+                    runtime=adapter,
+                ).trigger("hello", trigger, env_override={"PATH": "/usr/bin"})
+
+        assert results["qa"].success is False
+        assert results["qa"].error is not None
+        assert results["qa"].error.startswith("executor_env_unfit:")
+        assert results["route"].success is False
+        assert results["route"].error is not None
+        assert not results["route"].error.startswith("executor_env_unfit:")

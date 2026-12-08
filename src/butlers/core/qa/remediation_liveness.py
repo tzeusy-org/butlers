@@ -7,8 +7,9 @@ independent control-plane controller (``butlers.core.fleet_conditions.run_contro
 Four conditions, each with a fixed server-derived identity in ``public.infra_conditions``:
 
 ``capability_below_target``
-    The most recent launched investigation ended on a structural cause (for example
-    ``publication_unavailable`` = no publisher configured). One identity per cause.
+    The most recent capability-relevant investigation closed on a structural cause (for example
+    ``publisher_unconfigured``, ``proposal_retention_unavailable``, ``executor_unavailable``, or
+    ``executor_env_unfit``). One identity per cause.
 ``breaker_open_too_long``
     The QA circuit breaker has been tripped longer than :data:`BREAKER_OPEN_AFTER`.
 ``proposal_unadopted``
@@ -76,8 +77,27 @@ LOOP_SOURCES: Final[tuple[str, ...]] = (
 STRUCTURAL_CAUSE_MARKERS: Final[dict[str, str]] = {
     "publication_unavailable": "publisher_unconfigured",
     "publication_unretained": "proposal_retention_unavailable",
+    "executor_unavailable": "executor_unavailable",
+    "no_model_available": "executor_unavailable",
+    "executor_profile_unavailable": "executor_unavailable",
+    "ExecutorProfileUnavailable:": "executor_unavailable",
+    "executor_env_unfit": "executor_env_unfit",
 }
 EXECUTION_FAILURE: Final[str] = "execution_failure"
+
+#: ``error_detail`` prefixes proving an investigation reached the publication stage even when it
+#: closed ``failed``. Executor-level causes fail before publication, so they are not opportunities.
+_PUBLICATION_STAGE_MARKERS: Final[tuple[str, ...]] = (
+    "publication_unavailable",
+    "publication_unretained",
+)
+
+#: Pre-session executor-unavailability prefixes: these can fail before ``session_create`` runs
+#: (``healing_session_id IS NULL``), yet still prove the executor capability is unavailable.
+#: Ordinary pre-session faults (worktree/main-refresh) are excluded so they cannot clear a cause.
+_PRE_SESSION_CAPABILITY_MARKERS: Final[tuple[str, ...]] = tuple(
+    marker for marker, cause in STRUCTURAL_CAUSE_MARKERS.items() if cause == "executor_unavailable"
+)
 
 #: Statuses that mean an investigation reached the publication stage.
 _PUBLICATION_STAGE_STATUSES: Final[tuple[str, ...]] = (
@@ -92,9 +112,20 @@ _LAUNCHED = """
       AND closed_at IS NOT NULL
       AND healing_session_id IS NOT NULL
 """
-_LATEST_ATTEMPT_SQL = (
-    f"SELECT status, error_detail, closed_at {_LAUNCHED} ORDER BY closed_at DESC LIMIT 1"
-)
+_LATEST_ATTEMPT_SQL = """
+    SELECT status, error_detail, closed_at
+    FROM public.healing_attempts
+    WHERE qa_patrol_id IS NOT NULL
+      AND closed_at IS NOT NULL
+      AND (
+          healing_session_id IS NOT NULL
+          OR EXISTS (
+              SELECT 1 FROM unnest($1::text[]) AS p(prefix)
+              WHERE starts_with(error_detail, p.prefix)
+          )
+      )
+    ORDER BY closed_at DESC LIMIT 1
+"""
 #: Same filter and effective status as dispatch admission and the dashboard (shared constants).
 STREAK_SQL: Final[str] = f"""
     SELECT {QA_BREAKER_EFFECTIVE_STATUS_SQL} AS status, error_detail, closed_at
@@ -185,7 +216,7 @@ async def _safe(pool: Any, call: str, *args: Any) -> Any | None:
 
 
 async def measure_capability(pool: Any) -> Measurement:
-    row = await _safe(pool, "fetchrow", _LATEST_ATTEMPT_SQL)
+    row = await _safe(pool, "fetchrow", _LATEST_ATTEMPT_SQL, list(_PRE_SESSION_CAPABILITY_MARKERS))
     if row is None:
         return Measurement(CAPABILITY_SOURCE, "unmeasurable")
     cause = classify_cause(row["error_detail"])
@@ -252,7 +283,7 @@ async def measure_proposal_unadopted(pool: Any) -> Measurement:
 
 async def measure_funnel(pool: Any) -> Measurement:
     """Present only on enough opportunities; thin evidence (fewer than K) is unmeasurable."""
-    markers = [f"{marker}%" for marker in STRUCTURAL_CAUSE_MARKERS]
+    markers = [f"{marker}%" for marker in _PUBLICATION_STAGE_MARKERS]
     row = await _safe(
         pool,
         "fetchrow",
@@ -364,7 +395,10 @@ _PRIOR_STRUCTURAL_SQL = """
       AND EXISTS (
         SELECT 1 FROM public.healing_attempts a
         WHERE a.qa_patrol_id IS NOT NULL AND a.closed_at > r.reset_at
-          AND a.error_detail LIKE $3)
+          AND EXISTS (
+            SELECT 1 FROM unnest($3::text[]) AS p(prefix)
+            WHERE starts_with(a.error_detail, p.prefix)
+          ))
     LIMIT 1
 """
 
@@ -381,8 +415,9 @@ async def structural_cause_present(pool: Any, cause: str) -> bool | None:
     Evidence is the live wiring, never the failure history: after a fix lands no attempt has run
     yet (the breaker is what stops one), so history would keep a fixed cause "present" forever.
     ``None`` means the probe exists and failed; the caller refuses. Callers must not ask about a
-    cause outside ``PROBED_CAUSES``: ``proposal_retention_unavailable`` has no honest probe yet
-    (a retention refusal is recorded only as an attempt's ``error_detail``).
+    cause outside ``PROBED_CAUSES``: ``proposal_retention_unavailable``, ``executor_unavailable``,
+    and ``executor_env_unfit`` have no honest single live probe yet (each is recorded as an
+    attempt's ``error_detail``).
     """
     if cause == "publisher_unconfigured":
         try:
@@ -432,9 +467,9 @@ async def evaluate_reset(
                 return ResetDecision(
                     False, code, ref, reason=f"structural_cause_present:{dominant}"
                 )
-        marker = next(m for m, c in STRUCTURAL_CAUSE_MARKERS.items() if c == dominant)
+        markers = [m for m, c in STRUCTURAL_CAUSE_MARKERS.items() if c == dominant]
         try:
-            prior = await pool.fetchval(_PRIOR_STRUCTURAL_SQL, code, ref, f"{marker}%")
+            prior = await pool.fetchval(_PRIOR_STRUCTURAL_SQL, code, ref, markers)
         except Exception as exc:  # noqa: BLE001 - unreadable evidence refuses, never allows
             logger.warning(
                 "QA breaker reset: prior-reset evidence unreadable (category=%s)",

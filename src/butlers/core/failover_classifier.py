@@ -526,10 +526,18 @@ def classify_failover_eligibility(ctx: FailoverContext) -> FailoverDecision:
         if _matches_any(exc_msg, _PROVIDER_AUTH_MARKERS):
             logger.debug("Failover eligible: RuntimeError — provider/auth failure")
             if ctx.executor_env:
+                pre_work = (ctx.process_info or {}).get("is_pre_tool_call") is True
+                detail = (
+                    "before any tool call ran"
+                    if pre_work
+                    else "with no captured MCP tool calls (native tool work unverified)"
+                )
                 return FailoverDecision(
                     eligible=True,
-                    reason="executor_env_unfit: provider credential unavailable in the "
-                    "executor sandbox before session work started",
+                    reason=(
+                        "executor_env_unfit: provider credential unavailable in the "
+                        f"executor sandbox {detail}"
+                    ),
                 )
             return FailoverDecision(
                 eligible=True,

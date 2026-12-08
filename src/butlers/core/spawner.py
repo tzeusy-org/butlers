@@ -1626,6 +1626,7 @@ class Spawner:
         # and emitted the suppressed metric for this exception.  The outer except
         # block skips classification for exceptions that are already classified.
         _failover_already_classified: bool = False
+        _terminal_executor_env_unfit: bool = False
         routing_context = _capture_pipeline_routing_context()
         purpose_lane = purpose_lane_from_routing_context(routing_context)
         # Ledger token tracking: set as soon as the adapter reports usage so that
@@ -3205,6 +3206,9 @@ class Spawner:
                 # A plan usage-limit is account-scoped, not a model fault: it gets its
                 # own outcome (the breaker ignores it) and exhausts every entry on the
                 # provider account until the reset window (bu-q7vx1q.13).
+                _is_executor_env_unfit = _failover_decision.reason.startswith(
+                    EXECUTOR_ENV_UNFIT_OUTCOME
+                )
                 if self._pool is not None and _failed_catalog_entry_id is not None:
                     _failed_attempt_row_id = await _write_dispatch_attempt(
                         self._pool,
@@ -3214,7 +3218,7 @@ class Spawner:
                             ALLOWANCE_OUTCOME
                             if _is_usage_limit
                             else EXECUTOR_ENV_UNFIT_OUTCOME
-                            if _failover_decision.reason.startswith("executor_env_unfit")
+                            if _is_executor_env_unfit
                             else "runtime_failure"
                         ),
                         attempt_index=_failed_attempt_index,
@@ -3258,6 +3262,7 @@ class Spawner:
                     or _next_attempt_index >= _MAX_FAILOVER_ATTEMPTS
                 ):
                     # No catalog tier pinned, no pool, or safety cap reached.
+                    _terminal_executor_env_unfit = _is_executor_env_unfit
                     preconsumed_runtime_tool_calls = _attempt_tool_calls
                     raise _attempt_exc
 
@@ -3320,6 +3325,7 @@ class Spawner:
                                 selection_reason=_receipt_selection_reason,
                             ),
                         )
+                    _terminal_executor_env_unfit = _is_executor_env_unfit
                     preconsumed_runtime_tool_calls = _attempt_tool_calls
                     raise _attempt_exc
 
@@ -3804,7 +3810,11 @@ class Spawner:
             elif runtime_session_id:
                 captured_on_failure = consume_runtime_session_tool_calls(runtime_session_id)
             duration_ms = int((time.monotonic() - t0) * 1000)
-            error_msg = f"{type(exc).__name__}: {exc}"
+            error_msg = (
+                f"{EXECUTOR_ENV_UNFIT_OUTCOME}: {type(exc).__name__}: {exc}"
+                if _terminal_executor_env_unfit
+                else f"{type(exc).__name__}: {exc}"
+            )
 
             # Guardrail exceptions raised from the post-invocation success path
             # (degenerate_tool_loop, tool_call_budget_exceeded, token_budget_exceeded)

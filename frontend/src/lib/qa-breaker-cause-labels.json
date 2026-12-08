@@ -1,6 +1,8 @@
 {
   "publisher_unconfigured": "no publisher configured",
   "proposal_retention_unavailable": "proposal retention unavailable",
+  "executor_unavailable": "executor unavailable",
+  "executor_env_unfit": "executor environment unfit",
   "execution_failure": "investigation failures",
   "mixed": "mixed causes"
 }

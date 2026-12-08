@@ -1365,7 +1365,31 @@ class TestExecutorEnvUnfit:
         ctx = _ctx(RuntimeError(self.MSG))
         ctx.executor_env = True
         dec = classify_failover_eligibility(ctx)
+        assert dec.eligible is True
         assert dec.reason.startswith("executor_env_unfit"), dec.reason
+        assert "before session work started" not in dec.reason
+        assert "unverified" in dec.reason
+
+    def test_executor_env_unfit_claims_pre_work_only_with_adapter_proof(self) -> None:
+        ctx = _ctx(RuntimeError(self.MSG), process_info={"is_pre_tool_call": True})
+        ctx.executor_env = True
+        dec = classify_failover_eligibility(ctx)
+        assert dec.eligible is True
+        assert dec.reason.startswith("executor_env_unfit")
+        assert "before any tool call ran" in dec.reason
+
+    def test_executor_auth_failure_after_tool_work_is_suppressed_not_env_unfit(self) -> None:
+        with_mcp = _ctx(RuntimeError(self.MSG), tool_calls=[{"name": "read_file"}])
+        with_mcp.executor_env = True
+        dec_mcp = classify_failover_eligibility(with_mcp)
+        assert dec_mcp.eligible is False
+        assert dec_mcp.reason.startswith("captured_tool_calls")
+
+        with_native = _ctx(RuntimeError(self.MSG), process_info={"is_pre_tool_call": False})
+        with_native.executor_env = True
+        dec_native = classify_failover_eligibility(with_native)
+        assert dec_native.eligible is False
+        assert dec_native.reason.startswith("adapter_reported_tool_work")
 
     def test_the_same_failure_outside_an_executor_keeps_provider_auth_error(self) -> None:
         dec = classify_failover_eligibility(_ctx(RuntimeError(self.MSG)))

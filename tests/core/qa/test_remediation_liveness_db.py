@@ -35,17 +35,25 @@ async def _patrol(pool: asyncpg.Pool, status: str = "clean"):
     )
 
 
-async def _attempt(pool: asyncpg.Pool, patrol_id, status: str, detail: str | None) -> None:
+async def _attempt(
+    pool: asyncpg.Pool,
+    patrol_id,
+    status: str,
+    detail: str | None,
+    *,
+    launched: bool = True,
+) -> None:
     await pool.execute(
         """
         INSERT INTO public.healing_attempts
             (fingerprint, butler_name, status, severity, exception_type, call_site,
              healing_session_id, qa_patrol_id, error_detail)
         VALUES ($1, 'general', $2, 2, 'RuntimeError', 'src/foo.py:bar',
-                gen_random_uuid(), $3, $4)
+                CASE WHEN $3 THEN gen_random_uuid() ELSE NULL END, $4, $5)
         """,
         "c" * 64,
         status,
+        launched,
         patrol_id,
         detail,
     )
@@ -253,3 +261,85 @@ async def test_an_unprobed_cause_does_not_wedge_the_breaker(db_pool) -> None:
     again = (await _call(app, "POST", "/api/qa/circuit-breaker/reset", json=claim)).json()["data"]
     assert again["reset"] is False
     assert again["refusal_reason"] == "structural_cause_unchanged:proposal_retention_unavailable"
+
+
+@pytest.mark.pg_clock
+async def test_executor_unavailable_opens_capability_episode_without_funnel_and_blocks_disproved_reset(
+    db_pool,
+) -> None:
+    """Pre-session executor refusal opens executor_unavailable, ignores non-executor NULL-session
+    rows, never counts as a funnel opportunity, and enforces disproved-refusal across markers."""
+    pool = db_pool
+    patrol_id = await _patrol(pool, "error")
+    for _ in range(3):
+        await _attempt(
+            pool,
+            patrol_id,
+            "failed",
+            "no_model_available: ModelResolutionError: no_fitting_candidate",
+            launched=False,
+        )
+
+    await rl.reconcile_remediation_loop(pool)
+    active = await _active(pool, rl.CAPABILITY_SOURCE)
+    assert [row["fingerprint"] for row in active] == [
+        rl.capability_fingerprint("executor_unavailable")
+    ]
+    # Executor refusals never reached publication, so the funnel remains unmeasurable.
+    assert await _active(pool, rl.FUNNEL_SOURCE) == []
+
+    # Ordinary pre-session failure (NULL session, non-executor) must not falsely resolve it.
+    await _attempt(pool, patrol_id, "failed", "Worktree creation failed: dirty", launched=False)
+    await rl.reconcile_remediation_loop(pool)
+    assert [row["fingerprint"] for row in await _active(pool, rl.CAPABILITY_SOURCE)] == [
+        rl.capability_fingerprint("executor_unavailable")
+    ]
+
+    # A launched breaker streak on executor_unavailable accepts a fresh unprobed ref, then refuses
+    # reuse once another executor_unavailable marker recurs.
+    for _ in range(5):
+        await _attempt(pool, patrol_id, "failed", "executor_unavailable: runtime missing")
+    app = _app_for(pool)
+    claim = {"cause_ref": "executor_unavailable:PR-42"}
+    assert (await _call(app, "POST", "/api/qa/circuit-breaker/reset", json=claim)).json()["data"][
+        "reset"
+    ] is True
+    for _ in range(5):
+        await _attempt(
+            pool,
+            patrol_id,
+            "failed",
+            "ExecutorProfileUnavailable: executor_profile_unavailable",
+        )
+    again = (await _call(app, "POST", "/api/qa/circuit-breaker/reset", json=claim)).json()["data"]
+    assert again["reset"] is False
+    assert again["refusal_reason"] == "structural_cause_unchanged:executor_unavailable"
+
+    # A later launched non-structural outcome resolves the capability condition.
+    await _attempt(pool, patrol_id, "pr_merged", None)
+    await rl.reconcile_remediation_loop(pool)
+    assert await _active(pool, rl.CAPABILITY_SOURCE) == []
+
+
+async def test_executor_env_unfit_opens_degraded_capability_condition_and_resolves(db_pool) -> None:
+    pool = db_pool
+    patrol_id = await _patrol(pool, "error")
+    await _attempt(
+        pool,
+        patrol_id,
+        "failed",
+        "executor_env_unfit: RuntimeError: authentication failed",
+    )
+
+    await rl.reconcile_remediation_loop(pool)
+    active = await _active(pool, rl.CAPABILITY_SOURCE)
+    assert [row["fingerprint"] for row in active] == [
+        rl.capability_fingerprint("executor_env_unfit")
+    ]
+    degraded = (await _call(_app_for(pool), "GET", "/api/qa/summary")).json()["data"]
+    assert degraded["staffer_status"] == "degraded"
+    assert [c["cause"] for c in degraded["loop_conditions"]] == ["executor_env_unfit"]
+
+    await _attempt(pool, patrol_id, "pr_merged", None)
+    await rl.reconcile_remediation_loop(pool)
+    assert await _active(pool, rl.CAPABILITY_SOURCE) == []
