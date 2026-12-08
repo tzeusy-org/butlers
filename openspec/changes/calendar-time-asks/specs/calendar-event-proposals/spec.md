@@ -2,13 +2,13 @@
 
 ### Requirement: Proposals Workspace Projection View
 
-ID: REQ-calendar-event-proposals-001
-Source: bu-5ii4gj.8 (Asked for your time)
-Scope: v1-mandatory
-
 The capability SHALL extend the calendar workspace read endpoint so
 `GET /api/calendar/workspace?view=proposals` projects pending proposals into the
 unified entry shape, tagged with the `source_type` value `"proposed_event"`.
+
+ID: REQ-calendar-event-proposals-001
+Source: bu-5ii4gj.4 (run 26 move 4), slice C; bu-5ii4gj.8 (Asked for your time)
+Scope: v1-mandatory
 
 #### Scenario: Proposals view returns pending proposals
 
@@ -20,10 +20,9 @@ unified entry shape, tagged with the `source_type` value `"proposed_event"`.
 
 #### Scenario: Proposals view is fail-open
 
-- **WHEN** the `calendar_event_proposals` table is absent (calendar module disabled or pre-migration) or the projection query fails
-- **THEN** the endpoint still returns HTTP 200 with an empty entries list rather than HTTP 500
-- **AND** the response sets `proposals_available=false`, so the dashboard shows the lane as unavailable and never as "no proposals"
-- **AND** malformed rows that were skipped are counted in `proposals_dropped_rows`
+- **WHEN** the `calendar_event_proposals` table is absent (calendar module disabled or pre-migration), any butler schema's proposals read fails, or the projection query fails
+- **THEN** the endpoint fails open to HTTP 200 (never a 500) with whatever entries could be read
+- **AND** `proposals_available` is `false`, so the dashboard renders "Proposals unavailable" and never "Nothing awaiting your review"
 - **AND** the failure is logged
 
 #### Scenario: A malformed proposal row is counted, not hidden
