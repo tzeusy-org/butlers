@@ -60,20 +60,23 @@ receipt and an undo, only when the owner is the sole writer of that calendar acc
 access control list, because Google reports no editor identity. On any other calendar the edit
 SHALL NOT be adopted and the revert path of REQ-module-calendar-059 applies unchanged.
 
-The owner is the sole writer when every ACL rule has role `reader` or `freeBusyReader`, except
-exactly one rule with role `owner` or `writer` whose scope is a user equal to the owner's connected
-account address. An extra `owner` or `writer`, a `domain`, `group` or `default` scope with a
+The owner is the sole writer when every ACL rule has role `none`, `reader` or `freeBusyReader`, except
+exactly one rule with role `owner` or `writer` whose scope is a user equal, compared without regard to
+case, to the owner's connected account address. An extra `owner` or `writer`, a `domain`, `group` or `default` scope with a
 writing role, an unreadable ACL (including a 403), a failed or stale read, and any rule whose scope
 or role the module cannot classify SHALL each mean "not the sole writer". The ACL SHALL be read at
-detection time and cached in the calendar source's metadata for at most one hour; a refresh
+detection time unless a read under one hour old is cached in the calendar source's metadata; a refresh
 failure SHALL discard the cache and read as unknown, and unknown SHALL never adopt.
 
 A recurring item or a member of a series SHALL never be adopted; it takes the revert path. An
-adoption SHALL write the edit to the task (or retire it, for a delete), write one receipt row that
-carries the hash of the ACL snapshot it relied on, propose exactly one insight candidate through
-the broker, and park one approvals card whose call is the exact inverse, bound to the etag the
-adoption left, declining when the event changed since. A replayed pass SHALL add no second receipt,
-candidate or card.
+adoption SHALL write the edit to the task or reminder row (or retire the row, for a delete), write
+one receipt row that carries the hash of the ACL snapshot it relied on, propose exactly one insight
+candidate through the broker, and park one approvals card whose call is the exact inverse. The undo
+of an adopted move is bound to the etag the adoption left and declines when the event changed since.
+The undo of an adopted delete restores the row's prior terms and un-retires it, and the mirror then
+pushes a new provider copy (its provider id may differ); it is bound to the row's state after the
+adoption and declines when the row has been rescheduled or changed since. A replayed pass SHALL add
+no second receipt, candidate or card.
 
 ID: REQ-module-calendar-065
 Source: bu-5ii4gj.10 slices R-S4, gesture S2; owner decision 2026-12-08
@@ -82,7 +85,7 @@ Scope: v1-mandatory
 #### Scenario: A drag on a sole-writer calendar is adopted
 
 - **WHEN** a one-off butler-owned event is moved on Google and the calendar's ACL names only the owner's account as a writer
-- **THEN** the task SHALL take the new time, one receipt row SHALL record the ACL snapshot hash, one insight candidate SHALL be proposed, one undo card SHALL be parked, and a second pass SHALL add none of them
+- **THEN** the task or reminder row SHALL take the new time, one receipt row SHALL record the ACL snapshot hash, one insight candidate SHALL be proposed, one undo card SHALL be parked, and a second pass SHALL add none of them
 
 #### Scenario: A calendar anyone else can write is not adopted
 
@@ -99,10 +102,20 @@ Scope: v1-mandatory
 - **WHEN** a recurring butler-owned event or one of its occurrences is edited on Google on a sole-writer calendar
 - **THEN** it SHALL be reverted with a receipt, and no "this occurrence or the series" question SHALL be asked
 
-#### Scenario: Undo puts the earlier terms back
+#### Scenario: A delete on a sole-writer calendar is adopted
 
-- **WHEN** the owner approves the undo card and the event is still as the adoption left it
-- **THEN** the task SHALL return to its earlier terms and the provider copy SHALL follow; if the event changed since, the card SHALL decline and write nothing
+- **WHEN** a one-off butler-owned event is deleted on Google and the calendar's ACL names only the owner's account as a writer
+- **THEN** the task or reminder row SHALL be retired, one receipt row, one insight candidate and one undo card SHALL exist, and a second pass SHALL add none of them
+
+#### Scenario: Undo of an adopted move puts the earlier terms back
+
+- **WHEN** the owner approves the undo card of an adopted move and the event is still as the adoption left it (its etag is unchanged)
+- **THEN** the row SHALL return to its earlier terms and the provider copy SHALL follow; if the event changed since, the card SHALL decline and write nothing
+
+#### Scenario: Undo of an adopted delete restores the row
+
+- **WHEN** the owner approves the undo card of an adopted delete and the row is still as the adoption left it
+- **THEN** the row SHALL be un-retired with its prior terms and the mirror SHALL push a new provider copy; if the row has been rescheduled or changed since, the card SHALL decline and write nothing
 
 ## MODIFIED Requirements
 
@@ -129,13 +142,13 @@ Scope: v1-mandatory
 - **WHEN** a user manually moves, edits or deletes a pushed butler-owned event (a scheduled task or internal reminder) directly on Google Calendar
 - **AND** the next sync cycle runs
 - **THEN** the provider sync persists the edited copy to the projection with its butler-generated metadata, like any other butler-generated event (there is no butler-generated filter)
-- **AND** the mirror pass SHALL compare the provider copy's title, start, end, timezone, description and location with the task's own terms, and on a difference SHALL either adopt the edit (REQ-module-calendar-065) or restore the butler's state on Google and write one receipt row recording what the edit was and that it was reverted
+- **AND** the mirror pass SHALL compare the provider copy's title, start and end, or its absence or cancellation, with the terms of the task or reminder row, and on a difference SHALL either adopt the edit (REQ-module-calendar-065) or restore the butler's state on Google and write one receipt row recording what the edit was and that it was reverted
 - **AND** the projection converges on the resulting state on the following sync
 - **BECAUSE** the butler's database is authoritative for butler-owned events; Google is a mirror for them
 
-The outbound push is idempotent on the task's own fingerprint: an unchanged task is never sent
+The outbound push is idempotent on the row's own fingerprint: an unchanged row is never sent
 again, so the push alone cannot notice or undo an edit made on Google. Divergence is therefore
-detected by comparing the provider copy with the task's terms, not by the push.
+detected by comparing the provider copy with the row's terms (title, start and end; free text is not compared because Google normalises it), not by the push.
 
 #### Scenario: External events faithfully track provider state
 

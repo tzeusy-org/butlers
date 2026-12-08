@@ -50,7 +50,7 @@ revert-with-receipt path applies. Recurring items and series members are never a
 No card for an immaterial edit (title or description alone), no auto-RSVP, no auto-decline, no
 organizer messaging, no LLM summary of what changed, no change detection for events the owner
 organised, no provider-native reminders, no anchors to non-calendar facts, no natural-language
-"before X".
+"before X". No dashboard adoption or undo surface in v1: the undo is the approvals card.
 
 ## Trust boundary
 
