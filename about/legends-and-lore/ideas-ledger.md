@@ -67,6 +67,13 @@ finding that existing connectors already go dark 7+ weeks unnoticed on pull-only
 monitoring gap before *adding* more unmonitored sources.
 **Source:** 07-04 Dropped #5.
 
+### Dated first-switch successor to the situational context bus (RFC 0009)
+
+- **Idea:** A dated successor to RFC 0009 that names the activation sequence for moving readers off `public.user_context`: registry and restrictive writers first, then source-labelled adapters, backfill, replay and shadow read parity, then one atomic reader and sole-writer switch. DND and attention suppression and authenticated owner mutation stay until their mapped successor is proven. A failed parity check holds new readers and writers and keeps receipts rather than restoring unsafe authority.
+- **Why parked:** The owner adopted none of it. The perception fields, writer authority and condition interface are owned by RFC 0038 S3-S5, so this was a second statement of the same contract.
+- **Unpark condition:** The RFC 0038 cutover lands, and the first reader switch needs a written parity and rollback sequence that S3-S5 do not already state.
+- **Source:** RFC 0009, "Proposed dated successor" (2026-10-24); the full text is in git history.
+
 ---
 
 ## Ecosystem: inference economics
@@ -807,6 +814,13 @@ plus the doctrine decision on the parked automation rule engine in
 - **Why parked:** Significant new infrastructure; privacy-sensitive even though filing is reversible.
 - **Unpark condition:** A media store exists and the owner accepts on-device face recognition.
 - **Source:** RFC 0019 (2026-06-14).
+
+### Owner-authored notify-only watches (narrowing of the parked automation engine)
+
+- **Idea:** A single narrow exception to the parked rule engine: an owner-authored, owner-confirmed watch that only notifies the owner. It has an immutable predicate, source, category and grant boundary, a finite expiry, a stable ID and version, and a delivery receipt. It evaluates through the one RFC 0038 S4 condition evaluator, with 50 active watches at most, 90-day expiry unless renewed, and digest delivery by default. A model may propose a watch but never creates one. After 3 useful uses with no "Never" in 60 days, a promotion suggestion may appear, and it installs nothing.
+- **Why parked:** The owner adopted none of it, and the general trigger-to-action engine stays parked. Watches that message third parties, mutate services or spend remain outside any such exception.
+- **Unpark condition:** The owner asks for notify-only watches, and the RFC 0038 cutover has landed the S4 evaluator they would consume.
+- **Source:** RFC 0019, "Proposed notify-only narrowing" (2026-10-24); the full text is in git history.
 
 ---
 

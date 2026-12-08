@@ -189,6 +189,8 @@ The guardrails:
 
 ### D6: Switchboard Routing Boundary
 
+This decision describes the classify-and-route runtime, which is frozen to fixes and removed at the [RFC 0038](0038-goal-runtime-and-capability-authorization.md) hard cutover.
+
 Switchboard classification metadata is updated so:
 
 - **Explicit retrospective time-review** requests route to Chronicler:
