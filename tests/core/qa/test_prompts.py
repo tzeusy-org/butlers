@@ -153,8 +153,12 @@ def test_prompt_requires_structured_investigation_notes_json():
         "counter_evidence",
         "why_this_fix",
         "diff_snapshot",
+        "reproducer_nodes",
     ):
         assert f"``{field}``" in prompt
+    assert "reproduce-first" in prompt.lower()
+    assert "docs/testing/ci.md" in prompt
+    assert "-n 0" in prompt
     assert '"headline": "Spotify ingestion failing - scope renamed upstream"' in prompt
     assert '"hypothesis": "Token expiry"' in prompt
     assert "Emit valid JSON only" in prompt

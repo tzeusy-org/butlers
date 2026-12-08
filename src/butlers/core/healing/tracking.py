@@ -64,6 +64,7 @@ import asyncpg
 
 from butlers.core.healing.constants import (
     QA_DIAGNOSIS_UNSUPPORTED_PREFIX,
+    QA_PATCH_UNVERIFIED_PREFIX,
     QA_PUBLICATION_UNAVAILABLE_PREFIX,
 )
 
@@ -182,7 +183,8 @@ async def get_paused_proposal(
     ``failed`` with ``publication_unavailable`` within *hold_days* and its sealed export
     is still retained.  A pruned export or an expired window releases the fingerprint.  An
     unsupported diagnosis (bu-ejow5p.7.1) holds the same way without an export: nothing was
-    retained, but investigating the same fingerprint again would only repeat it.
+    retained, but investigating the same fingerprint again would only repeat it.  A retained
+    unverified proposal (bu-ejow5p.14) also holds while its export awaits owner review.
     """
     return await pool.fetchval(
         """
@@ -195,6 +197,11 @@ async def get_paused_proposal(
           AND (
                 (a.error_detail LIKE $2 AND x.attempt_id IS NOT NULL AND x.pruned_at IS NULL)
              OR starts_with(a.error_detail, $3)
+             OR (
+                 starts_with(a.error_detail, $5)
+                 AND x.attempt_id IS NOT NULL
+                 AND x.pruned_at IS NULL
+             )
           )
         ORDER BY a.closed_at DESC
         LIMIT 1
@@ -203,6 +210,7 @@ async def get_paused_proposal(
         QA_PUBLICATION_UNAVAILABLE_PREFIX + "%",
         QA_DIAGNOSIS_UNSUPPORTED_PREFIX,
         hold_days,
+        QA_PATCH_UNVERIFIED_PREFIX,
     )
 
 

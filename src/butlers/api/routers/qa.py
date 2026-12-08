@@ -117,6 +117,7 @@ from butlers.core.qa.severity import (
     short_id_from_uuid,
     state_of_case,
 )
+from butlers.core.qa.verify import VerificationReceipt
 
 logger = logging.getLogger(__name__)
 
@@ -587,6 +588,7 @@ class QaCaseDossier(BaseModel):
     known_issue_link: QaKnownIssueLink | None = None
     tracked_occurrences_since_link: int = 0
     investigation_notes: InvestigationNotes | None = None
+    verification_receipt: VerificationReceipt | None = None
     pr: QaPrSummary | None = None
     journal: list[QaJournalEvent] = Field(default_factory=list)
     # Session doors: the investigation session the QA staffer ran, plus the
@@ -1272,6 +1274,21 @@ def _investigation_notes_from_case_row(row: Any) -> InvestigationNotes | None:
     if isinstance(notes, dict):
         try:
             return InvestigationNotes.model_validate(notes)
+        except ValidationError:
+            return None
+    return None
+
+
+def _verification_receipt_from_case_row(row: Any) -> VerificationReceipt | None:
+    """Extract the dispatcher-executed verification receipt, when present."""
+    structured_evidence = _jsonb_dict(row.get("finding_structured_evidence"))
+    if not structured_evidence:
+        return None
+
+    receipt = structured_evidence.get("verification_receipt")
+    if isinstance(receipt, dict):
+        try:
+            return VerificationReceipt.model_validate(receipt)
         except ValidationError:
             return None
     return None
@@ -2513,6 +2530,7 @@ async def get_case(
     )
     case = _row_to_case_summary(row)
     investigation_notes = _investigation_notes_from_case_row(row)
+    verification_receipt = _verification_receipt_from_case_row(row)
     proposal_diff_snapshot = _proposal_diff_from_case_row(row)
     gh_token = await _resolve_github_token(db)
     pr_summary = await _row_to_pr_summary_live(row, token=gh_token, client=get_pr_client())
@@ -2540,6 +2558,7 @@ async def get_case(
         known_issue_link=known_issue_link,
         tracked_occurrences_since_link=tracked_since_link,
         investigation_notes=investigation_notes,
+        verification_receipt=verification_receipt,
         pr=pr_summary,
         journal=[_row_to_journal_event(journal_row) for journal_row in journal_rows],
         healing_session_id=row.get("healing_session_id"),

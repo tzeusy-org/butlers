@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
-from typing import Literal
+import re
+from collections.abc import Mapping, Sequence
+from pathlib import PurePosixPath
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+)
 
 
 class _NotesModel(BaseModel):
@@ -56,6 +65,75 @@ class Verification(_NotesModel):
     bundle_digest: str | None = None
 
 
+#: Maximum number of pytest reproducer node IDs accepted per investigation.
+MAX_REPRODUCER_NODES = 20
+#: Maximum character length of a single pytest node ID.
+MAX_REPRODUCER_NODE_LEN = 512
+_SAFE_PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def is_test_module_path(path: str) -> bool:
+    """Return True if *path* is a safe test file under ``tests/`` or ``roster/*/tests/``."""
+    if not path or path.startswith(("/", "~", "-")) or "\\" in path:
+        return False
+    parts = path.split("/")
+    if any(
+        not part or part in (".", "..") or not _SAFE_PATH_SEGMENT_RE.fullmatch(part)
+        for part in parts
+    ):
+        return False
+    in_tests = parts[0] == "tests" or (
+        len(parts) >= 3 and parts[0] == "roster" and parts[2] == "tests"
+    )
+    if not in_tests:
+        return False
+    filename = PurePosixPath(path).name
+    if filename == "conftest.py" or not filename.endswith(".py"):
+        return False
+    return filename.startswith("test_") or filename.endswith("_test.py")
+
+
+def validate_reproducer_node(raw_node: str) -> str:
+    """Validate and normalize one pytest node ID, rejecting path traversal and flag injection."""
+    if not isinstance(raw_node, str):
+        raise ValueError("reproducer node must be a string")
+    node = raw_node.strip()
+    if not node:
+        raise ValueError("reproducer node must not be empty")
+    if len(node) > MAX_REPRODUCER_NODE_LEN:
+        raise ValueError("reproducer node exceeds maximum length")
+    if _CONTROL_CHAR_RE.search(node):
+        raise ValueError("reproducer node contains control characters")
+    if node.startswith("-"):
+        raise ValueError("reproducer node must not start with '-' (flag injection)")
+
+    file_part, *item_parts = node.split("::")
+    if not is_test_module_path(file_part):
+        raise ValueError(f"reproducer node file path is not a valid test module: {file_part!r}")
+    for item in item_parts:
+        if not item or item.startswith("-"):
+            raise ValueError(f"reproducer node selector is invalid: {item!r}")
+    return node
+
+
+def validate_reproducer_nodes(nodes: Sequence[str]) -> list[str]:
+    """Validate and deduplicate a sequence of pytest reproducer node IDs."""
+    if len(nodes) > MAX_REPRODUCER_NODES:
+        raise ValueError(f"reproducer_nodes exceeds maximum of {MAX_REPRODUCER_NODES}")
+    seen: set[str] = set()
+    validated: list[str] = []
+    for raw_node in nodes:
+        node = validate_reproducer_node(raw_node)
+        if node not in seen:
+            seen.add(node)
+            validated.append(node)
+    return validated
+
+
+ReproducerNodes = Annotated[list[str], AfterValidator(validate_reproducer_nodes)]
+
+
 class InvestigationNotes(_NotesModel):
     schema_version: Literal[1, 2]
     headline: str
@@ -66,6 +144,8 @@ class InvestigationNotes(_NotesModel):
     counter_evidence: list[CounterEvidenceItem]
     why_this_fix: str
     diff_snapshot: list[DiffLine]
+    #: Exact pytest node IDs that fail on base and pass on head (notes v2+).
+    reproducer_nodes: ReproducerNodes = Field(default_factory=list)
     #: Set only by the dispatcher; whatever the agent wrote here is discarded.
     verification: Verification = Verification()
 
@@ -218,7 +298,10 @@ def can_be_patch_ready(notes: InvestigationNotes) -> bool:
 
 
 _FIELD_ADAPTERS = {
-    name: TypeAdapter(field.annotation) for name, field in InvestigationNotes.model_fields.items()
+    name: TypeAdapter(
+        Annotated[field.annotation, *field.metadata] if field.metadata else field.annotation
+    )
+    for name, field in InvestigationNotes.model_fields.items()
 }
 _MISSING_FIELD_DEFAULTS = {
     "schema_version": 1,
@@ -230,6 +313,7 @@ _MISSING_FIELD_DEFAULTS = {
     "counter_evidence": [],
     "why_this_fix": "",
     "diff_snapshot": [],
+    "reproducer_nodes": [],
     "verification": Verification(),
 }
 

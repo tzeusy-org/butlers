@@ -16,6 +16,11 @@ QA_PROPOSAL_RETAINED_STATUS = "proposal_retained"
 #: offered; like a retained proposal it is an execution success, not a breaker failure.
 QA_DIAGNOSIS_UNSUPPORTED_PREFIX = "diagnosis_unsupported:"
 QA_DIAGNOSIS_UNSUPPORTED_STATUS = "diagnosis_unsupported"
+#: Marker prefix and effective status of an attempt whose patch failed or skipped
+#: dispatcher-executed red/green verification (bu-ejow5p.14). The patch is retained for
+#: owner review, never auto-published, and not counted toward the circuit-breaker streak.
+QA_PATCH_UNVERIFIED_PREFIX = "patch_unverified:"
+QA_PATCH_UNVERIFIED_STATUS = "patch_unverified"
 
 #: Shared definition of one launched QA execution for the circuit breaker (bu-ejow5p.2).
 #: Dispatch admission and the dashboard both select ``status`` through this, so they cannot
@@ -32,6 +37,9 @@ QA_BREAKER_EFFECTIVE_STATUS_SQL = f"""CASE
         WHEN status = 'failed'
              AND starts_with(error_detail, '{QA_DIAGNOSIS_UNSUPPORTED_PREFIX}')
         THEN '{QA_DIAGNOSIS_UNSUPPORTED_STATUS}'
+        WHEN status = 'failed'
+             AND starts_with(error_detail, '{QA_PATCH_UNVERIFIED_PREFIX}')
+        THEN '{QA_PATCH_UNVERIFIED_STATUS}'
         ELSE status
     END"""
 

@@ -74,6 +74,7 @@ from butlers.core.healing.constants import (
     QA_BREAKER_THRESHOLD,
     QA_BREAKER_WHERE_SQL,
     QA_DIAGNOSIS_UNSUPPORTED_PREFIX,
+    QA_PATCH_UNVERIFIED_PREFIX,
     UNFIXABLE_SENTINEL_FILENAME,
 )
 from butlers.core.healing.tracking import (
@@ -167,6 +168,12 @@ from butlers.core.qa.severity import failed_with_human_action
 from butlers.core.qa.sources.infra_state import SOURCE_NAME as INFRA_STATE_SOURCE_NAME
 from butlers.core.qa.sources.infra_state import condition_source_for
 from butlers.core.qa.triage import TriagedFinding
+from butlers.core.qa.verify import (
+    DEFAULT_VERIFY_TIMEOUT_SECONDS,
+    VerificationReceipt,
+    persist_verification_receipt,
+    verify_patch,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -418,6 +425,10 @@ class QaDispatchConfig:
     publisher: QaPublisher | None = None
     """Trusted deterministic publisher.  ``None`` (the production default) disables
     publication: a committed investigation fails ``publication_unavailable``."""
+    verify_timeout_seconds: float = DEFAULT_VERIFY_TIMEOUT_SECONDS
+    """Per-run wall-clock cap (seconds) for dispatcher-executed red/green pytest and ruff."""
+    verify_python: str | None = None
+    """Optional Python interpreter path for the prebuilt verification venv (defaults to current)."""
 
 
 # ---------------------------------------------------------------------------
@@ -567,6 +578,20 @@ def _diagnosis_unsupported_detail(reason: str) -> str:
     return (
         f"{QA_DIAGNOSIS_UNSUPPORTED_PREFIX} {reason}; nothing was retained or published "
         "and the patch is not offered"
+    )
+
+
+def _patch_unverified_detail(
+    receipt: VerificationReceipt, *, unretained_category: str | None = None
+) -> str:
+    if unretained_category is None:
+        return (
+            f"{QA_PATCH_UNVERIFIED_PREFIX} {receipt.reason}; "
+            "patch retained for operator review (never auto-published)"
+        )
+    return (
+        f"{QA_PATCH_UNVERIFIED_PREFIX} {receipt.reason}; "
+        f"operator review required (patch not retained: {unretained_category})"
     )
 
 
@@ -868,6 +893,95 @@ async def _stored_investigation_notes(
         "structured_evidence->'investigation_notes'",
         requires="investigation_notes",
     )
+
+
+async def _recorded_verification_receipt(
+    pool: asyncpg.Pool, attempt_id: uuid.UUID
+) -> dict[str, Any] | None:
+    return await _recorded_json(
+        pool,
+        attempt_id,
+        "structured_evidence->'verification_receipt'",
+        requires="verification_receipt",
+    )
+
+
+def _read_reproducer_nodes(worktree_path: Path) -> list[str]:
+    """Read raw ``reproducer_nodes`` from the agent's notes JSON for verifier validation."""
+    try:
+        raw = (worktree_path / _INVESTIGATION_NOTES_JSON).read_text(encoding="utf-8")
+        decoded = json.loads(raw)
+    except (OSError, UnicodeDecodeError, ValueError):
+        return []
+    if not isinstance(decoded, dict):
+        return []
+    nodes = decoded.get("reproducer_nodes")
+    if nodes is None:
+        return []
+    if isinstance(nodes, list):
+        if all(isinstance(item, str) for item in nodes):
+            return list(nodes)
+        return ["-invalid-reproducer-node-type"]
+    return ["-invalid-reproducer-nodes-type"]
+
+
+async def _verify_investigation_patch(
+    pool: asyncpg.Pool,
+    *,
+    repo_root: Path,
+    worktree_path: Path,
+    attempt_id: uuid.UUID,
+    branch_name: str,
+    base_sha: str | None,
+    config: QaDispatchConfig,
+    sealed_export: SealedExport | None = None,
+) -> VerificationReceipt:
+    """Run dispatcher-owned red/green verification, persist the receipt, and journal it."""
+    reproducer_nodes = _read_reproducer_nodes(worktree_path)
+    existing_receipt = await _recorded_verification_receipt(pool, attempt_id)
+    receipt = await verify_patch(
+        repo_root=repo_root,
+        base_sha=base_sha,
+        head_ref=branch_name,
+        reproducer_nodes=reproducer_nodes,
+        sealed_export=sealed_export,
+        existing_receipt=existing_receipt,
+        verifier_python=config.verify_python,
+        timeout_seconds=config.verify_timeout_seconds,
+    )
+    try:
+        await persist_verification_receipt(pool, attempt_id, receipt)
+    except Exception as exc:  # noqa: BLE001 — verdict still stands even if persistence fails
+        logger.warning(
+            "QA verification receipt not persisted (attempt=%s): %s",
+            attempt_id,
+            type(exc).__name__,
+        )
+    try:
+        detail_parts = [f"reason={receipt.reason}"]
+        if receipt.red is not None:
+            detail_parts.append(f"red={receipt.red.outcome}(rc={receipt.red.exit_code})")
+        if receipt.green is not None:
+            detail_parts.append(f"green={receipt.green.outcome}(rc={receipt.green.exit_code})")
+        if receipt.infra_touched:
+            detail_parts.append(f"infra_touched={','.join(receipt.infra_touched_files)}")
+        if receipt.reused:
+            detail_parts.append("reused=true")
+        await record_event(
+            pool,
+            attempt_id=attempt_id,
+            step="cross-checked",
+            text=f"verification: {receipt.diagnosis_outcome} ({receipt.reason})",
+            detail="; ".join(detail_parts),
+            data=receipt.summary_dict(),
+        )
+    except Exception as exc:  # noqa: BLE001 — journal write must not override verdict
+        logger.debug(
+            "QA verification journal event failed (attempt=%s): %s",
+            attempt_id,
+            exc,
+        )
+    return receipt
 
 
 async def _diagnosis_unsupported_reason(
@@ -1778,6 +1892,99 @@ async def _run_investigation_session(
                 otel_span=_inv_span,
             )
             return
+        # Dispatcher-executed red/green verification (bu-ejow5p.14): holds the attempt's
+        # worktree lease until finished. Only a verified patch (red=fail, green=pass, and
+        # not infra_touched) reaches patch_ready and may proceed to publication; everything
+        # else is patch_unverified, retained for operator review, never auto-published, and
+        # excluded from the circuit-breaker failure streak.
+        verification_receipt = await _verify_investigation_patch(
+            pool,
+            repo_root=repo_root,
+            worktree_path=worktree_path,
+            attempt_id=attempt_id,
+            branch_name=branch_name,
+            base_sha=base_sha,
+            config=config,
+            sealed_export=sealed_export,
+        )
+        if verification_receipt.diagnosis_outcome != "patch_ready":
+            refusal = await retain_unpublished_proposal(
+                pool,
+                repo_root=seal_root,
+                attempt_id=attempt_id,
+                branch_name=branch_name,
+                base_sha=base_sha,
+                identity=seal_identity,
+                isolated=config.job_isolation is not None,
+                sealed_export=sealed_export,
+            )
+            if refusal is not None and refusal.status is PublicationStatus.ANONYMIZATION_FAILED:
+                await _record_publication_outcome(
+                    pool,
+                    refusal,
+                    attempt_id=attempt_id,
+                    branch_name=branch_name,
+                    diff_snapshot=diff_snapshot,
+                    healing_session_id=investigation_session_id,
+                    phase_session_id=phase_session_id,
+                    metrics=metrics,
+                    elapsed_ms=(_time.monotonic() - _phase_start) * 1000,
+                )
+                await _persist_notes_and_remove_worktree(
+                    pool,
+                    attempt_id,
+                    repo_root,
+                    branch_name,
+                    worktree_path,
+                    delete_branch=True,
+                    delete_remote=False,
+                    diff_snapshot=diff_snapshot,
+                    otel_span=_inv_span,
+                )
+                return
+
+            if metrics is not None:
+                metrics.record_recovery_phase_duration(
+                    workflow="qa",
+                    phase="investigate",
+                    outcome="patch_unverified",
+                    duration_ms=(_time.monotonic() - _phase_start) * 1000,
+                )
+            if phase_session_id is not None:
+                try:
+                    await update_phase_session_status(pool, phase_session_id, "completed")
+                except Exception as _pss_exc:  # noqa: BLE001
+                    logger.debug("Failed to mark phase session completed: %s", _pss_exc)
+            unverified_detail = _patch_unverified_detail(
+                verification_receipt,
+                unretained_category=None if refusal is None else refusal.category,
+            )
+            await update_attempt_status(
+                pool,
+                attempt_id,
+                "failed",
+                error_detail=unverified_detail,
+                healing_session_id=investigation_session_id,
+            )
+            await _record_escalation_for_terminal(
+                pool,
+                attempt_id=attempt_id,
+                status="failed",
+                error_detail=unverified_detail,
+            )
+            await _persist_notes_and_remove_worktree(
+                pool,
+                attempt_id,
+                repo_root,
+                branch_name,
+                worktree_path,
+                delete_branch=True,
+                delete_remote=False,
+                diff_snapshot=diff_snapshot,
+                otel_span=_inv_span,
+            )
+            return
+
         if config.publisher is not None:
             publication = await publish_investigation(
                 config.publisher,

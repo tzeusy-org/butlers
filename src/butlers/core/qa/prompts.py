@@ -65,6 +65,14 @@ example, "would" or "is intended to"): this artifact is written before publicati
 and must never claim proposed code is active or landed.
 - ``diff_snapshot``: Array of diff line objects with ``kind`` (``meta``, \
 ``+``, ``-``, or a single space) and ``text``.
+- ``reproducer_nodes``: Array of exact pytest node IDs (for example \
+``["tests/connectors/test_spotify.py::test_scope_mismatch_reauth"]``) that \
+fail on the base commit and pass with your fix. The dispatcher independently \
+executes these nodes on base (with only your test-file changes) and on head; \
+a patch reaches ``patch_ready`` only when RED fails on an assertion/runtime \
+bug and GREEN passes with zero skips and no test-infrastructure edits \
+(such as ``conftest.py`` or ``pyproject.toml``). Leave ``[]`` only when no \
+automated reproducer is possible.
 
 Small example:
 
@@ -102,6 +110,9 @@ Small example:
     {{"kind": "meta", "text": "src/butlers/connectors/spotify.py"}},
     {{"kind": "-", "text": "scope=user-read-currently-playing"}},
     {{"kind": "+", "text": "scope=user-read-playback-state"}}
+  ],
+  "reproducer_nodes": [
+    "tests/connectors/test_spotify.py::test_scope_mismatch_reauth"
   ]
 }}
 ```
@@ -137,8 +148,20 @@ been spawned to investigate the root cause and propose a fix.
 1. Read the relevant source code (your CWD is a QA helper directory inside an \
 isolated worktree branched from main; the git repository root is nearby).
 2. Identify the root cause of this error.
-3. If it is a code bug: write a fix with tests, then commit. The dispatcher \
-will open a PR automatically (do NOT push yourself).
+3. If it is a code bug, work **reproduce-first**:
+   a. Write a failing regression test first that reproduces the bug on the base \
+code. Do NOT modify ``conftest.py``, ``pyproject.toml``, or shared test \
+infrastructure (changes to test infrastructure flag the proposal for manual \
+review and prevent ``patch_ready``).
+   b. Confirm the exact test node fails on the unpatched code using the \
+exact-node pytest ladder (``docs/testing/ci.md``): \
+``uv run --no-sync pytest <path/to/test_file.py::test_name> -q --tb=short -n 0``.
+   c. Implement the minimal fix, re-run the exact node and its owning test \
+file until green, and run ``uv run ruff check`` on the changed Python files.
+   d. Record the exact reproducer node ID(s) in ``reproducer_nodes`` inside \
+``./.qa/investigation_notes.json``, then commit. The dispatcher will \
+independently run red/green verification and handle publication (do NOT push \
+yourself).
 4. If it is NOT a code bug (external service outage, missing infrastructure, \
 bad user data, known limitation): signal this by creating an ``UNFIXABLE`` \
 file in the worktree root, then committing it. See the protocol below.
@@ -169,8 +192,12 @@ information, or sensitive context in commit messages, code changes, the \
 UNFIXABLE file.
 - Beads is NOT part of the QA workflow. Do NOT run ``bd`` or follow repo-level \
 issue-tracker/session-close procedures that are unrelated to this investigation.
-- Run tests after a code fix: ``uv run pytest`` and \
-``uv run ruff check src/ tests/``.
+- Follow the exact-node pytest ladder (``docs/testing/ci.md``): start with \
+``uv run --no-sync pytest <path/to/test_file.py::test_name> -q --tb=short -n 0``, \
+then widen to the owning test file ``uv run --no-sync pytest <path/to/test_file.py> \
+-q --tb=short`` (include ``roster/<butler>/tests/`` explicitly for roster work), \
+and lint changed files with ``uv run ruff check <changed_files>``. Do NOT run \
+the full unscoped test suite.
 - Stay within the scope of this specific error.
 - This investigation was triggered automatically by the QA patrol system, \
 not by a live user session. You have no database, log or tracing access; the \
@@ -222,7 +249,7 @@ View investigation details at: {dashboard_url}
 # ---------------------------------------------------------------------------
 
 
-_UNRENDERED_EVIDENCE_KEYS = frozenset({"traceback_tail", "evidence_bundle"})
+_UNRENDERED_EVIDENCE_KEYS = frozenset({"traceback_tail", "evidence_bundle", "verification_receipt"})
 
 
 def _format_evidence_lines(evidence: dict[str, Any]) -> str:
@@ -372,10 +399,11 @@ before merging.
 
 2. Read each reviewer comment carefully.
 3. Address all outstanding review comments by making the requested code changes.
-4. Run tests and lint after making changes::
+4. Run scoped tests and lint after making changes (per ``docs/testing/ci.md``)::
 
-       uv run pytest
-       uv run ruff check src/ tests/
+       uv run --no-sync pytest <path/to/test_file.py::test_name> -q --tb=short -n 0
+       uv run --no-sync pytest <path/to/test_file.py> -q --tb=short
+       uv run ruff check <changed_files>
 
 5. Commit your changes with a clear message referencing the reviewer feedback::
 

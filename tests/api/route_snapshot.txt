@@ -2244,7 +2244,7 @@ SCHEMA InsightEfficacyResponse 56b3e4fb1b29
 SCHEMA InsightFeedbackResponse 7fe3d006ae3b
 SCHEMA InstanceFacts 11804c344f34
 SCHEMA InventoryData 2041d66eaff0
-SCHEMA InvestigationNotes db5f96922ee2
+SCHEMA InvestigationNotes 2f22f8168fe8
 SCHEMA Issue ba0c1bc2cbba
 SCHEMA KeysetMeta 756d21baa44d
 SCHEMA KeysetResponse_SessionSummary_ 23c565004ed5
@@ -2489,10 +2489,11 @@ SCHEMA PublicMcpControl 374c4d5eb11e
 SCHEMA PublicMcpControlWrite 7133d5dbfcc6
 SCHEMA PublicMcpControls 244c8128cc77
 SCHEMA PublicMcpSummary 2b840c550458
+SCHEMA PytestRunReceipt 7d9fb8694000
 SCHEMA QaActiveBreakdown d40c17eb9585
 SCHEMA QaActiveDismissal 3ff14391ba8c
 SCHEMA QaAllTimeStats 8289d813f2fd
-SCHEMA QaCaseDossier 3d30d332b3f1
+SCHEMA QaCaseDossier 3eda217a4d56
 SCHEMA QaCaseSummary 0ea7d983c5d7
 SCHEMA QaCircuitBreaker 8bf3e6ef1ca1
 SCHEMA QaCredentialsStatus 456016a13c44
@@ -2557,6 +2558,7 @@ SCHEMA RoutingEntry 527f144a1a74
 SCHEMA RoutingInstruction b169576412a1
 SCHEMA RoutingInstructionCreate c5da07f8a894
 SCHEMA RoutingInstructionUpdate 193a477ef0ec
+SCHEMA RuffRunReceipt 2d6a84237698
 SCHEMA Rule ebf9dabc8662
 SCHEMA RuleConstraintSuggestion 92a374a72f9f
 SCHEMA RuleEndorsement 5108fa5b7079
@@ -2752,6 +2754,7 @@ SCHEMA UserSecretDetail 57660bcf064e
 SCHEMA UserSecretSummary 1f7769ef1bac
 SCHEMA ValidationError ca285d0c0e64
 SCHEMA Verification 3677b9c64ef2
+SCHEMA VerificationReceipt 8805bf32068d
 SCHEMA VerifyAllResult 69b64e64e34d
 SCHEMA VerifyCodeRequest 39a98f8fc749
 SCHEMA VerifyCodeResponse dfa9f20315d0

@@ -1529,6 +1529,28 @@ def _assert_no_credential(env: dict[str, str]) -> None:
     assert _AGENT_TOKEN not in env.values()
 
 
+def _patch_ready_receipt():
+    from butlers.core.qa.verify import PytestRunReceipt, VerificationReceipt
+
+    return VerificationReceipt(
+        diagnosis_outcome="patch_ready",
+        reason="verified",
+        reproducer_nodes=["tests/test_app.py::test_repro"],
+        red=PytestRunReceipt(
+            command=["python", "-m", "pytest", "tests/test_app.py::test_repro"],
+            exit_code=1,
+            outcome="fail",
+            failed=1,
+        ),
+        green=PytestRunReceipt(
+            command=["python", "-m", "pytest", "tests/test_app.py::test_repro"],
+            exit_code=0,
+            outcome="pass",
+            passed=1,
+        ),
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("retained", "expected_detail"),
@@ -1564,6 +1586,11 @@ async def test_investigation_agent_has_no_credential_and_publication_fails_close
             "butlers.core.qa.dispatch._capture_commit_diff_snapshot",
             new_callable=AsyncMock,
             return_value=[],
+        ),
+        patch(
+            "butlers.core.qa.dispatch._verify_investigation_patch",
+            new_callable=AsyncMock,
+            return_value=_patch_ready_receipt(),
         ),
         patch("butlers.core.qa.dispatch.update_attempt_status", new_callable=AsyncMock) as update,
         patch(
@@ -1829,6 +1856,10 @@ async def _run_published_investigation(
     with (
         patch("butlers.core.qa.dispatch._detect_no_op_branch", AsyncMock(return_value=False)),
         patch("butlers.core.qa.dispatch._capture_commit_diff_snapshot", AsyncMock(return_value=[])),
+        patch(
+            "butlers.core.qa.dispatch._verify_investigation_patch",
+            AsyncMock(return_value=_patch_ready_receipt()),
+        ),
         patch("butlers.core.qa.dispatch.update_attempt_status", AsyncMock(return_value=True)) as up,
         patch("butlers.core.qa.dispatch.record_pr_drafted_event", AsyncMock()) as drafted,
         patch("butlers.core.qa.dispatch.record_event", AsyncMock()) as event,
@@ -1934,6 +1965,10 @@ async def _run_unpublished_investigation(
     with (
         patch("butlers.core.qa.dispatch._detect_no_op_branch", AsyncMock(return_value=False)),
         patch("butlers.core.qa.dispatch._capture_commit_diff_snapshot", AsyncMock(return_value=[])),
+        patch(
+            "butlers.core.qa.dispatch._verify_investigation_patch",
+            AsyncMock(return_value=_patch_ready_receipt()),
+        ),
         patch("butlers.core.qa.dispatch.update_attempt_status", AsyncMock(return_value=True)) as up,
         patch("butlers.core.qa.dispatch._persist_notes_and_remove_worktree", AsyncMock()) as td,
         patch("butlers.core.qa.dispatch.record_event", AsyncMock()),

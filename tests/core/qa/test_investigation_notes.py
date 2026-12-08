@@ -113,6 +113,7 @@ def _with_verification_defaults(payload: dict) -> dict:
         line.setdefault("unsupported", False)
     for claim in out["claims"].values():
         claim.setdefault("unsupported", False)
+    out.setdefault("reproducer_nodes", [])
     out["verification"] = {"state": "unverified", "bundle_digest": None}
     return out
 
