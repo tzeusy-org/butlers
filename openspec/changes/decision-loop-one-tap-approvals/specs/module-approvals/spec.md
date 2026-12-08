@@ -63,7 +63,9 @@ ID: REQ-module-approvals-006
 Source: RFC-0021,RFC-0023; bu-jv1moa.2 S1
 Scope: v1-mandatory
 
-When the gate parks a pending action, the module SHALL emit exactly one
+When the gate parks a pending action in a schema whose durable approval-delivery
+admission and worker are enabled (REQ-approval-delivery-intent-recovery-011;
+both are server-held and default off), the module SHALL emit exactly one
 deterministic, templated owner notification through the standard delivery plane
 (`notify.v1` envelope with `intent = "approval_request"`), rendering the exact
 stored call (recipients and content from the stored `tool_args` through the

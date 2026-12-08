@@ -40,19 +40,26 @@ previously sent message's text and removing its inline keyboard
 ### Requirement: Inline Approval Buttons
 
 ID: REQ-module-telegram-001
-Source: RFC-0021,RFC-0023; bu-jv1moa.2 S1
+Source: RFC-0021,RFC-0023; RFC 0038 S6; bu-jv1moa.2 S1; bu-dhloi1.13; bu-dhloi1.36
 Scope: v1-mandatory
 
 The module SHALL support sending an approval-request message with an inline
 keyboard so the owner can approve or reject a pending action directly from the
-notification. Buttons carry single-purpose signed callback tokens bound to the
-pending action (format `apr1:<action_id>:<verb_char>:<hmac>` using
-single-character verb codes such as `a` for approve and `r` for reject); button
-presses resolve to the corresponding pending-action verb in the approvals system
-via the bot connector's callback ingestion. Approve and Reject are attached
-only when the message shows the whole stored call; otherwise only the "Open"
-button is attached. A press whose stored call no longer matches the call the
-card showed executes nothing. An "Open" button deep-links the
+notification. Approve and Reject buttons carry owner-delivery action tokens as
+their `callback_data`: each token is `od1:` followed by the unpadded base64url
+encoding of a random 256-bit nonce (47 bytes, inside Telegram's 64-byte
+callback limit), carries no action id, verb or signature, and is single use.
+Only the token's SHA-256 verifier is stored, bound to the pending action's
+owner-delivery subject, one verb (`approve` or `reject`), the digest of the
+stored call, the owner, the `telegram` surface, the subject generation and an
+expiry (the action's expiry, or 72 hours when the action has none). The tokens
+are minted when the approval-delivery worker prepares the card, and a card
+whose tokens cannot be minted is retried before any send rather than sent with
+other buttons; no other token format mints an approval decision button.
+Approve and Reject are attached only when the message shows the whole stored
+call and the card holds a token for both verbs; otherwise only the Open link
+is attached. A press whose stored call no longer matches the call the card
+showed executes nothing. The Open link is a URL button that deep-links the
 dashboard action detail for edit-then-approve.
 
 #### Scenario: Approval message carries inline buttons
@@ -60,24 +67,40 @@ dashboard action detail for edit-then-approve.
 - **WHEN** the Messenger delivers an approval-request notification to the owner
   over telegram
 - **THEN** when the card shows the whole stored call, the message includes
-  Approve and Reject inline buttons whose `callback_data` are signed tokens
-  bound to the pending action's id, plus an Open deep link to the dashboard
-  action detail
-- **AND** when the card cannot show the whole call, only the Open deep link is
+  Approve and Reject inline buttons whose `callback_data` are the card's two
+  `od1` tokens, plus an Open link to the dashboard action detail
+- **AND** when the card cannot show the whole call, only the Open link is
   attached
 
 #### Scenario: Button press resolves the pending action
 
-- **WHEN** the owner taps Approve on the inline keyboard
-- **THEN** the corresponding pending action transitions to `approved` and
-  executes via the standard approved-action executor
-- **AND** the originating message is edited to reflect the resolved state with
-  the keyboard removed
+- **WHEN** the owner taps Approve on the inline keyboard of a current card
+- **THEN** the token is redeemed once, the corresponding pending action
+  transitions to `approved` and executes via the standard approved-action
+  executor
+- **AND** the originating message is edited to the resolved state, which
+  removes the keyboard
 
-#### Scenario: Tap on an already-decided action
+#### Scenario: Any decision makes every other token stale
 
-- **WHEN** the owner taps a button for an action that is already decided or
-  expired
-- **THEN** the callback is answered with a non-destructive "already handled"
-  notice, the message is edited to the action's current state, and no state
-  transition occurs
+- **WHEN** a token wins a decision, on Telegram or on the dashboard
+- **THEN** the subject generation advances in the same transaction, so every
+  other token minted for that action is refused
+- **AND** the other cards for that action are listed for retraction
+
+#### Scenario: Tap on an already-decided or expired action
+
+- **WHEN** the owner taps a button whose token is stale, expired or bound to an
+  action that is already decided
+- **THEN** the redemption is refused, no state transition occurs, and the
+  tapped card's keyboard is removed
+- **AND** a second tap on the button that won the decision is answered from
+  the stored outcome without deciding or dispatching again, and the card is
+  edited to that outcome
+
+#### Scenario: Stored call changed after the card was sent
+
+- **WHEN** the owner taps Approve and the stored call's digest differs from the
+  digest the token was bound to
+- **THEN** nothing is executed and the card is edited to say the call changed
+  since it was shown and to open the dashboard

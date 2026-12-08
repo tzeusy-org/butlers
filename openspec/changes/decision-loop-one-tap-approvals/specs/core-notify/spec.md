@@ -11,7 +11,8 @@ Scope: v1-mandatory
 The `notify.v1` envelope SHALL support `intent = "approval_request"` for
 owner-targeted approval notifications originated by daemon infrastructure (the
 approvals gate park path). The envelope carries an `actions` payload listing
-decision affordances (verb, signed callback token, dashboard deep link);
+decision affordances (verb, single-use owner-delivery callback token,
+dashboard deep link);
 Approve and Reject affordances are present only when the rendered message shows
 the whole stored call, otherwise the payload carries the Open affordance only.
 `approval_request` envelopes MUST target the owner only — envelopes targeting
