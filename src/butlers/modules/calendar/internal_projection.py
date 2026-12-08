@@ -7,11 +7,13 @@ import contextlib
 import hashlib
 import json
 import uuid
+import weakref
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from butlers.fleet_events import publish_fleet_event
 
+from . import mirror_drift
 from .constants import (
     BUTLER_GENERATED_PRIVATE_KEY,
     BUTLER_NAME_PRIVATE_KEY,
@@ -44,6 +46,12 @@ def _mirror_fingerprint(*parts: Any) -> str:
     return hashlib.sha256(
         json.dumps([str(part) for part in parts], ensure_ascii=True).encode("utf-8")
     ).hexdigest()
+
+
+#: When each task's provider copy was last read back, per module instance (``mirror_drift``).
+_MIRROR_CHECKED_AT: weakref.WeakKeyDictionary[Any, dict[Any, datetime]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 class InternalProjectionMixin:
@@ -234,7 +242,87 @@ class InternalProjectionMixin:
                 updated += 1
             elif outcome == "deleted":
                 deleted += 1
+        # Receipts of reverts the broker has not taken yet (a broker outage loses nothing).
+        await mirror_drift.announce_pending(pool, self._mirror_origin_butler())
         return pushed, updated, deleted
+
+    def _mirror_origin_butler(self) -> str:
+        resolver = getattr(self, "_resolve_effective_butler_name", None)
+        return str(resolver()) if callable(resolver) else "general"
+
+    async def _mirror_drift_found(
+        self,
+        provider: Any,
+        pool: Any,
+        cal_id: str,
+        record: dict[str, Any],
+        title: str,
+        occ_start: datetime,
+        occ_end: datetime,
+        now: datetime,
+    ) -> bool:
+        """Whether the provider copy of an unchanged task was edited on Google.
+
+        On a first sighting of a provider revision this writes the one receipt and announces it.
+        Reads at most once per ``CHECK_INTERVAL`` per task, skips occurrences long past, and an
+        unreadable copy is never a divergence. Never raises.
+        """
+        task_id = record["id"]
+        if occ_end < now - mirror_drift.PAST_GRACE:
+            return False
+        checked = _MIRROR_CHECKED_AT.setdefault(self, {})
+        last = checked.get(task_id)
+        if last is not None and now - last < mirror_drift.CHECK_INTERVAL:
+            return False
+        checked[task_id] = now
+        try:
+            known, remote = await mirror_drift.read_remote(
+                provider, cal_id, str(record["calendar_event_id"])
+            )
+            if not known:
+                return False
+            divergence = mirror_drift.find_divergence(
+                remote, title=title, start=occ_start, end=occ_end
+            )
+            if divergence is None:
+                return False
+            receipt = await mirror_drift.write_receipt(
+                pool,
+                task_id=task_id,
+                title=title,
+                start=occ_start,
+                end=occ_end,
+                divergence=divergence,
+            )
+            if receipt is not None:
+                payload = {
+                    "title": title,
+                    "start": occ_start.astimezone(UTC).isoformat(),
+                    "reasons": divergence["reasons"],
+                }
+                await self._announce_mirror_revert(pool, receipt, payload, now)
+        except Exception:
+            logger.warning("Calendar mirror drift check failed for task %s", task_id, exc_info=True)
+            return False
+        return True
+
+    async def _announce_mirror_revert(
+        self, pool: Any, receipt_id: Any, payload: dict[str, Any], now: datetime
+    ) -> str:
+        """Propose the one insight candidate for a receipt; a refusal is not retried."""
+        origin = self._mirror_origin_butler()
+        try:
+            status = await mirror_drift.announce(pool, receipt_id, payload, origin, now)
+        except Exception:
+            logger.warning("Calendar mirror revert announcement failed", exc_info=True)
+            return "error"
+        done = status not in ("error", "skipped")
+        attempts = 0 if done else mirror_drift.MAX_ANNOUNCE_ATTEMPTS
+        if status == "error":  # the broker may be down: the sweep retries it
+            attempts = 1
+        with contextlib.suppress(Exception):
+            await mirror_drift.mark_announced(pool, receipt_id, attempts=attempts, done=done)
+        return status
 
     async def _delete_mirror_copy(self, provider: Any, cal_id: str, event_id: str) -> None:
         """Delete a provider copy; a copy that is already gone (404 or 410) counts as deleted."""
@@ -326,7 +414,12 @@ class InternalProjectionMixin:
             and record.get("mirror_state") == "mirrored"
             and record.get("mirror_fingerprint") == fingerprint
         ):
-            return None  # the provider copy already matches; nothing to send
+            # Our terms are unchanged, so the push would send nothing. An edit made on Google is
+            # still noticed here, receipted once and put back by falling through to the push.
+            if not await self._mirror_drift_found(
+                provider, pool, cal_id, record, title, occ_start, occ_end, now
+            ):
+                return None
         if not self._mirror_attempt_allowed(record, now, attempt_fingerprint):
             return None
 

@@ -505,6 +505,13 @@ owners, without keeping a second engine. Every Calendar package Python file is l
   has, or may have, a provider copy (`schedule_delete`, `deadline_delete`,
   `calendar_delete_butler_event`) retires it (`delete_requested_at`, hidden, `retiring`) until the
   mirror has deleted the copy, then purges the row.
+- An unchanged mirrored task sends nothing, so the push alone cannot see an edit made on Google.
+  The mirror pass therefore reads the provider copy back (at most once per task per 10 minutes, and
+  not for occurrences that ended over a day ago) and compares its title, start and end with the
+  task. A move, a rename, a delete or a cancel is put back by the ordinary push, with one
+  `calendar_action_log` row of type `mirror_revert` per provider revision and one insight
+  candidate through the broker; a replayed pass adds neither, and a candidate the broker did not
+  take is retried. A copy that cannot be read is never a divergence.
 - `calendar_set_primary` writes the fleet-shared default-target key first (an error, with nothing
   changed, if it cannot) and every calendar butler re-reads that key when it resolves a tool call,
   so one change applies to all without a restart.

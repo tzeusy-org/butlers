@@ -952,8 +952,9 @@ class ProjectionMixin:
         # mirrors onto the Butlers calendar. Both are persisted here regardless
         # of the butler_generated flag, and the metadata records butler_generated
         # and butler_name for UI differentiation. For pushed internal items the
-        # local rows stay authoritative: the next push overwrites any edit made
-        # on Google, and a later sync converges the projection.
+        # local rows stay authoritative: the mirror pass notices an edit made on
+        # Google (mirror_drift), receipts it and puts the task's terms back, and a
+        # later sync converges the projection.
 
         for event in updated_events:
             status_value = (
