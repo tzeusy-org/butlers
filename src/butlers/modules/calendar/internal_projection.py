@@ -592,7 +592,9 @@ class InternalProjectionMixin:
                 occ_end=occ_end,
                 now=now,
                 # A retry of a failed push sends unread unless read first, whatever the throttle.
-                stored_view=stored_view or None,
+                # Terms are unchanged, so the copy should show them: with no readable view of the
+                # last push (a bare old fingerprint), compare with the current terms.
+                stored_view=stored_view if mirror_drift.readable_view(stored_view) else view,
                 before_push=record.get("mirror_state") == "failed",
             )
             if revert is None and record.get("mirror_state") == "mirrored":

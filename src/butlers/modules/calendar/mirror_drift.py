@@ -112,6 +112,17 @@ def view_snapshot(title: str, start: datetime, end: datetime) -> str:
     return json.dumps([title.strip(), _iso(start), _iso(end)], separators=(",", ":"))
 
 
+def readable_view(stored_view: str | None) -> bool:
+    """Whether a stored view can be compared (a bare or older fingerprint carries none)."""
+    try:
+        title, start, end = json.loads(stored_view or "")
+        datetime.fromisoformat(start)
+        datetime.fromisoformat(end)
+        return isinstance(title, str)
+    except (ValueError, TypeError):
+        return False
+
+
 def find_edit(remote: CalendarEvent | None, *, stored_view: str | None) -> dict[str, Any] | None:
     """An edit on Google relative to what the last landed push sent, before the next push.
 
@@ -205,14 +216,21 @@ def _line(payload: dict[str, Any], zone: Any = UTC) -> str:
         return (
             f"{title} was moved on Google. I followed your change: now {start:%a %d %b %H:%M %Z}."
         )
+    schedule_note = (
+        " A task's schedule owns its time; change the schedule to move it."
+        if payload.get("kind") == "task"
+        else ""
+    )
     if "deleted" in reasons:
-        return f"{title} was deleted on Google. I put it back."
+        return f"{title} was deleted on Google. I put it back.{schedule_note}"
+    if "edited" in reasons:  # receipts written by an earlier version
+        return f"{title} was changed on Google. I put it back."
     start = _seconds(datetime.fromisoformat(payload["start"])).astimezone(zone)
     if "moved" in reasons:
-        line = f"{title} was moved on Google. I put it back at {start:%a %d %b %H:%M %Z}."
-        if payload.get("kind") == "task":
-            line += " A task's schedule owns its time; change the schedule to move it."
-        return line
+        return (
+            f"{title} was moved on Google. I put it back at {start:%a %d %b %H:%M %Z}."
+            f"{schedule_note}"
+        )
     return f"{title} was renamed on Google. I put the name back."
 
 

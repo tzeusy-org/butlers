@@ -1288,3 +1288,31 @@ async def test_a_crash_after_the_row_write_leaves_neither_half_and_the_next_pass
         await db_pool.fetchval("SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id)
         == moved
     )
+
+
+async def test_a_reminder_move_is_caught_with_a_fingerprint_but_no_stored_view(
+    db_pool, monkeypatch
+):
+    from butlers.modules.calendar import mirror_drift
+
+    async def _broker(pool, receipt_id, payload, origin, now):
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _broker)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, starts_at = await _mirrored_reminder(db_pool, provider)
+    await db_pool.execute(
+        "UPDATE calendar_events SET metadata = metadata - 'mirror_view' WHERE id = $1", reminder_id
+    )
+    provider.events[event_id] = provider.events[event_id].model_copy(
+        update={
+            "start_at": starts_at + timedelta(hours=3),
+            "end_at": starts_at + timedelta(hours=4),
+        }
+    )
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert provider.events[event_id].start_at == starts_at
+    assert await _receipt_statuses(db_pool) == ["applied"]
