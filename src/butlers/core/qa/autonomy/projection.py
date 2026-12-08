@@ -33,8 +33,16 @@ L3_TO_L4_VERIFIED_MIN: Final[int] = 10
 POST_MERGE_WATCH_DAYS: Final[int] = 7
 
 _RECENT_OUTCOME_TYPES: Final[frozenset[str]] = frozenset(
-    {"proposal_adopted", "pr_merged", "owner_rejected"}
+    {"proposal_adopted", "pr_merged", "owner_rejected", "rollback_recommended"}
 )
+_RECENT_BAD_OUTCOME_TYPES: Final[frozenset[str]] = frozenset(
+    {"owner_rejected", "rollback_recommended"}
+)
+_EPOCH_RESET_EVENT_TYPES: Final[frozenset[str]] = frozenset({"demoted", "restore_reset"})
+_EVENT_TIE_ORDER: Final[dict[str, int]] = {
+    "demoted": 90,
+    "restore_reset": 90,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,8 +105,21 @@ def compute_track_record(
     *,
     watch_window_days: int = POST_MERGE_WATCH_DAYS,
 ) -> ClassTrackRecord:
-    """Pure idempotent projection from immutable *events* (excludes ``legacy_unverified``)."""
-    ordered = sorted(events, key=lambda e: (e.occurred_at, e.event_type, e.idempotency_key))
+    """Pure idempotent projection from immutable *events* (excludes ``legacy_unverified``).
+
+    Promotion-eligibility counters reset at each ``demoted`` or ``restore_reset`` boundary
+    so a demoted class cannot immediately re-suggest promotion from stale pre-demotion
+    credits and can re-earn L4 after a clean post-demotion streak.
+    """
+    ordered = sorted(
+        events,
+        key=lambda e: (
+            e.occurred_at,
+            _EVENT_TIE_ORDER.get(e.event_type, 50),
+            e.event_type,
+            e.idempotency_key,
+        ),
+    )
 
     adopted = 0
     merged = 0
@@ -115,12 +136,30 @@ def compute_track_record(
     low_radius_units: set[str] = set()
     recovered_units: set[str] = set()
     bad_units: set[str] = set()
+    recent_epoch_outcomes: list[AutonomyEventRecord] = []
 
     for ev in ordered:
         et = ev.event_type
         if et == "legacy_unverified":
             legacy_unverified += 1
             continue
+        if et in _EPOCH_RESET_EVENT_TYPES:
+            adopted = 0
+            merged = 0
+            red_green = 0
+            unproven_fix = 0
+            regressed = 0
+            reverted = 0
+            rejected = 0
+            merged_units.clear()
+            red_green_units.clear()
+            low_radius_units.clear()
+            recovered_units.clear()
+            bad_units.clear()
+            recent_epoch_outcomes.clear()
+            continue
+        if et in _RECENT_OUTCOME_TYPES:
+            recent_epoch_outcomes.append(ev)
         if et == "proposal_adopted":
             adopted += 1
         elif et == "pr_merged":
@@ -151,6 +190,9 @@ def compute_track_record(
                 ev.occurred_at - merge_ev.occurred_at <= timedelta(days=watch_window_days)
             ):
                 bad_units.add(ukey)
+        elif et == "rollback_recommended":
+            regressed += 1
+            bad_units.add(_unit_key(ev))
         elif et == "commit_reverted":
             reverted += 1
             bad_units.add(_unit_key(ev))
@@ -171,10 +213,10 @@ def compute_track_record(
         and ukey not in bad_units
     )
 
-    recent_outcomes = [ev for ev in ordered if ev.event_type in _RECENT_OUTCOME_TYPES][
-        -L2_TO_L3_RECENT_WINDOW:
-    ]
-    recent_rejections = sum(1 for ev in recent_outcomes if ev.event_type == "owner_rejected")
+    recent_outcomes = recent_epoch_outcomes[-L2_TO_L3_RECENT_WINDOW:]
+    recent_rejections = sum(
+        1 for ev in recent_outcomes if ev.event_type in _RECENT_BAD_OUTCOME_TYPES
+    )
 
     return ClassTrackRecord(
         class_key=class_key,

@@ -7,12 +7,14 @@ from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import asyncpg
 import httpx
 import pytest
 
 from butlers.api.db import DatabaseManager
 from butlers.api.deps import get_db
 from butlers.api.routers.qa import (
+    QaPublicationStatus,
     _get_autonomy_step_up_verifier,
     _get_staffer_info_fn,
 )
@@ -150,7 +152,7 @@ async def test_autonomy_classes_endpoint_reports_class_rungs_and_causes() -> Non
     with (
         patch(
             "butlers.api.routers.qa._build_publication_status",
-            new=AsyncMock(return_value=MagicMock(status="active")),
+            new=AsyncMock(return_value=MagicMock(state="active")),
         ),
         patch("butlers.api.routers.qa.list_autonomy_classes", new=AsyncMock(return_value=[rec])),
         patch("butlers.api.routers.qa.count_recent_demoted_classes", new=AsyncMock(return_value=0)),
@@ -160,10 +162,37 @@ async def test_autonomy_classes_endpoint_reports_class_rungs_and_causes() -> Non
 
     assert resp.status_code == 200
     body = resp.json()["data"]
+    assert body["capability_rung"] == 3
     assert body["status"] == "degraded"
     assert body["cause"] == "class_breaker_open:timeout"
     assert body["classes"][0]["breaker_open"] is True
     assert body["classes"][0]["cause"] == "class_breaker_open:timeout"
+
+
+async def test_summary_db_failure_fails_closed_instead_of_impersonating_healthy() -> None:
+    """Non-UndefinedTableError DB failures in autonomy summary never report healthy."""
+    from tests.api.test_api_qa import _build_summary_app, _make_patrol_row
+
+    app, _ = _build_summary_app(last_patrol=_make_patrol_row(status="clean"))
+    with (
+        patch("butlers.api.routers.qa.active_loop_conditions", new=AsyncMock(return_value=[])),
+        patch(
+            "butlers.api.routers.qa._build_publication_status",
+            new=AsyncMock(return_value=QaPublicationStatus(enabled=True, state="active")),
+        ),
+        patch(
+            "butlers.api.routers.qa.list_autonomy_classes",
+            new=AsyncMock(side_effect=asyncpg.PostgresError("connection reset")),
+        ),
+    ):
+        resp = await _call(app, "get", "/api/qa/summary")
+
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["staffer_status"] != "healthy"
+    assert data["staffer_status"] == "degraded"
+    assert data["autonomy"]["status"] == "unknown"
+    assert data["autonomy"]["cause"] == "autonomy_store_unavailable"
 
 
 async def test_promote_endpoint_enforces_step_up_conflicts_and_replay() -> None:
@@ -239,10 +268,10 @@ async def test_promote_endpoint_enforces_step_up_conflicts_and_replay() -> None:
                 version=2,
                 replayed=True,
                 evidence_digest="f" * 64,
-                step_up_receipt={"issuer": "owner_step_up"},
+                step_up_receipt={"issuer": "owner_step_up", "actor": "owner:test"},
             )
         ),
-    ):
+    ) as mock_promote:
         resp_ok = await _call(
             app,
             "post",
@@ -255,6 +284,8 @@ async def test_promote_endpoint_enforces_step_up_conflicts_and_replay() -> None:
             },
         )
     assert resp_ok.status_code == 200
+    assert mock_promote.await_args is not None
+    assert mock_promote.await_args.kwargs["actor"]
     assert resp_ok.json()["data"] == {
         "class_key": "log_scanner:ValueError:butlers.core.qa",
         "previous_rung": 2,
@@ -263,3 +294,78 @@ async def test_promote_endpoint_enforces_step_up_conflicts_and_replay() -> None:
         "replayed": True,
         "evidence_digest": "f" * 64,
     }
+
+
+async def test_promote_endpoint_requires_owner_auth_and_live_dashboard_session() -> None:
+    """Unauthenticated callers and missing live dashboard sessions are rejected with 403."""
+    app, _ = _mock_db_app()
+
+    # 1. Missing authenticated principal -> 403.
+    with patch(
+        "butlers.api.routers.qa.authenticated_principal",
+        side_effect=PermissionError("unauthenticated"),
+    ):
+        resp_unauth = await _call(
+            app,
+            "post",
+            "/api/qa/autonomy/promote",
+            json={
+                "class_key": "log_scanner:ValueError:butlers.core.qa",
+                "to_rung": 3,
+                "expected_version": 1,
+            },
+        )
+    assert resp_unauth.status_code == 403
+
+    # 2. Live path (no injected verifier) without verified_dashboard_session -> 403.
+    resp_no_session = await _call(
+        app,
+        "post",
+        "/api/qa/autonomy/promote",
+        json={
+            "class_key": "log_scanner:ValueError:butlers.core.qa",
+            "to_rung": 3,
+            "expected_version": 1,
+            "step_up_nonce": "body-supplied-nonce-should-never-bypass-live-auth",
+        },
+    )
+    assert resp_no_session.status_code == 403
+    assert resp_no_session.json()["detail"]["error"] == "owner_dashboard_session_required"
+
+    # 3. Live path with verified dashboard session ignores body.step_up_nonce and passes actor.
+    with (
+        patch(
+            "butlers.api.routers.qa.verified_dashboard_session",
+            MagicMock(get=MagicMock(return_value="a" * 64)),
+        ),
+        patch(
+            "butlers.api.routers.qa.promote_class",
+            new=AsyncMock(
+                return_value=PromotionOutcome(
+                    class_key="log_scanner:ValueError:butlers.core.qa",
+                    previous_rung=AutonomyRung.L2,
+                    current_rung=AutonomyRung.L3,
+                    version=2,
+                    replayed=False,
+                    evidence_digest="f" * 64,
+                    step_up_receipt={"issuer": "dashboard_stepup", "actor": "owner"},
+                )
+            ),
+        ) as mock_live_promote,
+    ):
+        resp_live = await _call(
+            app,
+            "post",
+            "/api/qa/autonomy/promote",
+            json={
+                "class_key": "log_scanner:ValueError:butlers.core.qa",
+                "to_rung": 3,
+                "expected_version": 1,
+                "step_up_nonce": "attacker-body-nonce-ignored-on-live-path",
+            },
+        )
+
+    assert resp_live.status_code == 200
+    assert mock_live_promote.await_args is not None
+    assert mock_live_promote.await_args.kwargs["step_up_nonce"] is None
+    assert mock_live_promote.await_args.kwargs["actor"]

@@ -73,6 +73,7 @@ from butlers.api.models import (
 )
 from butlers.api.pagination import Page, decode_cursor, encode_cursor
 from butlers.config import ConfigError, load_config
+from butlers.core.dashboard_stepup import verified_dashboard_session
 from butlers.core.failover_classifier import is_provider_auth_marker
 from butlers.core.healing.constants import (
     CIRCUIT_BREAKER_FAILURE_STATUSES,
@@ -858,11 +859,18 @@ class QaAutonomyPromoteRequest(BaseModel):
     class_key: str = Field(..., min_length=1)
     to_rung: int = Field(..., ge=1, le=6)
     expected_version: int = Field(..., ge=1)
+    suggestion_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Optional UUID of the pending promotion suggestion bound to the D13 step-up "
+            "ceremony target."
+        ),
+    )
     step_up_nonce: str | None = Field(
         default=None,
         description=(
-            "D13 owner step-up nonce bound to (class_key, to_rung, expected_version). "
-            "May also be supplied via the X-Dashboard-Step-Up request header."
+            "D13 step-up nonce for injected HMAC verifiers; on the default live dashboard "
+            "path the proof is read exclusively from the verified X-Dashboard-Step-Up header."
         ),
     )
 
@@ -2020,6 +2028,7 @@ async def _fetch_autonomy_summary(
     target_rung: AutonomyRung = DEFAULT_TARGET_RUNG,
 ) -> QaAutonomySummary | None:
     """Build the per-failure-class trust-ladder summary from ``public.qa_autonomy_*``."""
+    capability_rung = AutonomyRung.L3 if publication_active else AutonomyRung.L2
     try:
         classes = await list_autonomy_classes(pool)
         recent_demotions = await count_recent_demoted_classes(
@@ -2028,18 +2037,24 @@ async def _fetch_autonomy_summary(
         pending_suggestions = await list_pending_suggestions(pool)
     except asyncpg.UndefinedTableError:
         return None
-    except asyncpg.PostgresError:
-        logger.warning("QA autonomy summary query failed (non-fatal)", exc_info=True)
-        return None
     except Exception:
-        return None
+        logger.warning("QA autonomy summary query failed (failing closed)", exc_info=True)
+        return QaAutonomySummary(
+            status="unknown",
+            cause="autonomy_store_unavailable",
+            capability_rung=int(capability_rung),
+            capability_rung_label=capability_rung.label,
+            target_rung=int(target_rung),
+            fleet_capped=False,
+            fleet_cap_rung=int(AutonomyRung.L6),
+            classes=[],
+        )
 
     pending_by_class: dict[str, int] = {}
     for suggestion in pending_suggestions:
         if suggestion.class_key not in pending_by_class:
             pending_by_class[suggestion.class_key] = int(suggestion.to_rung)
 
-    capability_rung = AutonomyRung.L3 if publication_active else AutonomyRung.L2
     fleet_capped = recent_demotions >= FLEET_DEMOTION_CLASS_THRESHOLD
     fleet_cap_rung = AutonomyRung.L2 if fleet_capped else AutonomyRung.L6
 
@@ -4959,7 +4974,21 @@ async def promote_qa_autonomy_class(
     db: Db,
     step_up_verifier: StepUpNonceVerifier | None = Depends(_get_autonomy_step_up_verifier),
 ) -> ApiResponse[QaAutonomyPromoteResponse]:
-    """Promote a failure class to a higher rung after D13 owner step-up verification."""
+    """Promote a failure class to a higher rung after owner auth and D13 step-up verification."""
+    try:
+        actor = authenticated_principal()
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    if step_up_verifier is None and verified_dashboard_session.get() is None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "owner_dashboard_session_required",
+                "open_dashboard": "/settings",
+            },
+        )
+
     pool = _shared_pool(db)
     try:
         outcome = await promote_class(
@@ -4967,13 +4996,20 @@ async def promote_qa_autonomy_class(
             class_key=body.class_key,
             to_rung=AutonomyRung(body.to_rung),
             expected_version=body.expected_version,
-            step_up_nonce=body.step_up_nonce,
+            step_up_nonce=body.step_up_nonce if step_up_verifier is not None else None,
             step_up_verifier=step_up_verifier,
+            suggestion_id=body.suggestion_id,
+            actor=actor,
         )
     except StepUpVerificationError as exc:
-        if exc.code in {"step_up_required", "step_up_invalid", "step_up_nonce_reused"}:
+        if exc.code in {
+            "step_up_required",
+            "step_up_invalid",
+            "step_up_unavailable",
+            "step_up_finish_refused",
+        }:
             raise HTTPException(status_code=403, detail={"error": exc.code}) from exc
-        if exc.code == "version_conflict":
+        if exc.code in {"version_conflict", "step_up_nonce_reused"}:
             raise HTTPException(status_code=409, detail={"error": exc.code}) from exc
         if exc.code == "unknown_class":
             raise HTTPException(status_code=404, detail={"error": exc.code}) from exc

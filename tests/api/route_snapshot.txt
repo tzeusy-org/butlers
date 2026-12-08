@@ -624,7 +624,7 @@ OP POST /api/owner-policy/terms/{term_id}/loosen a97524d5ed92
 OP POST /api/owner-policy/terms/{term_id}/tighten c79d9a805a95
 OP POST /api/projections 58c43352cca6
 OP POST /api/projections/{projection_id}/rotate 3a12d90d65bb
-OP POST /api/qa/autonomy/promote 327f174fe583
+OP POST /api/qa/autonomy/promote 2bf2a8261e13
 OP POST /api/qa/circuit-breaker/reset 570b282a22db
 OP POST /api/qa/dev/synthetic-findings 7c3867151090
 OP POST /api/qa/force-patrol e061d785d64e
@@ -2502,7 +2502,7 @@ SCHEMA QaActiveBreakdown d40c17eb9585
 SCHEMA QaActiveDismissal 3ff14391ba8c
 SCHEMA QaAllTimeStats 8289d813f2fd
 SCHEMA QaAutonomyClassSummary a12776a2edb7
-SCHEMA QaAutonomyPromoteRequest 12d94bcbc9d2
+SCHEMA QaAutonomyPromoteRequest 742b9345b8a3
 SCHEMA QaAutonomyPromoteResponse e590dcebb2ad
 SCHEMA QaAutonomySummary f461f0d6b7ca
 SCHEMA QaCaseDossier daa5df2fa4e5

@@ -105,6 +105,9 @@ from butlers.core.qa.autonomy import (
     demote_class,
     ensure_autonomy_class,
     evaluate_class_admission,
+    record_capability_gap,
+    record_execution_failure,
+    record_execution_success,
 )
 from butlers.core.qa.breaker_state import EXTRA_ROWS_FOR_BACKOFF, derive_breaker_state
 from butlers.core.qa.diff import parse_unified_diff
@@ -1537,6 +1540,51 @@ async def _label_containment(pool: asyncpg.Pool, attempt_id: uuid.UUID, containm
         logger.warning("QA containment label not recorded for attempt=%s", attempt_id)
 
 
+async def _record_autonomy_outcome(
+    pool: asyncpg.Pool,
+    config: QaDispatchConfig,
+    finding: QaFinding,
+    *,
+    attempt_id: uuid.UUID,
+    kind: str,
+    cause: str | None = None,
+) -> None:
+    """Record per-class execution/capability outcome when ``use_autonomy_ladder`` is enabled."""
+    if not config.use_autonomy_ladder:
+        return
+    try:
+        class_key = build_failure_class_key(
+            finding.source_type,
+            finding.exception_type,
+            finding.call_site,
+        )
+        if kind == "success":
+            await record_execution_success(pool, class_key)
+        elif kind == "capability_gap":
+            await record_capability_gap(
+                pool,
+                class_key,
+                cause=cause or "capability_gap",
+                attempt_id=attempt_id,
+                idempotency_key=f"capgap:{attempt_id}",
+            )
+        else:
+            await record_execution_failure(
+                pool,
+                class_key,
+                cause=cause or "execution_failure",
+                attempt_id=attempt_id,
+                idempotency_key=f"execfail:{attempt_id}",
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "QA autonomy outcome record failed (non-fatal, attempt=%s, kind=%s): %s",
+            attempt_id,
+            kind,
+            exc,
+        )
+
+
 async def _run_investigation_session(
     pool: asyncpg.Pool,
     repo_root: Path,
@@ -1552,6 +1600,7 @@ async def _run_investigation_session(
     git_author_email: str | None = None,
     metrics: ButlerMetrics | None = None,
     base_sha: str | None = None,
+    effective_rung: AutonomyRung | None = None,
 ) -> None:
     """Run the QA investigation agent and record its terminal outcome.
 
@@ -1746,6 +1795,14 @@ async def _run_investigation_session(
                 status="failed",
                 error_detail=error_detail,
             )
+            await _record_autonomy_outcome(
+                pool,
+                config,
+                finding,
+                attempt_id=attempt_id,
+                kind="capability_gap" if no_model_available else "execution_failure",
+                cause="no_model_available" if no_model_available else "agent_failure",
+            )
             await _persist_notes_and_remove_worktree(
                 pool,
                 attempt_id,
@@ -1786,6 +1843,9 @@ async def _run_investigation_session(
                 attempt_id=attempt_id,
                 status="unfixable",
                 error_detail="Investigation agent determined this error is not a code bug",
+            )
+            await _record_autonomy_outcome(
+                pool, config, finding, attempt_id=attempt_id, kind="success"
             )
             await _persist_notes_and_remove_worktree(
                 pool,
@@ -1842,6 +1902,9 @@ async def _run_investigation_session(
                 status="unfixable",
                 error_detail="no_op_branch: investigation agent produced no code changes",
             )
+            await _record_autonomy_outcome(
+                pool, config, finding, attempt_id=attempt_id, kind="success"
+            )
             await _persist_notes_and_remove_worktree(
                 pool,
                 attempt_id,
@@ -1895,6 +1958,9 @@ async def _run_investigation_session(
                 "failed",
                 error_detail=_diagnosis_unsupported_detail(unsupported_reason),
                 healing_session_id=investigation_session_id,
+            )
+            await _record_autonomy_outcome(
+                pool, config, finding, attempt_id=attempt_id, kind="success"
             )
             await _persist_notes_and_remove_worktree(
                 pool,
@@ -1989,6 +2055,9 @@ async def _run_investigation_session(
                 status="failed",
                 error_detail=unverified_detail,
             )
+            await _record_autonomy_outcome(
+                pool, config, finding, attempt_id=attempt_id, kind="success"
+            )
             await _persist_notes_and_remove_worktree(
                 pool,
                 attempt_id,
@@ -2002,7 +2071,13 @@ async def _run_investigation_session(
             )
             return
 
-        if config.publisher is not None:
+        allow_publish = config.publisher is not None and (
+            not config.use_autonomy_ladder
+            or effective_rung is None
+            or effective_rung >= AutonomyRung.L3
+        )
+        if allow_publish:
+            assert config.publisher is not None
             publication = await publish_investigation(
                 config.publisher,
                 repo_root=seal_root,
@@ -2028,6 +2103,28 @@ async def _run_investigation_session(
                 metrics=metrics,
                 elapsed_ms=(_time.monotonic() - _phase_start) * 1000,
             )
+            if publication.status is PublicationStatus.PUBLISHED:
+                await _record_autonomy_outcome(
+                    pool, config, finding, attempt_id=attempt_id, kind="success"
+                )
+            elif publication.status is PublicationStatus.REFUSED:
+                await _record_autonomy_outcome(
+                    pool,
+                    config,
+                    finding,
+                    attempt_id=attempt_id,
+                    kind="capability_gap",
+                    cause=f"publication_refused:{publication.category}",
+                )
+            else:
+                await _record_autonomy_outcome(
+                    pool,
+                    config,
+                    finding,
+                    attempt_id=attempt_id,
+                    kind="execution_failure",
+                    cause=f"publication_{publication.status.value}:{publication.category}",
+                )
             # Teardown is safe only once the publisher reached egress: a push or PR creation
             # that fails or ends ambiguous left the sealed export retained outside agent
             # control (core_294).  A refusal before retention (anonymization, whitelist)
@@ -2046,9 +2143,10 @@ async def _run_investigation_session(
             )
             return
 
-        # No publisher: keep the work as an unpublished proposal (bu-ejow5p.2).  Sealing and
-        # retention need no credential and no egress.  A validator refusal is recorded as the
-        # publisher records it; an unretainable export falls through to the fail-closed path.
+        # No publisher OR autonomy effective_rung < L3: keep the work as an unpublished
+        # proposal (bu-ejow5p.2 / bu-ejow5p.15). Sealing and retention need no credential
+        # and no egress. A validator refusal is recorded as the publisher records it; an
+        # unretainable export falls through to the fail-closed path.
         identity = (
             GitIdentity(git_author_name.strip(), git_author_email.strip())
             if git_author_name and git_author_email
@@ -2078,12 +2176,31 @@ async def _run_investigation_session(
                     await update_phase_session_status(pool, phase_session_id, "completed")
                 except Exception as _pss_exc:  # noqa: BLE001
                     logger.debug("Failed to mark phase session completed: %s", _pss_exc)
+            capped_by_ladder = (
+                config.use_autonomy_ladder
+                and config.publisher is not None
+                and effective_rung is not None
+                and effective_rung < AutonomyRung.L3
+            )
+            retained_detail = (
+                f"{_PUBLICATION_UNAVAILABLE_DETAIL} (autonomy_rung={effective_rung.label})"
+                if capped_by_ladder and effective_rung is not None
+                else _PUBLICATION_UNAVAILABLE_DETAIL
+            )
             await update_attempt_status(
                 pool,
                 attempt_id,
                 "failed",
-                error_detail=_PUBLICATION_UNAVAILABLE_DETAIL,
+                error_detail=retained_detail,
                 healing_session_id=investigation_session_id,
+            )
+            await _record_autonomy_outcome(
+                pool,
+                config,
+                finding,
+                attempt_id=attempt_id,
+                kind="success" if capped_by_ladder else "capability_gap",
+                cause=None if capped_by_ladder else "publisher_unavailable",
             )
             await _persist_notes_and_remove_worktree(
                 pool,
@@ -2109,6 +2226,14 @@ async def _run_investigation_session(
                 phase_session_id=phase_session_id,
                 metrics=metrics,
                 elapsed_ms=(_time.monotonic() - _phase_start) * 1000,
+            )
+            await _record_autonomy_outcome(
+                pool,
+                config,
+                finding,
+                attempt_id=attempt_id,
+                kind="execution_failure",
+                cause=f"publication_{refusal.status.value}:{refusal.category}",
             )
             await _persist_notes_and_remove_worktree(
                 pool,
@@ -2162,6 +2287,14 @@ async def _run_investigation_session(
             status="failed",
             error_detail=unretained_detail,
         )
+        await _record_autonomy_outcome(
+            pool,
+            config,
+            finding,
+            attempt_id=attempt_id,
+            kind="execution_failure",
+            cause=f"unretained:{refusal.category}",
+        )
         await _persist_notes_and_remove_worktree(
             pool,
             attempt_id,
@@ -2201,6 +2334,9 @@ async def _run_investigation_session(
                 logger.debug("Failed to mark phase session timeout: %s", _pss_exc)
         if _HAS_OTEL and _inv_span is not None:
             _inv_span.set_status(trace.StatusCode.ERROR, "investigation cancelled (timeout)")
+        await _record_autonomy_outcome(
+            pool, config, finding, attempt_id=attempt_id, kind="execution_failure", cause="timeout"
+        )
         raise
 
     except Exception as exc:
@@ -2236,6 +2372,14 @@ async def _run_investigation_session(
             "failed",
             error_detail=f"{type(exc).__name__}: {exc}",
             healing_session_id=investigation_session_id,
+        )
+        await _record_autonomy_outcome(
+            pool,
+            config,
+            finding,
+            attempt_id=attempt_id,
+            kind="execution_failure",
+            cause=type(exc).__name__,
         )
         await _persist_notes_and_remove_worktree(
             pool,
@@ -3320,6 +3464,7 @@ async def dispatch_qa_investigation(
     git_author_email: str | None = None,
     task_registry: list[asyncio.Task[Any]] | None = None,
     metrics: ButlerMetrics | None = None,
+    effective_rung: AutonomyRung | None = None,
 ) -> QaDispatchResult:
     """Evaluate gates and, if all pass, spawn a QA investigation agent.
 
@@ -3403,6 +3548,33 @@ async def dispatch_qa_investigation(
         # ---------------------------------------------------------------
         # Gate 5: Severity gate
         # ---------------------------------------------------------------
+        if config.use_autonomy_ladder and effective_rung is None:
+            class_key = build_failure_class_key(
+                finding.source_type,
+                finding.exception_type,
+                finding.call_site,
+            )
+            ladder_decision = await evaluate_class_admission(
+                pool,
+                class_key,
+                publisher_available=(config.publisher is not None),
+            )
+            if ladder_decision.breaker_open:
+                return QaDispatchResult(
+                    accepted=False,
+                    fingerprint=fp,
+                    reason="class_circuit_breaker_tripped",
+                    gate="circuit_breaker",
+                )
+            if ladder_decision.effective_rung == AutonomyRung.L0:
+                return QaDispatchResult(
+                    accepted=False,
+                    fingerprint=fp,
+                    reason="class_observe_only",
+                    gate="circuit_breaker",
+                )
+            effective_rung = ladder_decision.effective_rung
+
         if finding.severity > config.severity_threshold:
             logger.debug(
                 "QA dispatch skipped: severity=%d > threshold=%d fingerprint=%s",
@@ -3831,6 +4003,7 @@ async def dispatch_qa_investigation(
                 git_author_email=git_author_email,
                 metrics=metrics,
                 base_sha=_base_ref,
+                effective_rung=effective_rung,
             ),
             name=f"qa-investigation-{attempt_id}",
         )
@@ -4108,6 +4281,7 @@ async def dispatch_novel_findings(
 
     for index, triaged in enumerate(novel_findings):
         probing = False
+        decision_effective_rung: AutonomyRung | None = None
         if config.use_autonomy_ladder:
             # Per-failure-class trust-ladder admission (bu-ejow5p.15): one open class
             # execution breaker holds only that class while unrelated classes continue.
@@ -4157,6 +4331,7 @@ async def dispatch_novel_findings(
                     )
                 )
                 continue
+            decision_effective_rung = decision.effective_rung
         else:
             # Legacy global breaker (also the rollback path when use_autonomy_ladder=False).
             halt_state = (
@@ -4221,6 +4396,9 @@ async def dispatch_novel_findings(
                 )
                 break
         try:
+            dispatch_kwargs: dict[str, Any] = {}
+            if config.use_autonomy_ladder:
+                dispatch_kwargs["effective_rung"] = decision_effective_rung
             result = await dispatch_qa_investigation(
                 pool=pool,
                 triaged_finding=triaged,
@@ -4233,6 +4411,7 @@ async def dispatch_novel_findings(
                 git_author_email=git_author_email,
                 task_registry=task_registry,
                 metrics=metrics,
+                **dispatch_kwargs,
             )
         finally:
             if probe_conn is not None:

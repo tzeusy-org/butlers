@@ -11007,7 +11007,7 @@ export interface paths {
         put?: never;
         /**
          * Promote Qa Autonomy Class
-         * @description Promote a failure class to a higher rung after D13 owner step-up verification.
+         * @description Promote a failure class to a higher rung after owner auth and D13 step-up verification.
          */
         post: operations["promote_qa_autonomy_class_api_qa_autonomy_promote_post"];
         delete?: never;
@@ -36053,9 +36053,14 @@ export interface components {
             expected_version: number;
             /**
              * Step Up Nonce
-             * @description D13 owner step-up nonce bound to (class_key, to_rung, expected_version). May also be supplied via the X-Dashboard-Step-Up request header.
+             * @description D13 step-up nonce for injected HMAC verifiers; on the default live dashboard path the proof is read exclusively from the verified X-Dashboard-Step-Up header.
              */
             step_up_nonce?: string | null;
+            /**
+             * Suggestion Id
+             * @description Optional UUID of the pending promotion suggestion bound to the D13 step-up ceremony target.
+             */
+            suggestion_id?: string | null;
             /** To Rung */
             to_rung: number;
         };

@@ -49,6 +49,10 @@ from butlers.core.qa.autonomy.projection import (
     recompute_class_projection,
     record_deployed_recovery,
 )
+from butlers.core.qa.autonomy.step_up import (
+    build_promotion_stepup_binding,
+    derive_promotion_target_id,
+)
 from butlers.core.qa.autonomy.store import (
     AutonomyClassRecord,
     AutonomyEventRecord,
@@ -91,11 +95,13 @@ __all__ = [
     "StepUpVerificationError",
     "append_autonomy_event",
     "build_failure_class_key",
+    "build_promotion_stepup_binding",
     "classify_export_paths",
     "compute_effective_rung",
     "compute_track_record",
     "count_recent_demoted_classes",
     "demote_class",
+    "derive_promotion_target_id",
     "ensure_autonomy_class",
     "evaluate_class_admission",
     "evaluate_promotion_eligibility",

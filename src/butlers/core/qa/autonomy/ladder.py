@@ -294,7 +294,7 @@ async def demote_class(
         elif current_rung > AutonomyRung.L2:
             new_rung = AutonomyRung.L2
         else:
-            new_rung = AutonomyRung.L1
+            new_rung = min(current_rung, AutonomyRung.L1)
 
         idem = idempotency_key or f"demote:{event_type}:{uuid.uuid4()}"
         _, inserted = await append_autonomy_event(

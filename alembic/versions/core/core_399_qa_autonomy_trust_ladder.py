@@ -195,6 +195,21 @@ _INDEXES = (
 )
 
 
+def _align_owner_sql(table: str) -> str:
+    return f"""
+    DO $$
+    DECLARE db_owner TEXT;
+    BEGIN
+        SELECT r.rolname INTO db_owner FROM pg_database AS d
+            JOIN pg_roles AS r ON r.oid = d.datdba WHERE d.datname = current_database();
+        IF db_owner IS NOT NULL AND db_owner <> current_user
+           AND pg_has_role(current_user, db_owner, 'MEMBER') THEN
+            EXECUTE format('ALTER TABLE {table} OWNER TO %I', db_owner);
+        END IF;
+    END $$
+    """
+
+
 def _converge_acl_sql(table: str, qa_privileges: str) -> str:
     return f"""
     DO $$
@@ -300,6 +315,8 @@ def upgrade() -> None:
     op.execute(_CREATE_EVENTS)
     for index_sql in _INDEXES:
         op.execute(index_sql)
+    for table in (_CLASSES, _SUGGESTIONS, _EVENTS):
+        op.execute(_align_owner_sql(table))
     op.execute(_converge_acl_sql(_CLASSES, "SELECT, INSERT, UPDATE"))
     op.execute(_converge_acl_sql(_SUGGESTIONS, "SELECT, INSERT, UPDATE"))
     op.execute(_converge_acl_sql(_EVENTS, "SELECT, INSERT"))
