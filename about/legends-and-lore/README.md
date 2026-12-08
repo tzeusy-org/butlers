@@ -2,6 +2,8 @@
 
 This directory contains the normative design contracts for the Butlers system. Each RFC defines a technical contract at the wire, protocol, or API level. Together they describe HOW the system works.
 
+Trigger: decisions that cross butlers or are hard to reverse (routing, approvals, identity, runtime) kept being re-decided in individual changes.
+
 ## Reading Order
 
 For a new reader, the recommended order follows data flow from startup through request handling:

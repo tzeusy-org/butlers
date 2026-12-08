@@ -3,6 +3,9 @@
 This directory answers **WHERE**: where components live, how they connect, what
 boundaries exist, and how the system is deployed.
 
+Trigger: agents and contributors kept misplacing components across core,
+modules, connectors and roster.
+
 **These pages are snapshots, not contracts.** Required behavior lives in
 `openspec/specs/`; inventories (butlers, modules, connectors, routes, ports)
 live in code and config, and these pages point at them rather than copying

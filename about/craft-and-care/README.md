@@ -8,6 +8,8 @@ default bar is adopted by reference from `/th-engineering` (engineering-bar
 subskill); see [engineering-bar.md](engineering-bar.md). These documents
 record the Butlers-specific standards and take precedence on conflict.
 
+Trigger: reviews kept re-arguing the same test, CI and verification questions.
+
 These documents are standards, not subsystem design docs. They do not replace
 the other pillars:
 
