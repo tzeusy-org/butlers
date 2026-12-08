@@ -33,8 +33,8 @@ a recurring generative audit of the Butlers ecosystem against
 Where the same idea recurs across runs, this ledger merges it into one entry
 and notes the lineage — a recurring idea is a stronger signal than a
 one-off, and its unpark condition usually tightens each time it resurfaces.
-Ideas that a later run's dossier confirms were absorbed into a *landed* move
-are marked **resolved** rather than carried forward.
+An idea that a later run's dossier confirms was absorbed into a *landed* move
+is removed from this ledger.
 
 ## How to read an entry
 
@@ -43,13 +43,6 @@ Each entry has:
 - **Why parked** — the stated reason it wasn't pursued this cycle.
 - **Unpark condition** — the concrete event that should trigger revisiting it.
 - **Source** — which dossier/date raised it (and re-raised it, if recurring).
-
----
-
-## Ecosystem: cross-butler collaboration
-
-(The delegation ask/answer ledger and domain-event subscriptions / fleet case
-files from 07-04 have since been built; see RFC 0032.)
 
 ---
 
@@ -108,8 +101,6 @@ measure against.
 ### Speculative reply drafting, wake-anchored delivery
 **Idea:** Two refinements to how insights reach the owner: pre-drafting
 likely replies, and timing delivery to when the owner is actually awake.
-(Per-category insight feedback, the third 07-04 idea, shipped as RFC 0011
-Amendment 7.)
 **Why parked:** both assume the attention ledger and decision-loop
 primitives exist first.
 **Unpark condition:** RFC 0021's decision loop and the attention ledger
@@ -396,12 +387,11 @@ a speculative refactor; let repeated pain be the trigger, per
 avoiding premature restructuring.
 **Source:** 07-10 Dropped #11.
 
-### Boundary reconciliations: insight-origin spoofability, cross-schema view mediation, switchboard-routing-into-src, approvals-gate-into-core
+### Boundary reconciliations: insight-origin spoofability, cross-schema view mediation, approvals-gate-into-core
 **Idea:** Fix the remaining architecture-boundary violations beyond the
 event-transport fix (07-10 move 13): RFC 0011's origin-spoofability gap,
 mediate the cross-schema memory→chronicler writes through a proper view
-(RFC 0010 pattern), move switchboard routing logic that leaked into `src/`
-back to its home, move the approvals gate into core.
+(RFC 0010 pattern), move the approvals gate into core.
 **Why parked:** deferred behind move 13's first arrow-fix; the
 `eng:boundaries` lens is deliberately graded "weak" to keep ranking pressure
 on this cluster in future cycles.
@@ -443,9 +433,9 @@ signal that the fleet can sustain metabolism work, at which point this
 cluster is the natural next governance investment.
 **Source:** 07-10 Dropped #14.
 
-### Spec-writing moves: switchboard classification fast-lane spec, runtime-api capability spec, discretion-honesty vocabulary deltas, core-notify `msg_context` amendment
+### Spec-writing moves: runtime-api capability spec, discretion-honesty vocabulary deltas, core-notify `msg_context` amendment
 **Idea:** Write the missing OpenSpec deltas for capabilities that shipped
-spec-less: the classification fast lane, the runtime API adapter,
+spec-less: the runtime API adapter,
 discretion-honesty vocabulary, and a `core-notify` amendment for
 `msg_context`.
 **Why parked:** deferred; explicitly routed to the doctrine-spec-code
@@ -454,14 +444,12 @@ reconciliation epic to mint as children rather than write ad hoc.
 reaches a triage pass and mints these as its children.
 **Source:** 07-10 Dropped #15.
 
-### Direction verticals: intervention ledger / days-autonomous gauge, proactivity-funnel telemetry, routing-accuracy live scoreboard
+### Direction verticals: intervention ledger / days-autonomous gauge, proactivity-funnel telemetry
 **Idea:** Instrument the vision's own unmeasurable success criteria: a
-gauge for consecutive days the fleet ran without owner intervention, funnel
-telemetry for the proactivity pipeline, and a live scoreboard for routing
-accuracy.
+gauge for consecutive days the fleet ran without owner intervention, and
+funnel telemetry for the proactivity pipeline.
 **Why parked:** deferred behind moves 1 (proactivity spine) and 7 (deploy
-spine). The former move8 product prerequisite was retired by owner decision
-bu-g2zuv2 = A.
+spine).
 **Unpark condition:** moves 1/7 (07-10 numbering) are shipped and stable
 in production, then instrument them, starting with
 the intervention/days-autonomous gauge since it's the vision's most-cited
@@ -765,10 +753,7 @@ decides the consent and location questions.
 ## Engineering owner-decision seed queue
 
 These are **decisions the owner has not yet made**; only an owner choice can
-unpark them. Review these through local `bd` or an owner session; the former
-product destination is retired by owner decision bu-g2zuv2 = A. (Delegation-ledger adopt-or-descope and `PRODUCT.md`
-adopt-or-delete are resolved: the ledger is built and wired, and `PRODUCT.md`
-no longer exists.)
+unpark them. Review these through local `bd` or an owner session.
 
 - **Dashboard memory-catalog search wiring** — the fleet-knowledge search
   consumer for `public.memory_catalog` (07-04 move 15's third slice) never
@@ -830,8 +815,7 @@ plus the doctrine decision on the parked automation rule engine in
 This ledger is a synthesis input for th-projects milestone-synthesis passes,
 not a live bead tracker — beads remain the source of truth for what's
 actively being worked. When a parked idea's unpark condition fires, open (or
-re-open) a bead referencing this file's entry, then delete or mark the entry
-resolved here so the ledger doesn't accumulate stale duplicates of live
-work. When a future JARVIS pursuit dossier adds a new "Dropped" section,
-fold its genuinely new ideas in here and note where it re-confirms or
-resolves an existing entry, following the same merge discipline used above.
+re-open) a bead referencing this file's entry, then delete the entry here so
+the ledger doesn't accumulate stale duplicates of live work. When a future JARVIS pursuit dossier adds a new "Dropped" section,
+fold its genuinely new ideas in here, note where it re-confirms an existing
+entry and delete any entry it resolves, following the same merge discipline used above.

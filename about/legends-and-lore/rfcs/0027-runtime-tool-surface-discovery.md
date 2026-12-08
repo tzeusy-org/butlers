@@ -569,9 +569,8 @@ architecture. Native features remain optional renderers of a shared plan.
 
 ### Wait indefinitely for a FastMCP request-aware pagination seam
 
-Rejected on 2026-08-31. The pinned release/source/search evidence in
-`reviews/0027/round-4-option-b.md` found no public commitment as of that date.
-A future public hook may be considered through a later amendment, but it is not
+Rejected. FastMCP's pinned release, source and public tracker carry no
+commitment to such a seam. A future public hook may be considered through a later amendment, but it is not
 the delivery critical path.
 
 ### Override private FastMCP handlers or rewrite MCP frames

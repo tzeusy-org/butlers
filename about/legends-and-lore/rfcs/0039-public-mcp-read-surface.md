@@ -2437,7 +2437,7 @@ accept query-string tokens.
 | P3 Gateway | Owner acts 4-8 below (1 is the chart's; 2 and 3 are done on dev); connect claude.ai, then ChatGPT | First real calls audited; each flag forced to 0 turns its Kuma monitor DOWN and the Telegram notification arrives; live NetworkPolicy check green |
 | P4 Finance and health tools | Same server, enabled on deploy (OD3), at full breadth (OD17): the finance and health manifest entries, the JSON-field materialization, `finance_records` and `health_records` | DLP false-positive rate reviewed after one week |
 | P5 Proposals | Inbox, importer job, typed approvals card, apply | An end-to-end proposal reaches `applied` and `owner_rejected` in dev |
-| P6 Successors | Taint and labels; the D19 card; the auto-approval decision | See [Dependencies](#dependencies-and-queueing) |
+| P6 Successors | Taint and labels; the D19 card; the auto-approval decision | Sequenced in the tracker, not here |
 
 **Target environment (OD18).** Every phase targets `dev` (`butlers-dev` and
 `postgres-dev`), the live system, and nothing else. Prod rollout is deferred
@@ -2535,44 +2535,6 @@ carries no normative text of its own.
     public server refuses with `projection_apply_pending` and the warning
     flag is down; after an invalidation it refuses with `projection_stale`
     (D16, D17).
-
-## Dependencies and queueing
-
-Per OD9, a blocks edge exists only where a real dependency exists.
-[Observed] No live bead duplicates this work (dedupe sweep of 2026-11-04,
-781 live beads).
-
-**Proceed now, with no RFC 0038 block:** the P0 ingress precondition (a
-security fix, which the freeze admits); this RFC and the amendment (the
-amendment blocks `bu-2ckast`; sequence it with `bu-6qaju2.1` and `bu-krc9su`
-so `security.md` changes once); the projection (P1, soft dependency on
-`bu-dss7he.6` for the grant manifest); the server and assertion (P2, related
-to `bu-cadcr1` only for the shared codec); finance and health (P4); and
-proposals on today's approvals path (P5, built on `/api/approvals/actions`;
-coordinate with `bu-dss7he.5`).
-
-**File now, blocked by:** "External-fact apply carries taint and the S1
-`external` principal labels; the manifest projects labels" (`bu-pkuny2`,
-`bu-dhloi1.6`); "Proposals card conforms to the D19 approvals dossier"
-(`bu-vvsfi8`); "Bounded auto-approval batch" (`bu-u5euwb.3`, `bu-u5s4w8`, and
-a new owner-decision bead that also offers the standing-rule alternative).
-
-**Related, no edge:** `bu-cadcr1` (merge churn only: do not widen the
-`pending_actions` origin CHECK); `bu-2c1g7v` (note that external-proposal
-approval uses the same `/api/approvals/actions` path); `bu-dhloi1.15` (the
-new workload needs an egress profile); `bu-viat6h.6` and `bu-kiuh8v`
-(NetworkPolicy union trap); `bu-pnqplh` (owner-only CNPG values precedent);
-`bu-viat6h.9`, `bu-mc01y5.7`, `bu-kqnum.17` (NOREPLICATION guards);
-`bu-h40h2b.7`, `bu-ys9hdx.3`/`.4` (graph and identity sources); `bu-dhloi1.9`
-(perception timeline, a possible later `timeline` source); `bu-3vm4xa`
-(health retention and erasure propagate by replication DELETE);
-`bu-s11n0s.7` (location retention for `trips`); `bu-6ail6p` (region-scope
-registry); `bu-jnhxc5` (key-custody pattern); `bu-u5euwb.28` (contrast: a
-model lane); `bu-jv1moa` (Dots programme note).
-
-**Do not block on:** M5 (`bu-6yqs2x`), M7 (`bu-4c7nvp.1`), the closure of
-the umbrella `bu-4c7nvp`, `bu-bda935`, `bu-krc9su` adoption, or
-`bu-atc3xi`.
 
 ## Alternatives considered
 
