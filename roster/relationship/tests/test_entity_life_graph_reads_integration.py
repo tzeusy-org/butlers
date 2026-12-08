@@ -1,5 +1,5 @@
 """Real-Postgres evidence for the entity life-graph reads
-(openspec/changes/entity-chronicles-and-commitment-doors, tasks 1.3 and 1.5).
+(openspec/specs/dashboard-relationship/spec.md, entity life-graph reads).
 
 test_entities_api.py pins the route contracts (source matrix, gates, degraded
 envelopes) against a mocked pool. This module proves the parts only real data

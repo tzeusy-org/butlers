@@ -369,7 +369,7 @@ candidates.
 ## Entity life-graph reads
 
 Two owner-only reads back the entity page's "what do I owe them, when did we last meet" doors
-(`openspec/changes/entity-chronicles-and-commitment-doors`). Both run `_assert_owner_role` (403
+(`openspec/specs/dashboard-relationship/spec.md`). Both run `_assert_owner_role` (403
 `owner_required`) and then `_assert_entity_exists` (404 `Entity not found`) before any source read,
 and neither writes, calls an LLM or notifies.
 

@@ -1626,7 +1626,7 @@ class ActivityBinsResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Entity commitments (entity-chronicles-and-commitment-doors)
+# Entity commitments (openspec/specs/dashboard-relationship)
 # ---------------------------------------------------------------------------
 
 
