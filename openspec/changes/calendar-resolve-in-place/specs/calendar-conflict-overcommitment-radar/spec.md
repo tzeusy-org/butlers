@@ -21,13 +21,14 @@ ConflictScanResponse {
 }
 
 ConflictIssue {
-  kind: "overlap" | "back_to_back" | "overloaded_day"
+  kind: "overlap" | "back_to_back" | "overloaded_day" | "outside_declared_hours"
   date: str                      # YYYY-MM-DD in display timezone
   summary: str                   # human-readable one-liner
   severity: "info" | "warning"
   events: ConflictEventRef[]     # events contributing to the issue
   options: ResolutionOption[]    # overlap issues only; see calendar-conflict-resolution
   issue_digest: str | null       # overlap issues only; binds a resolve to what was read
+  reasons: str[]                 # outside_declared_hours only (see Events Outside the Owner's Declared Hours Are Flagged); empty for every other kind
 }
 
 ConflictEventRef {
@@ -40,13 +41,18 @@ ConflictEventRef {
 }
 ```
 
-`proposal_ids` is removed: nothing produces the create-only proposals it referenced, and the
-resolution options replace the Fix card.
+A `ConflictIssue` carries no `proposal_ids` field: nothing produces the create-only proposals it
+referenced, and the resolution options take the place of the Fix card.
 
 #### Scenario: Overlap issues carry options and a digest
 
 - **WHEN** `GET /api/calendar/workspace/conflicts` is called for a window containing an overlap
 - **THEN** the overlap issue SHALL include `options` and an `issue_digest`, and no `proposal_ids`
+
+#### Scenario: Issues carry no proposal reference
+
+- **WHEN** `GET /api/calendar/workspace/conflicts` is called for a window containing an overlap
+- **THEN** the overlap `ConflictIssue` has no `proposal_ids` field
 
 #### Scenario: Response includes proposal_ids for pending proposals
 
