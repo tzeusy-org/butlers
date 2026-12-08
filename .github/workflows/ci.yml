@@ -5,6 +5,9 @@ on:
     branches:
       - main
   pull_request:
+    # Include `labeled` so self-healing PRs (where labels are applied after PR
+    # creation via POST /issues/{n}/labels) trigger `qa-red-green` and `alls-green`.
+    types: [opened, synchronize, reopened, labeled]
   # The merge queue (bu-r5mnn) runs this workflow against the exact tree it
   # is about to land; that run is the terminal broad gate. The concurrency
   # group below already keys on github.ref, which is unique per queue entry.

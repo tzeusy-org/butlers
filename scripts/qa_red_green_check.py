@@ -3,14 +3,18 @@
 
 For pull requests carrying the ``self-healing`` label, independently verifies
 that added or modified Python tests under ``tests/`` or ``roster/<butler>/tests/``
-fail against the merge base (with ONLY those test files overlaid, isolating all
-test infrastructure) and pass against the PR head.
+fail with a real runtime/assertion failure against the merge base (with ONLY
+those test files overlaid, isolating all test infrastructure) and pass with
+zero skips against the PR head.
 
 Exit codes:
 - 0: ``red_green_verified`` (``qualifies: true``) or ``neutral_no_tests``
      (``qualifies: false`` — no eligible test files were added or modified).
-- 1: ``unproven_fix`` (tests passed or collected zero failures at base),
-     ``head_failed`` (tests failed or passed zero cases at head),
+- 1: ``infra_touched`` (PR modifies test/CI/build infrastructure),
+     ``unproven_fix`` (tests passed or collected zero failures at base),
+     ``red_uncertain`` (base failed only via collection/import/syntax error or
+     missing/error JUnit evidence),
+     ``head_failed`` (tests failed, errored, skipped, or passed zero cases at head),
      ``unsafe_overlay`` (symlink/path-traversal/non-regular overlay),
      ``base_timeout`` / ``head_timeout``, or ``error``.
 """
@@ -30,7 +34,7 @@ import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Final
 
@@ -39,19 +43,61 @@ DEFAULT_TIMEOUT_SECONDS: Final[int] = 240
 _MAX_OUTPUT_TAIL_CHARS: Final[int] = 4000
 
 _REGULAR_GIT_MODES: Final[frozenset[str]] = frozenset({"100644", "100755"})
-_BLOCKED_ENV_PREFIXES: Final[tuple[str, ...]] = (
-    "BUTLERS_",
-    "DATABASE_",
-    "POSTGRES_",
-    "DB_",
-    "PG",
-    "GITHUB_",
-    "GH_",
-    "TELEGRAM_",
-    "GOOGLE_",
-    "OPENAI_",
-    "ANTHROPIC_",
-    "CLAUDE_",
+
+#: Explicit allowlist of safe environment variables passed to untrusted PR pytest runs.
+_ALLOWED_PYTEST_ENV_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "VIRTUAL_ENV",
+        "UV_PYTHON",
+        "TERM",
+        "NO_COLOR",
+        "CI",
+    }
+)
+
+#: Basenames representing test, build, or CI infrastructure (aligned with qa/verify/tree.py).
+_INFRA_BASENAMES: Final[frozenset[str]] = frozenset(
+    {
+        "conftest.py",
+        "sitecustomize.py",
+        "usercustomize.py",
+        "pyproject.toml",
+        "pytest.toml",
+        ".pytest.toml",
+        "pytest.ini",
+        ".pytest.ini",
+        "setup.cfg",
+        "tox.ini",
+        "ruff.toml",
+        ".ruff.toml",
+        ".coveragerc",
+        "makefile",
+        "uv.lock",
+    }
+)
+
+#: Directory prefixes representing CI or shared test infrastructure.
+_INFRA_PREFIXES: Final[tuple[str, ...]] = (
+    ".github/",
+    "src/butlers/testing/",
+    "scripts/",
+)
+
+#: Failure message prefixes indicating import/syntax collection issues rather than a reproducer.
+_UNCERTAIN_FAILURE_PREFIXES: Final[tuple[str, ...]] = (
+    "ImportError:",
+    "ModuleNotFoundError:",
+    "SyntaxError:",
+    "IndentationError:",
 )
 
 
@@ -62,6 +108,17 @@ class PytestSummary:
     failed: int = 0
     errors: int = 0
     skipped: int = 0
+    from_xml: bool = False
+    failure_messages: tuple[str, ...] = ()
+
+    def to_counts_dict(self) -> dict[str, int]:
+        return {
+            "tests": self.tests,
+            "passed": self.passed,
+            "failed": self.failed,
+            "errors": self.errors,
+            "skipped": self.skipped,
+        }
 
 
 @dataclass(frozen=True)
@@ -77,6 +134,7 @@ class RedGreenVerdict:
     base_summary: dict[str, int] | None
     head_summary: dict[str, int] | None
     reason: str
+    infra_files: list[str] = field(default_factory=list)
     base_output_tail: str = ""
     head_output_tail: str = ""
 
@@ -135,6 +193,29 @@ def is_eligible_test_file(path: str) -> bool:
     return basename.startswith("test_") or basename.endswith("_test.py")
 
 
+def is_infra_file(path: str) -> bool:
+    """Return True if *path* touches test, build, or CI infrastructure."""
+    normalized = path
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    normalized = normalized.lstrip("/")
+    if not normalized:
+        return False
+    lower = normalized.lower()
+    basename = PurePosixPath(lower).name
+    if basename in _INFRA_BASENAMES:
+        return True
+    if any(lower.startswith(prefix) for prefix in _INFRA_PREFIXES):
+        return True
+    parts = normalized.split("/")
+    in_tests = parts[0] == "tests" or (
+        len(parts) >= 3 and parts[0] == "roster" and parts[2] == "tests"
+    )
+    if in_tests and not is_eligible_test_file(normalized):
+        return True
+    return False
+
+
 def _parse_name_status_z(raw: bytes) -> list[tuple[str, str]]:
     if not raw:
         return []
@@ -156,7 +237,9 @@ def _extract_archive_safely(tar_bytes: bytes, dest_dir: Path) -> None:
     dest_resolved = dest_dir.resolve()
     with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as archive:
         for member in archive.getmembers():
-            name = member.name.lstrip("./") if member.name.startswith("./") else member.name
+            name = member.name
+            while name.startswith("./"):
+                name = name[2:]
             if not name or name == "pax_global_header":
                 continue
             if not _is_safe_rel_posix(name):
@@ -261,15 +344,13 @@ def _overlay_test_files(
 
 
 def _build_pytest_env(tree_dir: Path) -> dict[str, str]:
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.upper().startswith(_BLOCKED_ENV_PREFIXES)
-    }
+    """Construct a minimal allowlisted environment for executing PR tests."""
+    env = {key: value for key, value in os.environ.items() if key in _ALLOWED_PYTEST_ENV_KEYS}
     src_dir = tree_dir / "src"
     pythonpath_entries = [str(src_dir), str(tree_dir)] if src_dir.is_dir() else [str(tree_dir)]
     env["PYTHONPATH"] = os.pathsep.join(pythonpath_entries)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONNOUSERSITE"] = "1"
     return env
 
 
@@ -286,19 +367,47 @@ def _should_disable_xdist(tree_dir: Path, pytest_bin: str | None) -> bool:
 
 def _parse_junit_summary(junit_path: Path) -> PytestSummary:
     if not junit_path.is_file():
-        return PytestSummary()
+        return PytestSummary(from_xml=False)
     try:
         root = ET.parse(junit_path).getroot()
-    except ET.ParseError:
-        return PytestSummary()
+    except (ET.ParseError, OSError):
+        return PytestSummary(from_xml=False)
 
     suites = [root] if root.tag == "testsuite" else list(root.findall("testsuite"))
-    tests = sum(int(suite.attrib.get("tests", 0)) for suite in suites)
-    failed = sum(int(suite.attrib.get("failures", 0)) for suite in suites)
-    errors = sum(int(suite.attrib.get("errors", 0)) for suite in suites)
-    skipped = sum(int(suite.attrib.get("skipped", 0)) for suite in suites)
+    tests = 0
+    failed = 0
+    errors = 0
+    skipped = 0
+    failure_messages: list[str] = []
+    for suite in suites:
+        tests += int(suite.attrib.get("tests", 0))
+        failed += int(suite.attrib.get("failures", 0))
+        errors += int(suite.attrib.get("errors", 0))
+        skipped += int(suite.attrib.get("skipped", 0))
+        for tc in suite.findall("testcase"):
+            for fail_el in tc.findall("failure"):
+                msg = fail_el.attrib.get("message", "")
+                if not msg and fail_el.text:
+                    msg = fail_el.text.strip().splitlines()[0]
+                failure_messages.append(msg)
     passed = max(0, tests - failed - errors - skipped)
-    return PytestSummary(tests=tests, passed=passed, failed=failed, errors=errors, skipped=skipped)
+    return PytestSummary(
+        tests=tests,
+        passed=passed,
+        failed=failed,
+        errors=errors,
+        skipped=skipped,
+        from_xml=True,
+        failure_messages=tuple(failure_messages),
+    )
+
+
+def _all_failures_uncertain(summary: PytestSummary) -> bool:
+    if not summary.failure_messages:
+        return False
+    return all(
+        msg.lstrip().startswith(_UNCERTAIN_FAILURE_PREFIXES) for msg in summary.failure_messages
+    )
 
 
 def _tail(raw: str, strip_dirs: Sequence[Path]) -> str:
@@ -423,6 +532,31 @@ def run_red_green_check(
         )
 
     changed = _parse_name_status_z(diff_proc.stdout)
+
+    # Reject any PR that modifies test, build, or CI infrastructure (fail closed).
+    infra_files = sorted({path for _status, path in changed if is_infra_file(path)})
+    if infra_files:
+        return (
+            RedGreenVerdict(
+                schema_version=SCHEMA_VERSION,
+                outcome="infra_touched",
+                qualifies=False,
+                base_sha=base_sha,
+                head_sha=head_sha,
+                test_files=[],
+                base_exit_code=None,
+                head_exit_code=None,
+                base_summary=None,
+                head_summary=None,
+                infra_files=infra_files,
+                reason=(
+                    "PR touches test, build, or CI infrastructure files; "
+                    "red-green verification refused"
+                ),
+            ),
+            1,
+        )
+
     test_files: list[str] = []
     for status, path in changed:
         if not is_eligible_test_file(path):
@@ -513,7 +647,7 @@ def run_red_green_check(
                     test_files=test_files,
                     base_exit_code=None,
                     head_exit_code=None,
-                    base_summary=asdict(base_summary),
+                    base_summary=base_summary.to_counts_dict(),
                     head_summary=None,
                     reason="pytest timed out during base (red) phase",
                     base_output_tail=base_tail,
@@ -532,7 +666,7 @@ def run_red_green_check(
                     test_files=test_files,
                     base_exit_code=base_rc,
                     head_exit_code=None,
-                    base_summary=asdict(base_summary),
+                    base_summary=base_summary.to_counts_dict(),
                     head_summary=None,
                     reason="reproducer tests did not fail against merge base",
                     base_output_tail=base_tail,
@@ -540,20 +674,29 @@ def run_red_green_check(
                 1,
             )
 
-        if base_rc not in {1, 2}:
+        if (
+            base_rc != 1
+            or not base_summary.from_xml
+            or base_summary.errors > 0
+            or base_summary.failed < 1
+            or _all_failures_uncertain(base_summary)
+        ):
             return (
                 RedGreenVerdict(
                     schema_version=SCHEMA_VERSION,
-                    outcome="error",
+                    outcome="red_uncertain",
                     qualifies=False,
                     base_sha=base_sha,
                     head_sha=head_sha,
                     test_files=test_files,
                     base_exit_code=base_rc,
                     head_exit_code=None,
-                    base_summary=asdict(base_summary),
+                    base_summary=base_summary.to_counts_dict(),
                     head_summary=None,
-                    reason=f"unexpected pytest exit code {base_rc} during base (red) phase",
+                    reason=(
+                        "base (red) phase did not produce a verified non-import/non-syntax "
+                        "test failure"
+                    ),
                     base_output_tail=base_tail,
                 ),
                 1,
@@ -577,8 +720,8 @@ def run_red_green_check(
                     test_files=test_files,
                     base_exit_code=base_rc,
                     head_exit_code=None,
-                    base_summary=asdict(base_summary),
-                    head_summary=asdict(head_summary),
+                    base_summary=base_summary.to_counts_dict(),
+                    head_summary=head_summary.to_counts_dict(),
                     reason="pytest timed out during head (green) phase",
                     base_output_tail=base_tail,
                     head_output_tail=head_tail,
@@ -588,9 +731,11 @@ def run_red_green_check(
 
         if (
             head_rc != 0
-            or head_summary.passed <= 0
+            or not head_summary.from_xml
+            or head_summary.passed < 1
             or head_summary.failed > 0
             or head_summary.errors > 0
+            or head_summary.skipped > 0
         ):
             return (
                 RedGreenVerdict(
@@ -602,9 +747,12 @@ def run_red_green_check(
                     test_files=test_files,
                     base_exit_code=base_rc,
                     head_exit_code=head_rc,
-                    base_summary=asdict(base_summary),
-                    head_summary=asdict(head_summary),
-                    reason="reproducer tests failed or passed zero tests against PR head",
+                    base_summary=base_summary.to_counts_dict(),
+                    head_summary=head_summary.to_counts_dict(),
+                    reason=(
+                        "reproducer tests failed, skipped, errored, or passed zero tests "
+                        "against PR head"
+                    ),
                     base_output_tail=base_tail,
                     head_output_tail=head_tail,
                 ),
@@ -621,8 +769,8 @@ def run_red_green_check(
                 test_files=test_files,
                 base_exit_code=base_rc,
                 head_exit_code=head_rc,
-                base_summary=asdict(base_summary),
-                head_summary=asdict(head_summary),
+                base_summary=base_summary.to_counts_dict(),
+                head_summary=head_summary.to_counts_dict(),
                 reason="reproducer tests failed at merge base and passed at PR head",
                 base_output_tail=base_tail,
                 head_output_tail=head_tail,

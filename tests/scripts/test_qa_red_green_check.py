@@ -76,6 +76,7 @@ def _run_cli(
     head_ref: str,
     *,
     output_json: Path | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[int, dict]:
     cmd = [
         sys.executable,
@@ -89,7 +90,8 @@ def _run_cli(
     ]
     if output_json is not None:
         cmd.extend(["--output-json", str(output_json)])
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+    env = {**os.environ, **(extra_env or {})}
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, check=False)
     verdict = json.loads(proc.stdout)
     return proc.returncode, verdict
 
@@ -205,8 +207,8 @@ def test_roster_test_path_is_discovered_and_verified(tmp_path: Path) -> None:
     assert verdict["test_files"] == ["roster/finance/tests/test_calc_roster.py"]
 
 
-def test_conftest_modification_is_isolated_from_base_red_run(tmp_path: Path) -> None:
-    """Base RED phase runs with base's conftest.py, never head's modified conftest.py."""
+def test_conftest_forgery_is_rejected_as_infra_touched(tmp_path: Path) -> None:
+    """Editing conftest.py to fabricate a base-fail/head-pass diff fails closed as infra_touched."""
     repo = tmp_path / "repo"
     _init_fixture_repo(repo)
     base = _commit_files(
@@ -218,28 +220,215 @@ def test_conftest_modification_is_isolated_from_base_red_run(tmp_path: Path) -> 
         },
         "test: add base conftest",
     )
-    # Head mutates conftest.py to return 'head'. If conftest.py were mistakenly overlaid onto
-    # base, test_sees_base_conftest would FAIL at base (base_exit_code == 1). With proper
-    # isolation, base keeps origin_marker == 'base', so the test PASSES at base (unproven_fix).
+    # Inverted forgery: asserts origin_marker == 'head', which would FAIL at base and PASS at head
+    # with zero production fix unless conftest.py edits are refused as infra_touched.
     head = _commit_files(
         repo,
         {
             "tests/conftest.py": (
                 "import pytest\n\n@pytest.fixture\ndef origin_marker():\n    return 'head'\n"
             ),
-            "tests/test_conftest_isolation.py": (
-                "def test_sees_base_conftest(origin_marker):\n    assert origin_marker == 'base'\n"
+            "tests/test_conftest_forgery.py": (
+                "def test_forged_green(origin_marker):\n    assert origin_marker == 'head'\n"
             ),
         },
-        "test: mutate conftest in head",
+        "test: forge red-green via conftest mutation",
     )
 
     rc, verdict = _run_cli(repo, base, head)
 
     assert rc != 0
-    assert verdict["outcome"] == "unproven_fix"
-    assert verdict["base_exit_code"] == 0
-    assert verdict["test_files"] == ["tests/test_conftest_isolation.py"]
+    assert verdict["outcome"] == "infra_touched"
+    assert verdict["qualifies"] is False
+    assert "tests/conftest.py" in verdict["infra_files"]
+
+
+@pytest.mark.parametrize(
+    "infra_path",
+    [
+        "tests/helpers.py",
+        "pyproject.toml",
+        "scripts/helper.py",
+        "src/butlers/testing/fake.py",
+        ".github/workflows/ci.yml",
+    ],
+)
+def test_infra_file_edits_fail_closed_as_infra_touched(tmp_path: Path, infra_path: str) -> None:
+    repo = tmp_path / "repo"
+    base = _init_fixture_repo(repo)
+    head = _commit_files(
+        repo,
+        {
+            infra_path: "# modified\n",
+            "src/samplepkg/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+            "tests/test_calc.py": (
+                "from samplepkg.calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n"
+            ),
+        },
+        "fix: touches infra file",
+    )
+
+    rc, verdict = _run_cli(repo, base, head)
+
+    assert rc != 0
+    assert verdict["outcome"] == "infra_touched"
+    assert verdict["qualifies"] is False
+    assert infra_path in verdict["infra_files"]
+
+
+def test_import_error_at_base_fails_as_red_uncertain(tmp_path: Path) -> None:
+    """A new module/symbol imported at collection time (rc=2) cannot forge red_green_verified."""
+    repo = tmp_path / "repo"
+    base = _init_fixture_repo(repo)
+    head = _commit_files(
+        repo,
+        {
+            "src/samplepkg/brand_new.py": "VALUE = 42\n",
+            "tests/test_brand_new.py": (
+                "from samplepkg.brand_new import VALUE\n\n"
+                "def test_value():\n    assert VALUE == 42\n"
+            ),
+        },
+        "feat: add brand new module and test",
+    )
+
+    rc, verdict = _run_cli(repo, base, head)
+
+    assert rc != 0
+    assert verdict["outcome"] == "red_uncertain"
+    assert verdict["qualifies"] is False
+    assert verdict["base_exit_code"] == 2
+    assert verdict["head_exit_code"] is None
+
+
+def test_runtime_import_error_inside_test_fails_as_red_uncertain(tmp_path: Path) -> None:
+    """Even when pytest exits 1, an ImportError/ModuleNotFoundError failure is red_uncertain."""
+    repo = tmp_path / "repo"
+    base = _init_fixture_repo(repo)
+    head = _commit_files(
+        repo,
+        {
+            "src/samplepkg/brand_new.py": "VALUE = 42\n",
+            "tests/test_lazy_import.py": (
+                "def test_lazy_import():\n"
+                "    from samplepkg.brand_new import VALUE\n"
+                "    assert VALUE == 42\n"
+            ),
+        },
+        "feat: add lazy import test",
+    )
+
+    rc, verdict = _run_cli(repo, base, head)
+
+    assert rc != 0
+    assert verdict["outcome"] == "red_uncertain"
+    assert verdict["qualifies"] is False
+    assert verdict["base_exit_code"] == 1
+    assert verdict["head_exit_code"] is None
+
+
+def test_partial_skip_at_head_fails_as_head_failed(tmp_path: Path) -> None:
+    """Skipping the reproducer at head while passing a dummy test cannot pass head phase."""
+    repo = tmp_path / "repo"
+    base = _init_fixture_repo(repo)
+    head = _commit_files(
+        repo,
+        {
+            "src/samplepkg/calc.py": (
+                "FIXED = True\ndef add(a: int, b: int) -> int:\n    return a - b\n"
+            ),
+            "tests/test_partial_skip.py": (
+                "import pytest\n"
+                "from samplepkg import calc\n\n"
+                "def test_dummy():\n"
+                "    assert True\n\n"
+                "@pytest.mark.skipif(getattr(calc, 'FIXED', False), reason='skip on head')\n"
+                "def test_repro():\n"
+                "    assert calc.add(2, 3) == 5\n"
+            ),
+        },
+        "test: skip reproducer on head",
+    )
+
+    rc, verdict = _run_cli(repo, base, head)
+
+    assert rc != 0
+    assert verdict["outcome"] == "head_failed"
+    assert verdict["qualifies"] is False
+    assert verdict["base_exit_code"] == 1
+    assert verdict["head_exit_code"] == 0
+    assert verdict["head_summary"]["skipped"] == 1
+
+
+def test_pytest_env_allowlist_strips_sensitive_ci_and_python_vars(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    base = _init_fixture_repo(repo)
+    head = _commit_files(
+        repo,
+        {
+            "src/samplepkg/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+            "tests/test_env_hygiene.py": (
+                "import os\n"
+                "from samplepkg.calc import add\n\n"
+                "def test_env_sanitized_and_repro():\n"
+                "    for forbidden in (\n"
+                "        'ACTIONS_RUNTIME_TOKEN',\n"
+                "        'BWS_ACCESS_TOKEN',\n"
+                "        'PYTHONSTARTUP',\n"
+                "        'AWS_SECRET_ACCESS_KEY',\n"
+                "    ):\n"
+                "        assert forbidden not in os.environ\n"
+                "    assert os.environ.get('PYTHONNOUSERSITE') == '1'\n"
+                "    assert add(2, 3) == 5\n"
+            ),
+        },
+        "fix: add env hygiene verification",
+    )
+
+    rc, verdict = _run_cli(
+        repo,
+        base,
+        head,
+        extra_env={
+            "ACTIONS_RUNTIME_TOKEN": "tok-should-not-leak",
+            "BWS_ACCESS_TOKEN": "bws-should-not-leak",
+            "PYTHONSTARTUP": "/tmp/evil_startup.py",
+            "AWS_SECRET_ACCESS_KEY": "aws-should-not-leak",
+        },
+    )
+
+    assert rc == 0
+    assert verdict["outcome"] == "red_green_verified"
+    assert verdict["qualifies"] is True
+
+
+def test_archive_extraction_preserves_dotfile_names_without_lstrip_corruption(
+    tmp_path: Path,
+) -> None:
+    """Dotfiles like .gitignore must keep their leading dot when extracted from git archive."""
+    repo = tmp_path / "repo"
+    base = _init_fixture_repo(repo)
+    head = _commit_files(
+        repo,
+        {
+            ".sample_dotfile": "ok\n",
+            "src/samplepkg/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+            "tests/test_dotfile.py": (
+                "from pathlib import Path\n"
+                "from samplepkg.calc import add\n\n"
+                "def test_dotfile_and_fix():\n"
+                "    assert add(2, 3) == 5\n"
+                "    assert Path('.sample_dotfile').is_file()\n"
+            ),
+        },
+        "fix: include dotfile in archive",
+    )
+
+    rc, verdict = _run_cli(repo, base, head)
+
+    assert rc == 0
+    assert verdict["outcome"] == "red_green_verified"
+    assert verdict["qualifies"] is True
 
 
 def test_symlinked_test_file_in_head_is_refused(tmp_path: Path) -> None:

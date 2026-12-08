@@ -143,6 +143,9 @@ def test_no_workload_can_be_skipped_or_soft_failed_by_configuration() -> None:
 
 def test_qa_red_green_job_is_label_gated_and_required_when_labelled() -> None:
     workflow = _workflow()
+    triggers = workflow.get("on", workflow.get(True))
+    assert triggers["pull_request"]["types"] == ["opened", "synchronize", "reopened", "labeled"]
+
     jobs = workflow["jobs"]
     assert "qa-red-green" in jobs
     qa_job = jobs["qa-red-green"]

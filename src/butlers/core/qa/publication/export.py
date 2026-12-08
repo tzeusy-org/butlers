@@ -42,8 +42,9 @@ from butlers.core.qa.publication.object_store import ObjectStore, ObjectStoreErr
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _ALLOWED_COMMIT_HEADERS = frozenset({b"tree", b"parent", b"author", b"committer"})
 _SUBMODULE_MODE = b"160000"
+_SYMLINK_MODE = b"120000"
 _TREE_MODE = b"40000"
-_TREE_ENTRY_MODES = frozenset({b"100644", b"100755", b"120000", _TREE_MODE, _SUBMODULE_MODE})
+_TREE_ENTRY_MODES = frozenset({b"100644", b"100755", _SYMLINK_MODE, _TREE_MODE, _SUBMODULE_MODE})
 
 #: Bounds that keep a single export small enough to validate and retain.
 MAX_COMMITS = 50
@@ -244,6 +245,7 @@ class _Walker:
         self._reader = reader
         self.objects: dict[str, ExportedObject] = {}
         self.changed_paths: set[str] = set()
+        self.symlink_paths: set[str] = set()
         self.added_lines: int = 0
 
     async def _load(self, oid: str, kind: str) -> bytes:
@@ -289,6 +291,8 @@ class _Walker:
                 if old is not None and old.mode == _TREE_MODE:
                     stack.append((old.oid, None, path + "/", depth + 1))
                 self.changed_paths.add(path)
+                if entry.mode == _SYMLINK_MODE:
+                    self.symlink_paths.add(path)
                 old_blob = old.oid if old is not None and old.mode != _TREE_MODE else None
                 await self._diff_blob(old_blob, entry.oid)
 
@@ -379,6 +383,7 @@ async def build_sealed_export(
         sorted(walker.changed_paths),
         added_lines=walker.added_lines,
         file_count=len(walker.changed_paths),
+        symlink_paths=sorted(walker.symlink_paths),
     )
     return SealedExport(
         base_sha=base_sha,

@@ -2,8 +2,8 @@
 
 Pure functions with zero I/O or external dependencies.  All path matching fails
 closed: traversal segments (``..``), absolute paths, backslashes, NUL bytes,
-control characters, and hard-stop doctrine/CI/migration/security/prod paths
-always classify as :attr:`BlastRadius.HARD_STOP`, capping the export at
+control characters, symlinks, and hard-stop doctrine/CI/migration/security/prod
+paths always classify as :attr:`BlastRadius.HARD_STOP`, capping the export at
 :attr:`AutonomyRung.L2` with ``design_required=True``.
 """
 
@@ -13,6 +13,7 @@ import re
 from collections.abc import Sequence
 from typing import Final
 
+from butlers.core.qa.autonomy.hard_stops import hard_stop_reason_for_path
 from butlers.core.qa.autonomy.models import (
     AutonomyRung,
     BlastRadius,
@@ -42,58 +43,8 @@ _MEDIUM_EXTRA_PREFIXES: Final[tuple[str, ...]] = ("scripts/",)
 _LOW_EXCLUDED_EXACT_NAMES: Final[frozenset[str]] = frozenset({"conftest.py"})
 _LOW_EXCLUDED_PREFIXES: Final[tuple[str, ...]] = ("src/butlers/testing/",)
 
-#: Hard-stop directory prefixes (matched case-insensitively on normalized POSIX paths).
-_HARD_STOP_PREFIXES: Final[tuple[tuple[str, str], ...]] = (
-    (".github", "ci_workflow"),
-    ("alembic", "migrations"),
-    ("about", "doctrine"),
-    ("openspec", "doctrine"),
-    ("deploy/helm", "deploy_helm"),
-    ("src/butlers/core/qa/publication", "qa_self_governance"),
-    ("src/butlers/core/qa/autonomy", "qa_self_governance"),
-    ("src/butlers/modules/approvals", "security_authority"),
-    ("src/butlers/api/owner_auth", "security_authority"),
-    ("src/butlers/cli_auth", "security_authority"),
-    ("src/butlers/capability_broker", "security_authority"),
-    ("src/butlers/db_authority", "security_authority"),
-)
-
-#: Hard-stop exact file paths (matched case-insensitively on normalized POSIX paths).
-_HARD_STOP_EXACT_PATHS: Final[dict[str, str]] = {
-    "manifesto.md": "doctrine",
-    "agents.md": "doctrine",
-    "claude.md": "doctrine",
-    "src/butlers/core/qa/dispatch.py": "qa_self_governance",
-    "src/butlers/account_security.py": "security_authority",
-    "src/butlers/credentials.py": "security_authority",
-    "src/butlers/google_credentials.py": "security_authority",
-    "src/butlers/spotify_credentials.py": "security_authority",
-    "src/butlers/oauth_token_payload.py": "security_authority",
-    "src/butlers/secrets_provider_catalog.py": "security_authority",
-    "src/butlers/api/security.py": "security_authority",
-    "src/butlers/api/routers/approvals.py": "security_authority",
-    "src/butlers/api/routers/cli_auth.py": "security_authority",
-    "src/butlers/api/routers/oauth.py": "security_authority",
-    "src/butlers/api/routers/secrets.py": "security_authority",
-    "src/butlers/api/routers/secrets_v2.py": "security_authority",
-    "src/butlers/api/routers/telegram_auth.py": "security_authority",
-    "src/butlers/core/account_security_events.py": "security_authority",
-    "src/butlers/core/approved_delivery.py": "security_authority",
-    "src/butlers/core/confirm_authority.py": "security_authority",
-    "src/butlers/core/credential_keys.py": "security_authority",
-    "src/butlers/core/owner_auth_context.py": "security_authority",
-    "src/butlers/core/security_questions.py": "security_authority",
-    "src/butlers/core/wait_approval.py": "security_authority",
-    "scripts/init-db.sql": "security_authority",
-}
-
-#: Hard-stop file-prefix patterns (matched against lowercased normalized POSIX path).
-_HARD_STOP_FILE_PREFIXES: Final[tuple[tuple[str, str], ...]] = (
-    ("src/butlers/core/qa/breaker", "qa_self_governance"),
-    ("src/butlers/credential_store", "security_authority"),
-    ("src/butlers/api/auth", "security_authority"),
-    ("src/butlers/core/approval", "security_authority"),
-)
+#: Sentinel spellings emitted by discovery/fingerprinting for missing identity fields.
+_UNKNOWN_SENTINELS: Final[frozenset[str]] = frozenset({"unknown", "<unknown>", "none", "<none>"})
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -103,14 +54,16 @@ def _normalize_source_type(source_type: str | None) -> str:
     if not source_type:
         return "unknown"
     cleaned = _WHITESPACE_RE.sub("_", source_type.strip().lower()).replace(":", "_")
-    return cleaned or "unknown"
+    if not cleaned or cleaned in _UNKNOWN_SENTINELS:
+        return "unknown"
+    return cleaned
 
 
 def _normalize_exception_type(exception_type: str | None) -> str:
     if not exception_type:
         return "unknown"
     cleaned = _WHITESPACE_RE.sub("", exception_type.strip()).replace(":", ".")
-    if not cleaned or cleaned.lower() in {"unknown", "none"}:
+    if not cleaned or cleaned.lower() in _UNKNOWN_SENTINELS:
         return "unknown"
     return cleaned
 
@@ -121,17 +74,20 @@ def _extract_call_site_package(call_site: str | None) -> str:
     Handles both ``<path>:<function>`` frames (e.g.
     ``src/butlers/core/qa/dispatch.py:dispatch_qa_investigation`` ->
     ``butlers.core.qa``) and dotted logger/module paths (e.g.
-    ``butlers.core.qa.dispatch`` -> ``butlers.core.qa``).  Invalid or traversal
-    inputs normalize to ``"unknown"``.
+    ``butlers.core.qa.dispatch`` -> ``butlers.core.qa``).  Sentinel spellings
+    such as ``"<unknown>:<unknown>"`` and invalid or traversal inputs normalize
+    to ``"unknown"``.
     """
     if not call_site:
         return "unknown"
     raw = call_site.strip()
-    if not raw or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+    if not raw or raw.lower() in _UNKNOWN_SENTINELS:
+        return "unknown"
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
         return "unknown"
 
     head = raw.split(":", 1)[0].strip()
-    if not head:
+    if not head or head.lower() in _UNKNOWN_SENTINELS:
         return "unknown"
 
     normalized = head.replace("\\", "/")
@@ -156,14 +112,16 @@ def _extract_call_site_package(call_site: str | None) -> str:
                     parts = parts[:-1]
         elif len(parts) > 1:
             parts = parts[:-1]
-        return ".".join(parts) if parts else "unknown"
+        result = ".".join(parts) if parts else "unknown"
+        return "unknown" if result in _UNKNOWN_SENTINELS else result
 
     dotted_parts = [part.strip().lower() for part in normalized.split(".") if part.strip()]
     if not dotted_parts or any(part in {".", ".."} for part in dotted_parts):
         return "unknown"
     if len(dotted_parts) > 1:
         dotted_parts = dotted_parts[:-1]
-    return ".".join(dotted_parts)
+    result = ".".join(dotted_parts)
+    return "unknown" if result in _UNKNOWN_SENTINELS else result
 
 
 def build_failure_class_key(
@@ -173,8 +131,8 @@ def build_failure_class_key(
 ) -> FailureClassKey:
     """Build a deterministic :class:`FailureClassKey` from finding coordinates.
 
-    Any missing, empty, or ``"unknown"`` ``exception_type`` permanently caps
-    ``max_allowed_rung`` at :attr:`AutonomyRung.L2`.
+    Any missing, empty, ``"unknown"``, or ``"<unknown>"`` ``exception_type``
+    permanently caps ``max_allowed_rung`` at :attr:`AutonomyRung.L2`.
     """
     norm_source = _normalize_source_type(source_type)
     norm_exc = _normalize_exception_type(exception_type)
@@ -223,57 +181,6 @@ def _normalize_repo_path(raw_path: str) -> tuple[str | None, str | None]:
     return "/".join(cleaned_segments), None
 
 
-def _matches_prefix(lower_path: str, prefix: str) -> bool:
-    return lower_path == prefix or lower_path.startswith(f"{prefix}/")
-
-
-def _hard_stop_reason_for_path(normalized_path: str) -> str | None:
-    """Return a hard-stop reason for *normalized_path*, or ``None`` if allowed."""
-    lower = normalized_path.lower()
-    parts = lower.split("/")
-    basename = parts[-1]
-
-    for prefix, category in _HARD_STOP_PREFIXES:
-        if _matches_prefix(lower, prefix):
-            return f"{category}:{normalized_path}"
-
-    exact_category = _HARD_STOP_EXACT_PATHS.get(lower)
-    if exact_category is not None:
-        return f"{exact_category}:{normalized_path}"
-
-    for file_prefix, category in _HARD_STOP_FILE_PREFIXES:
-        if lower.startswith(file_prefix):
-            return f"{category}:{normalized_path}"
-
-    # Roster and module Alembic migrations.
-    if len(parts) >= 3 and parts[0] == "roster" and parts[2] == "migrations":
-        return f"migrations:{normalized_path}"
-    if (
-        len(parts) >= 5
-        and parts[0] == "src"
-        and parts[1] == "butlers"
-        and parts[2] == "modules"
-        and parts[4] == "migrations"
-    ):
-        return f"migrations:{normalized_path}"
-
-    # Roster manifestos and agent/doctrine instruction files anywhere under roster/ or root.
-    if basename == "manifesto.md" and (len(parts) == 1 or parts[0] == "roster"):
-        return f"doctrine:{normalized_path}"
-    if basename in {"agents.md", "claude.md"} and (len(parts) == 1 or parts[0] == "roster"):
-        return f"doctrine:{normalized_path}"
-
-    # Prod deployment / configuration paths: **/prod/**, deploy/**prod**, docker-compose*prod*.
-    if "prod" in parts:
-        return f"prod_config:{normalized_path}"
-    if _matches_prefix(lower, "deploy") and "prod" in lower[len("deploy") :]:
-        return f"prod_config:{normalized_path}"
-    if basename.startswith("docker-compose") and "prod" in basename:
-        return f"prod_config:{normalized_path}"
-
-    return None
-
-
 def _is_low_allowlisted(normalized_path: str) -> bool:
     lower = normalized_path.lower()
     if not any(lower.startswith(prefix) for prefix in _LOW_ALLOWLIST_PREFIXES):
@@ -298,6 +205,7 @@ def classify_export_paths(
     *,
     added_lines: int,
     file_count: int,
+    symlink_paths: Sequence[str] = (),
 ) -> ExportClassification:
     """Deterministically classify a sealed export's blast radius and hard stops.
 
@@ -310,6 +218,9 @@ def classify_export_paths(
     file_count:
         Number of files changed by the export (effective count is bounded below
         by the number of distinct paths in *changed_paths*).
+    symlink_paths:
+        Optional paths whose git tree entry carries symlink mode ``120000``.
+        Any symlink entry escalates the export to :attr:`BlastRadius.HARD_STOP`.
     """
     if added_lines < 0:
         raise ValueError("added_lines must be non-negative")
@@ -330,9 +241,21 @@ def classify_export_paths(
         if norm not in seen_paths:
             seen_paths.add(norm)
             normalized_paths.append(norm)
-        hs_reason = _hard_stop_reason_for_path(norm)
+        hs_reason = hard_stop_reason_for_path(norm)
         if hs_reason is not None and hs_reason not in hard_stop_reasons:
             hard_stop_reasons.append(hs_reason)
+
+    for raw_sym in symlink_paths:
+        norm_sym, error_reason = _normalize_repo_path(raw_sym)
+        if error_reason is not None or norm_sym is None:
+            reason = f"symlink:{error_reason or 'invalid_path'}"
+        else:
+            if norm_sym not in seen_paths:
+                seen_paths.add(norm_sym)
+                normalized_paths.append(norm_sym)
+            reason = f"symlink:{norm_sym}"
+        if reason not in hard_stop_reasons:
+            hard_stop_reasons.append(reason)
 
     normalized_tuple = tuple(sorted(normalized_paths))
     effective_file_count = max(file_count, len(normalized_tuple))

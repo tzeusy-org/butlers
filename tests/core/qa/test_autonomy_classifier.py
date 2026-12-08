@@ -80,7 +80,21 @@ def test_failure_class_key_is_deterministic_across_frame_and_module_call_sites()
     assert not from_frame.is_unknown_exception
 
 
-@pytest.mark.parametrize("bad_exc", ["unknown", "UNKNOWN", "  Unknown  ", "", "   ", None, "none"])
+@pytest.mark.parametrize(
+    "bad_exc",
+    [
+        "unknown",
+        "UNKNOWN",
+        "  Unknown  ",
+        "<unknown>",
+        "<UNKNOWN>",
+        "",
+        "   ",
+        None,
+        "none",
+        "<NONE>",
+    ],
+)
 def test_unknown_exception_class_is_permanently_capped_at_l2(bad_exc: str | None) -> None:
     key = build_failure_class_key("session_records", bad_exc, "src/butlers/jobs/briefing.py:run")
 
@@ -88,6 +102,17 @@ def test_unknown_exception_class_is_permanently_capped_at_l2(bad_exc: str | None
     assert key.is_unknown_exception
     assert key.max_allowed_rung == AutonomyRung.L2
     assert key.canonical_key == "session_records:unknown:butlers.jobs"
+
+
+def test_angle_bracket_unknown_call_site_and_source_normalize_cleanly() -> None:
+    key = build_failure_class_key("<unknown>", "<unknown>", "<unknown>:<unknown>")
+
+    assert key.source_type == "unknown"
+    assert key.exception_type == "unknown"
+    assert key.call_site_package == "unknown"
+    assert key.is_unknown_exception
+    assert key.max_allowed_rung == AutonomyRung.L2
+    assert key.canonical_key == "unknown:unknown:unknown"
 
 
 def test_failure_class_key_normalizes_roster_and_unsafe_call_sites() -> None:
@@ -147,6 +172,67 @@ def test_failure_class_key_normalizes_roster_and_unsafe_call_sites() -> None:
         "src/butlers/capability_broker/service.py",
         "src/butlers/db_authority/roles.py",
         "scripts/init-db.sql",
+        # CI & governance scripts
+        "scripts/qa_red_green_check.py",
+        "scripts/setup_main_ruleset.sh",
+        "scripts/ci_environment.py",
+        "scripts/install_ci_uv.py",
+        "scripts/ci-job-timeouts.json",
+        "scripts/pytest_gate.py",
+        "scripts/pre_push.py",
+        "scripts/pre_push_sandbox.py",
+        "scripts/session_link_guard.py",
+        "scripts/egress-firewall.sh",
+        "scripts/oauth_gate.py",
+        "scripts/verify_qa_isolation.py",
+        "scripts/runtime_cli_sandbox_init.c",
+        "scripts/k8s/deploy-dev.sh",
+        ".githooks/pre-push",
+        # QA self-governance, anonymizer, isolation, verifier, and dashboard QA router
+        "src/butlers/core/healing/anonymizer.py",
+        "src/butlers/core/qa/publisher_wiring.py",
+        "src/butlers/core/qa/repo_whitelist.py",
+        "src/butlers/core/qa/egress_gate.py",
+        "src/butlers/core/qa/publication_condition.py",
+        "src/butlers/core/qa/verify/tree.py",
+        "src/butlers/core/qa/job_isolation.py",
+        "src/butlers/core/qa/isolation_verifier.py",
+        "src/butlers/core/qa/isolation_probe.py",
+        "src/butlers/core/qa/investigator_job.py",
+        "src/butlers/core/qa/k8s_job_process.py",
+        "src/butlers/core/qa/remediation_liveness.py",
+        "src/butlers/api/routers/qa.py",
+        # Security, sandbox, egress, confirms, approvals, custody, and migrations
+        "src/butlers/session_host/launcher.py",
+        "src/butlers/egress/policy.py",
+        "deploy/egress-profiles.toml",
+        "deploy/seccomp/default.json",
+        "src/butlers/core/confirm_authority.py",
+        "src/butlers/core/confirm_store.py",
+        "src/butlers/api/routers/confirms.py",
+        "src/butlers/modules/telegram_confirms.py",
+        "src/butlers/api/approval_review.py",
+        "src/butlers/modules/calendar_approval.py",
+        "src/butlers/modules/party_approval.py",
+        "src/butlers/api/routers/custody.py",
+        "src/butlers/core/custody_store.py",
+        "src/butlers/core/git_custody.py",
+        "src/butlers/api/oauth_scope_registry.py",
+        "src/butlers/core/reach_tokens.py",
+        "src/butlers/public_mcp_controls.py",
+        "src/butlers/api/owner_control.py",
+        "src/butlers/api/projection_grants.py",
+        "src/butlers/migrations/runner.py",
+        "src/butlers/migration_preflight.py",
+        # Nested doctrine files at arbitrary depth
+        "docs/sub/AGENTS.md",
+        "src/butlers/nested/MANIFESTO.md",
+        "frontend/CLAUDE.md",
+        # Prod / production token-bounded paths
+        "config/production/settings.toml",
+        "scripts/k8s/deploy-prod.sh",
+        "k8s/values.prod.yaml",
+        ".env.prod",
     ],
 )
 def test_hard_stop_paths_cap_export_at_l2_with_design_required(hard_stop_path: str) -> None:
@@ -347,6 +433,19 @@ async def test_build_sealed_export_flags_hard_stop_paths(
     assert any(r.startswith(expected_prefix) for r in export.classification.hard_stop_reasons)
 
 
+def test_producer_filename_is_not_falsely_classified_as_prod_hard_stop() -> None:
+    result = classify_export_paths(
+        ["src/butlers/core/producer.py", "src/butlers/jobs/context_producers.py"],
+        added_lines=10,
+        file_count=2,
+    )
+
+    assert result.blast_radius == BlastRadius.LOW
+    assert result.max_rung == AutonomyRung.L6
+    assert result.design_required is False
+    assert result.hard_stop_reasons == ()
+
+
 async def test_build_sealed_export_catches_deletion_of_hard_stop_file(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     init_repo(repo)
@@ -365,3 +464,27 @@ async def test_build_sealed_export_catches_deletion_of_hard_stop_file(tmp_path: 
     assert export.classification.max_rung == AutonomyRung.L2
     assert export.classification.design_required is True
     assert "ci_workflow:.github/workflows/ci.yml" in export.classification.hard_stop_reasons
+
+
+async def test_build_sealed_export_escalates_symlink_under_allowlisted_root_to_hard_stop(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    base = init_repo(repo)
+    link_path = repo / "src" / "butlers" / "core" / "qa" / "link.py"
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    link_path.symlink_to("findings.py")
+    git(repo, "add", "src/butlers/core/qa/link.py")
+    git(repo, "commit", "-q", "--no-verify", "-m", "chore: add symlink")
+    head = git(repo, "rev-parse", "HEAD")
+
+    export = await build_sealed_export(
+        repo / ".git" / "objects", base_sha=base, head_sha=head, identity=QA_IDENTITY
+    )
+    export.verify()
+
+    assert export.classification is not None
+    assert export.classification.blast_radius == BlastRadius.HARD_STOP
+    assert export.classification.max_rung == AutonomyRung.L2
+    assert export.classification.design_required is True
+    assert "symlink:src/butlers/core/qa/link.py" in export.classification.hard_stop_reasons
