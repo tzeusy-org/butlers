@@ -302,6 +302,7 @@ def _build_summary_app(
     reset_history: dict[str, Any] | None = None,
     publication_condition: dict[str, Any] | None = None,
     funnel: dict[str, Any] | None = None,
+    handoff_funnel: dict[str, Any] | None = None,
     cb_rows: list[dict[str, Any]] | None = None,
     source_rows: list[dict[str, Any]] | None = None,
     staffer_info: dict[str, Any] | None = None,
@@ -340,6 +341,7 @@ def _build_summary_app(
                 "merged": 0,
             }
         ),
+        _r(handoff_funnel) if handoff_funnel is not None else None,
     ]
     app, pool = _build_app(
         fetchrow_side_effect=fetchrow_seq,
@@ -719,6 +721,36 @@ class TestGetQaSummary:
         ]
         assert pub_unknown["enabled"] is None
         assert pub_unknown["state"] == "unknown"
+
+    async def test_summary_handoff_funnel_exposes_fixture_states_and_unknown_tracker(self) -> None:
+        app, _ = _build_summary_app(
+            handoff_funnel={
+                "admitted": 7,
+                "pending": 1,
+                "offered": 2,
+                "merged_seen": 1,
+                "deployed": 1,
+                "verified": 1,
+                "regressed": 1,
+                "dismissed": 0,
+                "expired": 0,
+            }
+        )
+        body = (await _call(app, "get", "/api/qa/summary")).json()["data"]
+        assert body["handoff_funnel"] == {
+            "admitted": 7,
+            "pending": 1,
+            "offered": 2,
+            "tracker_state": "unknown",
+            "in_progress": "unknown",
+            "pr_open": "unknown",
+            "merged_seen": 1,
+            "deployed": 1,
+            "verified": 1,
+            "regressed": 1,
+            "dismissed": 0,
+            "expired": 0,
+        }
 
     async def test_summary_kpi_sql_scopes_to_qa_origin_and_active_status_list(self) -> None:
         """The summary KPI query is QA-scoped and uses the active-status IN-list.

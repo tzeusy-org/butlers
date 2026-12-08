@@ -114,6 +114,7 @@ export function CaseDossier({
         stage={dossier.state_track_stage}
         fingerprint={dossier.fingerprint ?? null}
         dismissal={dossier.dismissal}
+        handoff={dossier.handoff ?? null}
       />
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">

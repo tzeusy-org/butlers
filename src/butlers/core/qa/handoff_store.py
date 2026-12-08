@@ -22,7 +22,9 @@ HANDOFF_COLUMNS: Final[str] = (
     "id, incident_key, source_butler, exception_type, call_site, "
     "fingerprints, source_types, severity_min, occurrence_total, patrols_seen, "
     "first_seen, last_seen, state, generation, regression_of, "
-    "dossier_case_id, healing_attempt_id, dismissed_until, offered_at, created_at, updated_at"
+    "dossier_case_id, healing_attempt_id, dismissed_until, offered_at, "
+    "fix_commit_sha, merged_seen_at, deployment_id, deployed_sha, deployed_at, "
+    "verified_at, closure_cause, created_at, updated_at"
 )
 
 

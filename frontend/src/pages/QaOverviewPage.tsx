@@ -1033,6 +1033,7 @@ export default function QaOverviewPage() {
         <FetchingDim isFetching={summary.isFetching && !summary.isLoading && !summary.isError}>
           <QaFunnel
             funnel={summary.isError ? null : summaryData?.funnel}
+            handoffFunnel={summary.isError ? null : summaryData?.handoff_funnel}
             publication={summary.isError ? null : summaryData?.publication}
             lastPrOpenedAt={summary.isError ? null : summaryData?.last_pr_opened_at}
             lastPrMergedAt={summary.isError ? null : summaryData?.last_pr_merged_at}

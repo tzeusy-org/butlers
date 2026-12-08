@@ -6936,6 +6936,62 @@ export interface QaFunnelStats {
   recovered: number | null;
 }
 
+/** Durable QA-to-fleet handoff item — GET /api/qa/handoffs & QaCaseDossier.handoff */
+export interface QaHandoffItem {
+  id: string;
+  incident_key: string;
+  source_butler: string;
+  exception_type: string;
+  call_site: string;
+  fingerprints: string[];
+  source_types: string[];
+  severity_min: number;
+  occurrence_total: number;
+  patrols_seen: number;
+  first_seen: string;
+  last_seen: string;
+  state:
+    | "pending"
+    | "offered"
+    | "merged_seen"
+    | "deployed"
+    | "verified"
+    | "regressed"
+    | "dismissed"
+    | "expired";
+  generation: number;
+  regression_of?: string | null;
+  dossier_case_id?: string | null;
+  healing_attempt_id?: string | null;
+  dismissed_until?: string | null;
+  offered_at?: string | null;
+  fix_commit_sha?: string | null;
+  merged_seen_at?: string | null;
+  deployment_id?: string | null;
+  deployed_sha?: string | null;
+  deployed_at?: string | null;
+  verified_at?: string | null;
+  closure_cause?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Durable QA-to-fleet handoff funnel on GET /api/qa/summary (bu-ejow5p.10 AC [4]). */
+export interface QaHandoffFunnel {
+  admitted: number;
+  pending: number;
+  offered: number;
+  tracker_state: "unknown";
+  in_progress: "unknown";
+  pr_open: "unknown";
+  merged_seen: number;
+  deployed: number;
+  verified: number;
+  regressed: number;
+  dismissed: number;
+  expired: number;
+}
+
 export interface QaSummary {
   staffer_status: string;
   /** Active remediation-loop liveness conditions; non-empty means never "healthy". */
@@ -6945,6 +7001,8 @@ export interface QaSummary {
   publication?: QaPublicationStatus;
   /** Single-statement monotone remediation funnel for the requested since window. */
   funnel?: QaFunnelStats | null;
+  /** Durable QA-to-fleet handoff funnel counts (tracker-held stages explicitly "unknown"). */
+  handoff_funnel?: QaHandoffFunnel | null;
   /** All-time most recent QA attempt timestamp with a PR URL. */
   last_pr_opened_at?: string | null;
   /** All-time most recent merged QA PR timestamp. */
@@ -7114,6 +7172,8 @@ export interface QaCaseDossier {
   session_ids: string[];
   /** Raw crash text (healing_attempts.error_detail) for the 'failed' failure banner. */
   error_detail: string | null;
+  /** Linked durable QA-to-fleet handoff entry, when present. */
+  handoff?: QaHandoffItem | null;
 }
 
 /** Params for listing QA cases */

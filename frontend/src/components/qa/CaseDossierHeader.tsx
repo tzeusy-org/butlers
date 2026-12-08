@@ -1,4 +1,4 @@
-import type { QaActiveDismissal, QaCaseSummary } from "@/api/types";
+import type { QaActiveDismissal, QaCaseSummary, QaHandoffItem } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { useDismissQaIssue, useRemoveDismissal } from "@/hooks/use-qa";
 import { cn } from "@/lib/utils";
@@ -18,6 +18,7 @@ interface CaseDossierHeaderProps {
   /** Finding fingerprint — null when the case has no linked finding yet. */
   fingerprint: string | null;
   dismissal: QaActiveDismissal | null;
+  handoff?: QaHandoffItem | null;
   className?: string;
 }
 
@@ -35,6 +36,7 @@ export function CaseDossierHeader({
   stage,
   fingerprint,
   dismissal,
+  handoff,
   className,
 }: CaseDossierHeaderProps) {
   const removeDismissal = useRemoveDismissal();
@@ -96,6 +98,17 @@ export function CaseDossierHeader({
       {dismissal ? (
         <p className="font-mono text-[10px] uppercase tracking-[0.10em] text-muted-foreground tnum">
               dismissed until {formatDismissalExpiry(dismissal.expires_at, ownerTimezone)}
+        </p>
+      ) : null}
+      {handoff ? (
+        <p
+          data-testid="qa-case-handoff-status"
+          className="font-mono text-[10px] uppercase tracking-[0.10em] text-muted-foreground tnum"
+        >
+          fleet handoff · {handoff.state} · gen {handoff.generation}
+          {handoff.fix_commit_sha ? ` · fix ${handoff.fix_commit_sha.slice(0, 8)}` : ""}
+          {handoff.deployed_sha ? ` · deploy ${handoff.deployed_sha.slice(0, 8)}` : ""}
+          {handoff.closure_cause ? ` · ${handoff.closure_cause}` : ""}
         </p>
       ) : null}
       <h2 className="font-sans text-[22px] font-medium leading-[1.2] tracking-normal text-foreground">

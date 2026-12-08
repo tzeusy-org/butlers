@@ -198,6 +198,49 @@ describe("QA dossier atoms", () => {
     }
   });
 
+  it("renders fleet handoff funnel counts and explicit 'unknown' tracker stage when provided", () => {
+    render(
+      <MemoryRouter>
+        <QaFunnel
+          funnel={{
+            window: "7d",
+            findings: 10,
+            novel: 5,
+            dispatched: 4,
+            fix_committed: 2,
+            published: 1,
+            merged: 1,
+            recovered: null,
+          }}
+          handoffFunnel={{
+            admitted: 9,
+            pending: 1,
+            offered: 2,
+            tracker_state: "unknown",
+            in_progress: "unknown",
+            pr_open: "unknown",
+            merged_seen: 1,
+            deployed: 2,
+            verified: 2,
+            regressed: 1,
+            dismissed: 0,
+            expired: 0,
+          }}
+          since="7d"
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("qa-handoff-funnel")).toBeTruthy();
+    expect(screen.getByTestId("qa-handoff-funnel-admitted-value").textContent).toBe("9");
+    expect(screen.getByTestId("qa-handoff-funnel-offered-value").textContent).toBe("2");
+    expect(screen.getByTestId("qa-handoff-funnel-tracker-value").textContent).toBe("unknown");
+    expect(screen.getByTestId("qa-handoff-funnel-merged-seen-value").textContent).toBe("1");
+    expect(screen.getByTestId("qa-handoff-funnel-deployed-value").textContent).toBe("2");
+    expect(screen.getByTestId("qa-handoff-funnel-verified-value").textContent).toBe("2");
+    expect(screen.getByTestId("qa-handoff-funnel-regressed-value").textContent).toBe("1");
+  });
+
   it("renders 'last fix landed: never' when no PR has ever merged, and '—' when summary is unavailable", () => {
     const { rerender } = render(
       <MemoryRouter>

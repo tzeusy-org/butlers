@@ -1,10 +1,11 @@
 import { Link } from "react-router";
 
-import type { QaFunnelStats, QaPublicationStatus } from "@/api/types";
+import type { QaFunnelStats, QaHandoffFunnel, QaPublicationStatus } from "@/api/types";
 import { cn } from "@/lib/utils";
 
 export interface QaFunnelProps {
   funnel: QaFunnelStats | null | undefined;
+  handoffFunnel?: QaHandoffFunnel | null;
   publication?: QaPublicationStatus | null;
   lastPrOpenedAt?: string | null;
   lastPrMergedAt?: string | null;
@@ -68,6 +69,7 @@ function stageHref(
 
 export function QaFunnel({
   funnel,
+  handoffFunnel,
   publication,
   lastPrOpenedAt,
   lastPrMergedAt,
@@ -232,6 +234,93 @@ export function QaFunnel({
           );
         })}
       </ol>
+
+      {handoffFunnel ? (
+        <div
+          data-testid="qa-handoff-funnel"
+          className="border-t border-border/50 pt-2 space-y-1.5"
+        >
+          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+            Fleet handoff funnel · tracker state: {handoffFunnel.tracker_state} to runtime
+          </p>
+          <ol className="grid grid-cols-2 gap-y-2 divide-border/60 sm:grid-cols-7 sm:divide-x">
+            {[
+              {
+                id: "admitted",
+                label: "admitted",
+                value: String(handoffFunnel.admitted),
+                sub: handoffFunnel.pending > 0 ? `${handoffFunnel.pending} pending` : "outbox total",
+                muted: false,
+              },
+              {
+                id: "offered",
+                label: "offered",
+                value: String(handoffFunnel.offered),
+                sub: "ready for fleet",
+                muted: false,
+              },
+              {
+                id: "tracker",
+                label: "tracker",
+                value: handoffFunnel.tracker_state,
+                sub: "unknown to runtime",
+                muted: true,
+              },
+              {
+                id: "merged-seen",
+                label: "merged seen",
+                value: String(handoffFunnel.merged_seen),
+                sub: "git trailer",
+                muted: false,
+              },
+              {
+                id: "deployed",
+                label: "deployed",
+                value: String(handoffFunnel.deployed),
+                sub: "ancestry match",
+                muted: false,
+              },
+              {
+                id: "verified",
+                label: "verified",
+                value: String(handoffFunnel.verified),
+                sub: "recovered",
+                muted: false,
+              },
+              {
+                id: "regressed",
+                label: "regressed",
+                value: String(handoffFunnel.regressed),
+                sub: "reopened gen",
+                muted: handoffFunnel.regressed === 0,
+              },
+            ].map((stage) => (
+              <li
+                key={stage.id}
+                className="px-0 sm:px-3 sm:first:pl-0 sm:last:pr-0"
+              >
+                <div className="px-1.5 py-0.5">
+                  <span className="block font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                    {stage.label}
+                  </span>
+                  <span
+                    data-testid={`qa-handoff-funnel-${stage.id}-value`}
+                    className={cn(
+                      "mt-0.5 block font-sans text-base font-medium leading-tight tracking-[-0.02em] tnum",
+                      stage.muted ? "text-muted-foreground" : "text-foreground",
+                    )}
+                  >
+                    {stage.value}
+                  </span>
+                  <span className="mt-0.5 block font-mono text-[10px] leading-none text-muted-foreground">
+                    {stage.sub}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
     </section>
   );
 }

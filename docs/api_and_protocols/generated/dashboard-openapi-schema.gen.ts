@@ -35951,6 +35951,7 @@ export interface components {
             error_detail?: string | null;
             /** Fingerprint */
             fingerprint?: string | null;
+            handoff?: components["schemas"]["QaHandoffItem"] | null;
             /** Healing Session Id */
             healing_session_id?: string | null;
             investigation_notes?: components["schemas"]["InvestigationNotes"] | null;
@@ -36234,17 +36235,97 @@ export interface components {
             name: string;
         };
         /**
+         * QaHandoffFunnel
+         * @description Durable QA-to-fleet handoff funnel counts on GET /api/qa/summary (bu-ejow5p.10 AC [4]).
+         *
+         *     Counts reflect rows in ``public.qa_handoffs``. Tracker-held stages between ``offered``
+         *     and ``merged_seen`` cannot be observed by the runtime and are explicitly ``"unknown"``.
+         */
+        QaHandoffFunnel: {
+            /**
+             * Admitted
+             * @default 0
+             */
+            admitted?: number;
+            /**
+             * Deployed
+             * @default 0
+             */
+            deployed?: number;
+            /**
+             * Dismissed
+             * @default 0
+             */
+            dismissed?: number;
+            /**
+             * Expired
+             * @default 0
+             */
+            expired?: number;
+            /**
+             * In Progress
+             * @default unknown
+             * @constant
+             */
+            in_progress?: "unknown";
+            /**
+             * Merged Seen
+             * @default 0
+             */
+            merged_seen?: number;
+            /**
+             * Offered
+             * @default 0
+             */
+            offered?: number;
+            /**
+             * Pending
+             * @default 0
+             */
+            pending?: number;
+            /**
+             * Pr Open
+             * @default unknown
+             * @constant
+             */
+            pr_open?: "unknown";
+            /**
+             * Regressed
+             * @default 0
+             */
+            regressed?: number;
+            /**
+             * Tracker State
+             * @default unknown
+             * @constant
+             */
+            tracker_state?: "unknown";
+            /**
+             * Verified
+             * @default 0
+             */
+            verified?: number;
+        };
+        /**
          * QaHandoffItem
          * @description Structure-only summary of one durable QA-to-fleet handoff outbox entry.
          */
         QaHandoffItem: {
             /** Call Site */
             call_site: string;
+            /** Closure Cause */
+            closure_cause?: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+            /** Deployed At */
+            deployed_at?: string | null;
+            /** Deployed Sha */
+            deployed_sha?: string | null;
+            /** Deployment Id */
+            deployment_id?: string | null;
             /** Dismissed Until */
             dismissed_until?: string | null;
             /** Dossier Case Id */
@@ -36258,6 +36339,8 @@ export interface components {
              * Format: date-time
              */
             first_seen: string;
+            /** Fix Commit Sha */
+            fix_commit_sha?: string | null;
             /** Generation */
             generation: number;
             /** Healing Attempt Id */
@@ -36274,6 +36357,8 @@ export interface components {
              * Format: date-time
              */
             last_seen: string;
+            /** Merged Seen At */
+            merged_seen_at?: string | null;
             /** Occurrence Total */
             occurrence_total: number;
             /** Offered At */
@@ -36298,6 +36383,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Verified At */
+            verified_at?: string | null;
         };
         /**
          * QaHandoffPage
@@ -36784,6 +36871,8 @@ export interface components {
             credentials_status?: components["schemas"]["QaCredentialsStatus"];
             /** @description Single-statement monotone remediation funnel for the requested since window. None when unavailable. */
             funnel?: components["schemas"]["QaFunnelStats"] | null;
+            /** @description Durable QA-to-fleet handoff funnel counts from public.qa_handoffs, exposing 'unknown' for tracker-held stages between offered and merged_seen. */
+            handoff_funnel?: components["schemas"]["QaHandoffFunnel"] | null;
             kpis: components["schemas"]["QaKpiBlock"];
             last_patrol?: components["schemas"]["QaPatrolSummary"] | null;
             /** Last Patrol At */

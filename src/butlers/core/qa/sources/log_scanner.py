@@ -644,6 +644,7 @@ class LogScannerSource:
         # Truncation telemetry — updated each time a cap is hit during discover()
         self.last_truncated: datetime | None = None
         self.last_truncated_reason: str | None = None
+        self.last_observed_activity_by_butler: dict[str, int] = {}
 
     @property
     def name(self) -> str:
@@ -670,6 +671,7 @@ class LogScannerSource:
 
         # fingerprint -> aggregation state
         aggregated: dict[str, _FindingAccumulator] = {}
+        self.last_observed_activity_by_butler = {}
 
         total_lines_parsed = 0
         entries_processed = 0
@@ -728,6 +730,10 @@ class LogScannerSource:
                     # Temporal filter
                     if entry.timestamp < cutoff:
                         continue
+
+                    self.last_observed_activity_by_butler[butler_name] = (
+                        self.last_observed_activity_by_butler.get(butler_name, 0) + 1
+                    )
 
                     # Budget only covers candidate error/warning entries;
                     # benign entries are skipped without consuming quota.

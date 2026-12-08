@@ -87,6 +87,7 @@ from butlers.core.qa import publisher_wiring
 from butlers.core.qa.breaker_state import EXTRA_ROWS_FOR_BACKOFF, derive_breaker_state
 from butlers.core.qa.github_pr import GithubPrClient, get_pr_client, parse_pr_url
 from butlers.core.qa.handoff import HandoffState, list_handoffs
+from butlers.core.qa.handoff_store import HANDOFF_COLUMNS
 from butlers.core.qa.journal import JournalStep
 from butlers.core.qa.known_issue_links import (
     DEFAULT_LINK_TTL,
@@ -619,6 +620,13 @@ class QaHandoffItem(BaseModel):
     healing_attempt_id: uuid.UUID | None = None
     dismissed_until: datetime | None = None
     offered_at: datetime | None = None
+    fix_commit_sha: str | None = None
+    merged_seen_at: datetime | None = None
+    deployment_id: uuid.UUID | None = None
+    deployed_sha: str | None = None
+    deployed_at: datetime | None = None
+    verified_at: datetime | None = None
+    closure_cause: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -666,6 +674,7 @@ class QaCaseDossier(BaseModel):
     # for every case (not just ``failed``) since the column is already on the
     # joined row; the UI only renders the banner in the ``failed`` state.
     error_detail: str | None = None
+    handoff: QaHandoffItem | None = None
 
 
 class QaCircuitBreaker(BaseModel):
@@ -766,6 +775,27 @@ class QaFunnelStats(BaseModel):
     recovered: int | None = None
 
 
+class QaHandoffFunnel(BaseModel):
+    """Durable QA-to-fleet handoff funnel counts on GET /api/qa/summary (bu-ejow5p.10 AC [4]).
+
+    Counts reflect rows in ``public.qa_handoffs``. Tracker-held stages between ``offered``
+    and ``merged_seen`` cannot be observed by the runtime and are explicitly ``"unknown"``.
+    """
+
+    admitted: int = 0
+    pending: int = 0
+    offered: int = 0
+    tracker_state: Literal["unknown"] = "unknown"
+    in_progress: Literal["unknown"] = "unknown"
+    pr_open: Literal["unknown"] = "unknown"
+    merged_seen: int = 0
+    deployed: int = 0
+    verified: int = 0
+    regressed: int = 0
+    dismissed: int = 0
+    expired: int = 0
+
+
 class QaSummary(BaseModel):
     """QA staffer status summary for the dashboard."""
 
@@ -793,6 +823,13 @@ class QaSummary(BaseModel):
         description=(
             "Single-statement monotone remediation funnel for the requested since window. "
             "None when unavailable."
+        ),
+    )
+    handoff_funnel: QaHandoffFunnel | None = Field(
+        default=None,
+        description=(
+            "Durable QA-to-fleet handoff funnel counts from public.qa_handoffs, exposing "
+            "'unknown' for tracker-held stages between offered and merged_seen."
         ),
     )
     last_pr_opened_at: datetime | None = Field(
@@ -1881,6 +1918,69 @@ async def _fetch_funnel_snapshot(
     )
 
 
+async def _fetch_handoff_funnel(pool: asyncpg.Pool) -> QaHandoffFunnel | None:
+    """Aggregate durable handoff funnel counts from ``public.qa_handoffs``."""
+    try:
+        row = await pool.fetchrow(
+            """
+            SELECT
+                COUNT(*)::int AS admitted,
+                COUNT(*) FILTER (WHERE state = 'pending')::int AS pending,
+                COUNT(*) FILTER (WHERE state = 'offered')::int AS offered,
+                COUNT(*) FILTER (WHERE state = 'merged_seen')::int AS merged_seen,
+                COUNT(*) FILTER (WHERE state = 'deployed')::int AS deployed,
+                COUNT(*) FILTER (WHERE state = 'verified')::int AS verified,
+                COUNT(*) FILTER (WHERE state = 'regressed')::int AS regressed,
+                COUNT(*) FILTER (WHERE state = 'dismissed')::int AS dismissed,
+                COUNT(*) FILTER (WHERE state = 'expired')::int AS expired
+            FROM public.qa_handoffs
+            """
+        )
+    except asyncpg.UndefinedTableError:
+        return QaHandoffFunnel()
+    except Exception:
+        return None
+    if row is None or "admitted" not in row:
+        return None
+    return QaHandoffFunnel(
+        admitted=int(row["admitted"] or 0),
+        pending=int(row["pending"] or 0),
+        offered=int(row["offered"] or 0),
+        tracker_state="unknown",
+        in_progress="unknown",
+        pr_open="unknown",
+        merged_seen=int(row["merged_seen"] or 0),
+        deployed=int(row["deployed"] or 0),
+        verified=int(row["verified"] or 0),
+        regressed=int(row["regressed"] or 0),
+        dismissed=int(row["dismissed"] or 0),
+        expired=int(row["expired"] or 0),
+    )
+
+
+async def _fetch_case_handoff(pool: asyncpg.Pool, case_id: uuid.UUID) -> QaHandoffItem | None:
+    """Return the latest durable handoff row linked to *case_id*, or ``None``."""
+    try:
+        row = await pool.fetchrow(
+            f"""
+            SELECT {HANDOFF_COLUMNS}
+            FROM public.qa_handoffs
+            WHERE healing_attempt_id = $1 OR dossier_case_id = $1
+            ORDER BY generation DESC, updated_at DESC, id DESC
+            LIMIT 1
+            """,
+            case_id,
+        )
+    except Exception:
+        return None
+    if row is None or "incident_key" not in row:
+        return None
+    try:
+        return QaHandoffItem(**dict(row))
+    except Exception:
+        return None
+
+
 async def _build_publication_status(
     pool: asyncpg.Pool,
     *,
@@ -2363,6 +2463,7 @@ async def get_qa_summary(
         held_oldest_at=held_oldest_at,
     )
     funnel = await _fetch_funnel_snapshot(pool, since)
+    handoff_funnel = await _fetch_handoff_funnel(pool)
 
     # Runtime-CLI credential health — the watcher-death signal (bu-hmdqz.9).
     # staffer_status only ever looks at patrol-run status and the healing
@@ -2380,6 +2481,7 @@ async def get_qa_summary(
         loop_conditions_known=loop_rows is not None,
         publication=publication,
         funnel=funnel,
+        handoff_funnel=handoff_funnel,
         last_pr_opened_at=last_pr_opened_at,
         last_pr_merged_at=last_pr_merged_at,
         last_pr_merged_number=last_pr_merged_number,
@@ -2922,6 +3024,7 @@ async def get_case(
         handled = row.get("export_retained") is True or row.get("refusal_recorded") is True
         absence_proven = row.get("pr_absence_proven") is True and handled
         proposal_state = "unpublished" if absence_proven else "ambiguous"
+    case_handoff = await _fetch_case_handoff(pool, case_id)
     dossier = QaCaseDossier(
         case=case,
         state_track_stage=case.state,
@@ -2938,6 +3041,7 @@ async def get_case(
         healing_session_id=row.get("healing_session_id"),
         session_ids=list(row.get("session_ids") or []),
         error_detail=row.get("error_detail"),
+        handoff=case_handoff,
     )
     return ApiResponse(data=dossier)
 

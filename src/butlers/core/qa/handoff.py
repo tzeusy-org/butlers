@@ -236,16 +236,16 @@ async def admit_finding(
                     reason="below_recurrence_threshold",
                 )
 
-            prev_verified = await conn.fetchrow(
+            prev_closed = await conn.fetchrow(
                 """
                 SELECT id, generation FROM public.qa_handoffs
-                WHERE incident_key = $1 AND state = 'verified'
+                WHERE incident_key = $1 AND state IN ('verified', 'regressed')
                 ORDER BY generation DESC LIMIT 1
                 """,
                 incident_key,
             )
-            generation = int(prev_verified["generation"]) + 1 if prev_verified is not None else 1
-            regression_of = prev_verified["id"] if prev_verified is not None else None
+            generation = int(prev_closed["generation"]) + 1 if prev_closed is not None else 1
+            regression_of = prev_closed["id"] if prev_closed is not None else None
 
             cap_reason = await evaluate_caps(
                 conn,

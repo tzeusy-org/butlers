@@ -46,6 +46,11 @@ from butlers.core.qa.dispatch import (
     dispatch_novel_findings,
 )
 from butlers.core.qa.findings import get_dispatch_queued_findings
+from butlers.core.qa.handoff_closure import (
+    HandoffClosureResult,
+    PatrolObservation,
+    run_handoff_closure,
+)
 from butlers.core.qa.job_isolation import JobIsolation, JobIsolationSettings, sweep_orphans
 from butlers.core.qa.journal import record_patrol_tick_events
 from butlers.core.qa.k8s_job_process import K8sJobProcess
@@ -343,6 +348,7 @@ class QaConfig(BaseModel):
     log_scanner_max_findings: int = 100
     dashboard_base_url: str | None = None
     log_scanner_max_total_lines: int = DEFAULT_MAX_TOTAL_LINES
+    handoff_closure_enabled: bool = True
     log_scanner_max_scan_seconds: float = DEFAULT_MAX_SCAN_SECONDS
     retention_cleanup_hour: int = _DEFAULT_RETENTION_CLEANUP_HOUR
     model_config = ConfigDict(extra="forbid")
@@ -1421,18 +1427,38 @@ class QaModule(Module):
             # Prune completed watchdog tasks before dispatching
             self._watchdog_tasks = [t for t in self._watchdog_tasks if not t.done()]
 
-            # Refresh managed repo clone before dispatch
+            # Refresh managed repo clone before closure and dispatch
+            clone_refresh_failed = False
             if self._managed_clone is not None:
                 try:
                     refreshed_root = await self._managed_clone.refresh()
                     self._repo_root = refreshed_root
+                    clone_refresh_failed = bool(
+                        getattr(self._managed_clone, "last_refresh_failed", False)
+                    )
                 except Exception:
+                    clone_refresh_failed = True
                     logger.warning(
                         "QaModule patrol %s: managed repo refresh failed (non-fatal); "
                         "using existing clone state",
                         patrol_id,
                         exc_info=True,
                     )
+
+            # Phase 3a: QA handoff loop closure (git trailers, deployments, recovery/regression)
+            await self._run_handoff_closure_phase(
+                pool,
+                patrol_id=patrol_id,
+                patrol_started_at=patrol_started_at,
+                discovery_complete=(
+                    error_detail is None
+                    and len(sources_polled) == len(self._sources)
+                    and len(sources_polled) > 0
+                ),
+                sources_polled=frozenset(sources_polled),
+                observed_findings=all_findings,
+                clone_refresh_failed=clone_refresh_failed,
+            )
 
             _dispatch_span = None
             _dispatch_span_token = None
@@ -2027,6 +2053,52 @@ class QaModule(Module):
             )
         except Exception:
             logger.warning("QaModule: check_open_pr_statuses failed (non-fatal)", exc_info=True)
+
+    async def _run_handoff_closure_phase(
+        self,
+        pool: Any,
+        *,
+        patrol_id: uuid.UUID,
+        patrol_started_at: datetime,
+        discovery_complete: bool,
+        sources_polled: frozenset[str],
+        observed_findings: list[QaFinding],
+        clone_refresh_failed: bool,
+        git_ref: str = "origin/main",
+    ) -> HandoffClosureResult | None:
+        """Advance open QA handoffs from git trailers, deployments, and recovery evidence."""
+        if not self._config.handoff_closure_enabled:
+            return None
+        opportunities: dict[str, int] = {}
+        for source in self._sources:
+            activity = getattr(source, "last_observed_activity_by_butler", None)
+            if isinstance(activity, dict):
+                for butler_name, count in activity.items():
+                    if isinstance(butler_name, str) and isinstance(count, int) and count > 0:
+                        opportunities[butler_name] = opportunities.get(butler_name, 0) + count
+        observation = PatrolObservation(
+            patrol_id=patrol_id,
+            patrol_started_at=patrol_started_at,
+            discovery_complete=discovery_complete,
+            sources_polled=sources_polled,
+            observed_findings=observed_findings,
+            observed_opportunities_by_butler=opportunities,
+        )
+        try:
+            return await run_handoff_closure(
+                pool,
+                repo_root=self._repo_root,
+                observation=observation,
+                git_ref=git_ref,
+                clone_refresh_failed=clone_refresh_failed,
+            )
+        except Exception:
+            logger.warning(
+                "QaModule patrol %s: handoff closure phase failed (non-fatal)",
+                patrol_id,
+                exc_info=True,
+            )
+            return None
 
     async def _reconcile_publication_capability(
         self,

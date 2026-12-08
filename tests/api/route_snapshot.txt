@@ -2495,7 +2495,7 @@ SCHEMA PytestRunReceipt 7d9fb8694000
 SCHEMA QaActiveBreakdown d40c17eb9585
 SCHEMA QaActiveDismissal 3ff14391ba8c
 SCHEMA QaAllTimeStats 8289d813f2fd
-SCHEMA QaCaseDossier 3eda217a4d56
+SCHEMA QaCaseDossier daa5df2fa4e5
 SCHEMA QaCaseSummary 0ea7d983c5d7
 SCHEMA QaCircuitBreaker f37bdf9d847f
 SCHEMA QaCredentialsStatus 456016a13c44
@@ -2504,7 +2504,8 @@ SCHEMA QaFindingRecord 95c578be2648
 SCHEMA QaFunnelStats 69727db72ae2
 SCHEMA QaGitAuthorStatus 11ca80ec0825
 SCHEMA QaGitAuthorUpdate ad009dd109f0
-SCHEMA QaHandoffItem f25747e59d85
+SCHEMA QaHandoffFunnel 9a44fa68d1c2
+SCHEMA QaHandoffItem dfe7b4c1a87f
 SCHEMA QaHandoffPage 71766c4efc17
 SCHEMA QaInvestigation 371ef9cc455e
 SCHEMA QaJournalEvent dfab38c8e20c
@@ -2521,7 +2522,7 @@ SCHEMA QaRepoConfigUpdate 200637e918ed
 SCHEMA QaRepoSyncResponse 926bbbab295c
 SCHEMA QaSourceBreakdown ec54c124482b
 SCHEMA QaStats24h 5c8a9f790694
-SCHEMA QaSummary 911a884bb780
+SCHEMA QaSummary 996d0e7a8d97
 SCHEMA QaTrends d7f92c83ca00
 SCHEMA QaTrendsDay fc8506ba0cc5
 SCHEMA QueueEntry 3c18fee920db
