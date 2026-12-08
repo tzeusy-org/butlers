@@ -935,6 +935,7 @@ async def _verify_investigation_patch(
     base_sha: str | None,
     config: QaDispatchConfig,
     sealed_export: SealedExport | None = None,
+    isolated: bool = False,
 ) -> VerificationReceipt:
     """Run dispatcher-owned red/green verification, persist the receipt, and journal it."""
     reproducer_nodes = _read_reproducer_nodes(worktree_path)
@@ -945,6 +946,7 @@ async def _verify_investigation_patch(
         head_ref=branch_name,
         reproducer_nodes=reproducer_nodes,
         sealed_export=sealed_export,
+        isolated=isolated,
         existing_receipt=existing_receipt,
         verifier_python=config.verify_python,
         timeout_seconds=config.verify_timeout_seconds,
@@ -1906,6 +1908,7 @@ async def _run_investigation_session(
             base_sha=base_sha,
             config=config,
             sealed_export=sealed_export,
+            isolated=isolation is not None,
         )
         if verification_receipt.diagnosis_outcome != "patch_ready":
             refusal = await retain_unpublished_proposal(

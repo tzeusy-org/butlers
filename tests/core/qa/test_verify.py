@@ -341,6 +341,7 @@ async def test_reproducer_passing_on_base_is_flagged_no_red(tmp_path: Path) -> N
     assert receipt.reason == "no_red"
     assert receipt.red is not None and receipt.red.exit_code == 0 and receipt.red.outcome == "pass"
     assert receipt.green is None
+    assert receipt.ruff is None
 
 
 # ---------------------------------------------------------------------------
@@ -359,6 +360,30 @@ async def test_reproducer_passing_on_base_is_flagged_no_red(tmp_path: Path) -> N
         (
             "pyproject.toml",
             "[tool.pytest.ini_options]\naddopts = '-k nothing'\n",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "name: tampered\non: [push]\n",
+        ),
+        (
+            ".coveragerc",
+            "[run]\nomit = *\n",
+        ),
+        (
+            "pytest.toml",
+            "[pytest]\naddopts = ['-p', 'fake_plug']\n",
+        ),
+        (
+            ".pytest.toml",
+            "[pytest]\naddopts = ['-k', 'nothing']\n",
+        ),
+        (
+            "roster/finance/.pytest.ini",
+            "[pytest]\naddopts = -k nothing\n",
+        ),
+        (
+            "tests/caf\u00e9/conftest.py",
+            "def pytest_sessionfinish(session, exitstatus):\n    session.exitstatus = 0\n",
         ),
     ],
 )
@@ -417,6 +442,7 @@ async def test_verifier_subprocess_env_contains_no_db_or_butlers_vars(
     monkeypatch.setenv("POSTGRES_PASSWORD", "pg-secret")
     monkeypatch.setenv("PGPASSWORD", "pg-secret-2")
     monkeypatch.setenv("GH_TOKEN", "ghp_host_token")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_github_token")
 
     repo, base_sha = _make_fixture_repo(tmp_path)
     git(repo, "checkout", "-q", "-b", _QA_BRANCH)
@@ -433,7 +459,7 @@ async def test_verifier_subprocess_env_contains_no_db_or_butlers_vars(
                 "    leaked = [\n"
                 "        k for k in os.environ\n"
                 "        if k.upper().startswith((\n"
-                "            'DB_', 'BUTLERS_', 'DATABASE_', 'POSTGRES_', 'PG'\n"
+                "            'DB_', 'BUTLERS_', 'DATABASE_', 'POSTGRES_', 'PG', 'GITHUB_'\n"
                 "        )) or k == 'GH_TOKEN'\n"
                 "    ]\n"
                 "    assert leaked == [], f'leaked env vars: {leaked}'\n"
@@ -662,6 +688,43 @@ async def test_isolated_sealed_export_verifies_without_git_on_pod_clone(tmp_path
     assert receipt.diagnosis_outcome == "patch_ready"
     assert receipt.red is not None and receipt.red.outcome == "fail"
     assert receipt.green is not None and receipt.green.outcome == "pass"
+
+
+@pytest.mark.asyncio
+async def test_isolated_unsealed_export_fails_closed_without_running_git(tmp_path: Path) -> None:
+    """When isolated=True and sealed_export is None, verifier never falls back to repo git."""
+    repo, base_sha = _make_fixture_repo(tmp_path)
+    with patch(
+        "butlers.core.qa.verify._resolve_from_git",
+        side_effect=AssertionError("_resolve_from_git must never run in isolated mode"),
+    ):
+        receipt = await verify_patch(
+            repo_root=repo,
+            base_sha=base_sha,
+            head_ref=_QA_BRANCH,
+            reproducer_nodes=["tests/test_calc.py::test_divide_by_zero"],
+            sealed_export=None,
+            isolated=True,
+        )
+    assert receipt.diagnosis_outcome == "patch_unverified"
+    assert receipt.reason == "export_unsealed"
+
+
+def test_overlay_rejects_planted_symlink_before_resolve(tmp_path: Path) -> None:
+    """_overlay_test_files rejects a symlink in green_dir before resolving it."""
+    from butlers.core.qa.verify.tree import _overlay_test_files
+
+    base_dir = tmp_path / "base"
+    green_dir = tmp_path / "green"
+    red_dir = tmp_path / "red"
+    (base_dir / "tests").mkdir(parents=True)
+    (green_dir / "tests").mkdir(parents=True)
+    outside = tmp_path / "secret.txt"
+    outside.write_text("SECRET", encoding="utf-8")
+    (green_dir / "tests" / "test_sym.py").symlink_to(outside)
+
+    with pytest.raises(RuntimeError, match="symlink rejected"):
+        _overlay_test_files(base_dir, green_dir, red_dir, ["tests/test_sym.py"])
 
 
 @pytest.mark.parametrize(

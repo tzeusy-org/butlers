@@ -31318,6 +31318,8 @@ export interface components {
             headline: string;
             /** Hypothesis */
             hypothesis: string;
+            /** Reproducer Nodes */
+            reproducer_nodes?: string[];
             /**
              * Schema Version
              * @enum {integer}
@@ -35795,6 +35797,56 @@ export interface components {
             total_domains: number;
         };
         /**
+         * PytestRunReceipt
+         * @description Execution receipt for a single RED or GREEN pytest invocation.
+         */
+        PytestRunReceipt: {
+            /** Command */
+            command: string[];
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms?: number;
+            /**
+             * Errors
+             * @default 0
+             */
+            errors?: number;
+            /** Exit Code */
+            exit_code?: number | null;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed?: number;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "fail" | "pass" | "red_uncertain" | "not_run" | "timeout" | "error";
+            /**
+             * Output Tail
+             * @default
+             */
+            output_tail?: string;
+            /**
+             * Passed
+             * @default 0
+             */
+            passed?: number;
+            /**
+             * Skipped
+             * @default 0
+             */
+            skipped?: number;
+            /**
+             * Timed Out
+             * @default false
+             */
+            timed_out?: boolean;
+        };
+        /**
          * QaActiveBreakdown
          * @description Small active-case status breakdown for the QA dossier dashboard.
          */
@@ -35886,6 +35938,7 @@ export interface components {
              * @default 0
              */
             tracked_occurrences_since_link?: number;
+            verification_receipt?: components["schemas"]["VerificationReceipt"] | null;
         };
         /**
          * QaCaseSummary
@@ -37681,6 +37734,38 @@ export interface components {
             instruction?: string | null;
             /** Priority */
             priority?: number | null;
+        };
+        /**
+         * RuffRunReceipt
+         * @description Execution receipt for ``ruff check`` on changed Python files.
+         */
+        RuffRunReceipt: {
+            /** Changed Python Files */
+            changed_python_files?: string[];
+            /** Command */
+            command: string[];
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms?: number;
+            /** Exit Code */
+            exit_code?: number | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "pass" | "fail" | "skipped" | "timeout" | "error";
+            /**
+             * Output Tail
+             * @default
+             */
+            output_tail?: string;
+            /**
+             * Timed Out
+             * @default false
+             */
+            timed_out?: boolean;
         };
         /**
          * Rule
@@ -42201,6 +42286,52 @@ export interface components {
              * @enum {string}
              */
             state?: "verified" | "unverified";
+        };
+        /**
+         * VerificationReceipt
+         * @description Trusted dispatcher-executed verification receipt for one QA patch.
+         */
+        VerificationReceipt: {
+            /** Base Sha */
+            base_sha?: string | null;
+            /** Base Tree Digest */
+            base_tree_digest?: string | null;
+            /**
+             * Diagnosis Outcome
+             * @enum {string}
+             */
+            diagnosis_outcome: "patch_ready" | "patch_unverified";
+            green?: components["schemas"]["PytestRunReceipt"] | null;
+            /** Head Sha */
+            head_sha?: string | null;
+            /** Head Tree Digest */
+            head_tree_digest?: string | null;
+            /**
+             * Infra Touched
+             * @default false
+             */
+            infra_touched?: boolean;
+            /** Infra Touched Files */
+            infra_touched_files?: string[];
+            /** Reason */
+            reason: string;
+            red?: components["schemas"]["PytestRunReceipt"] | null;
+            /** Reproducer Nodes */
+            reproducer_nodes?: string[];
+            /**
+             * Reused
+             * @default false
+             */
+            reused?: boolean;
+            ruff?: components["schemas"]["RuffRunReceipt"] | null;
+            /**
+             * Schema Version
+             * @default 1
+             * @constant
+             */
+            schema_version?: 1;
+            /** Verified At */
+            verified_at?: string;
         };
         /**
          * VerifyAllResult

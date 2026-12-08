@@ -24,9 +24,11 @@ from butlers.core.qa.dispatch import (
     QaDispatchConfig,
     _diagnosis_unsupported_detail,
     _is_circuit_breaker_tripped,
+    _patch_unverified_detail,
     dispatch_qa_investigation,
 )
 from butlers.core.qa.publication.retention import retain_export
+from butlers.core.qa.verify import VerificationReceipt
 from tests.core.qa.publication_fakes import synthetic_export
 from tests.core.qa.test_dispatch import _make_finding, _make_triaged
 
@@ -179,5 +181,47 @@ async def test_the_unsupported_marker_matches_exactly_not_as_a_like_pattern(db_p
     patrol = await _patrol(db_pool)
     # '_' is a LIKE wildcard: a near-miss marker must neither hold nor read as a success.
     await _attempt(db_pool, patrol, error_detail="diagnosisXunsupported: lookalike")
+
+    assert await get_paused_proposal(db_pool, _FP, 7) is None
+
+
+async def test_patch_unverified_attempts_do_not_trip_breaker_in_admission_and_dashboard(
+    db_pool,
+) -> None:
+    patrol = await _patrol(db_pool)
+    receipt = VerificationReceipt(diagnosis_outcome="patch_unverified", reason="no_reproducer")
+    for idx in range(7):
+        await _attempt(
+            db_pool,
+            patrol,
+            error_detail=_patch_unverified_detail(receipt),
+            retained=(idx % 2 == 0),
+        )
+    assert await _tripped_both_ways(db_pool) == (False, False)
+
+
+async def test_retained_patch_unverified_holds_its_fingerprint(db_pool) -> None:
+    patrol = await _patrol(db_pool)
+    receipt = VerificationReceipt(diagnosis_outcome="patch_unverified", reason="no_red")
+    attempt = await _attempt(
+        db_pool,
+        patrol,
+        error_detail=_patch_unverified_detail(receipt),
+        retained=True,
+    )
+
+    assert await get_paused_proposal(db_pool, _FP, 7) == attempt
+    assert await get_paused_proposal(db_pool, "b" * 64, 7) is None
+
+
+async def test_unretained_patch_unverified_does_not_hold_its_fingerprint(db_pool) -> None:
+    patrol = await _patrol(db_pool)
+    receipt = VerificationReceipt(diagnosis_outcome="patch_unverified", reason="verify_timeout")
+    await _attempt(
+        db_pool,
+        patrol,
+        error_detail=_patch_unverified_detail(receipt, unretained_category="export_unretained"),
+        retained=False,
+    )
 
     assert await get_paused_proposal(db_pool, _FP, 7) is None
