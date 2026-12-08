@@ -62,7 +62,12 @@ class _Provider(CalendarProvider):
         if self.fail_update is not None:
             raise self.fail_update
         self.updates.append(event_id)
-        return self.events[event_id]
+        if event_id not in self.events:
+            raise CalendarRequestError(status_code=404, message="not found")
+        event = self.events[event_id] = self.events[event_id].model_copy(
+            update={"title": patch.title, "start_at": patch.start_at, "end_at": patch.end_at}
+        )
+        return event
 
     async def delete_event(self, *, calendar_id, event_id):
         if self.fail_delete is not None:
@@ -676,3 +681,116 @@ async def test_a_cron_task_stays_parked_as_its_next_occurrence_moves(db_pool, mo
     await db_pool.execute("UPDATE scheduled_tasks SET cron = '0 10 * * *' WHERE id = $1", task_id)
     await mod._push_internal_events_to_provider()
     assert provider.creates == 1
+
+
+def _forget_checks() -> None:
+    """The read-back is throttled per task; a test that edits twice lets the interval pass."""
+    from butlers.modules.calendar import internal_projection
+
+    internal_projection._MIRROR_CHECKED_AT.clear()
+
+
+async def _receipts(pool):
+    return await pool.fetch(
+        "SELECT action_status, action_payload, action_result FROM calendar_action_log "
+        "WHERE action_type = 'mirror_revert' ORDER BY created_at"
+    )
+
+
+async def test_an_edit_made_on_google_is_put_back_with_one_receipt(db_pool):
+    task_id = await _task(db_pool)
+    provider = _Provider()
+    mod = _module(db_pool, provider)
+    await mod._push_internal_events_to_provider()
+    event_id = (await _row(db_pool, task_id))["calendar_event_id"]
+    original = provider.events[event_id]
+    provider.events[event_id] = original.model_copy(
+        update={
+            "title": "Moved by hand",
+            "start_at": original.start_at + timedelta(hours=3),
+            "end_at": original.end_at + timedelta(hours=3),
+        }
+    )
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    restored = provider.events[event_id]
+    assert (restored.title, restored.start_at) == (original.title, original.start_at)
+    receipts = await _receipts(db_pool)
+    assert len(receipts) == 1 and receipts[0]["action_status"] == "applied"
+
+    # A later pass finds the copy as the task says: nothing more is written or sent.
+    _forget_checks()
+    updates = len(provider.updates)
+    await mod._push_internal_events_to_provider()
+    assert len(provider.updates) == updates
+    assert len(await _receipts(db_pool)) == 1
+
+
+async def test_the_same_google_revision_seen_twice_writes_one_receipt(db_pool):
+    task_id = await _task(db_pool)
+    provider = _Provider()
+    mod = _module(db_pool, provider)
+    await mod._push_internal_events_to_provider()
+    event_id = (await _row(db_pool, task_id))["calendar_event_id"]
+    edited = provider.events[event_id].model_copy(update={"title": "Renamed by hand"})
+    provider.events[event_id] = edited
+    provider.fail_update = CalendarRequestError(status_code=500, message="boom")
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()  # the put-back fails; the copy stays edited
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert len(await _receipts(db_pool)) == 1
+
+
+async def test_an_event_deleted_on_google_is_created_again_with_one_receipt(db_pool):
+    task_id = await _task(db_pool)
+    provider = _Provider()
+    mod = _module(db_pool, provider)
+    await mod._push_internal_events_to_provider()
+    event_id = (await _row(db_pool, task_id))["calendar_event_id"]
+    provider.events.pop(event_id)
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert provider.creates == 2
+    row = await _row(db_pool, task_id)
+    assert row["calendar_event_id"] in provider.events and row["mirror_state"] == "mirrored"
+    assert len(await _receipts(db_pool)) == 1
+
+
+async def test_an_unannounced_receipt_is_retried_until_the_broker_takes_it(db_pool, monkeypatch):
+    from butlers.modules.calendar import mirror_drift
+
+    task_id = await _task(db_pool)
+    provider = _Provider()
+    mod = _module(db_pool, provider)
+    await mod._push_internal_events_to_provider()
+    event_id = (await _row(db_pool, task_id))["calendar_event_id"]
+    provider.events[event_id] = provider.events[event_id].model_copy(update={"title": "Edited"})
+    calls: list[str] = []
+
+    async def _down(pool, receipt_id, payload, origin, now):
+        calls.append("down")
+        raise RuntimeError("broker down")
+
+    monkeypatch.setattr(mirror_drift, "announce", _down)
+    _forget_checks()
+    await mod._push_internal_events_to_provider()  # the first announcement fails: retriable
+    await mod._push_internal_events_to_provider()  # the sweep tries again, still down
+    assert len(calls) >= 2
+
+    async def _up(pool, receipt_id, payload, origin, now):
+        calls.append("up")
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _up)
+    await mod._push_internal_events_to_provider()
+    await mod._push_internal_events_to_provider()
+    assert calls.count("up") == 1  # taken once, then never again
+    result = (await _receipts(db_pool))[0]["action_result"]
+    assert "true" in str(result).lower()

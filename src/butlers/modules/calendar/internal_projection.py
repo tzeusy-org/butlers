@@ -315,6 +315,8 @@ class InternalProjectionMixin:
             status = await mirror_drift.announce(pool, receipt_id, payload, origin, now)
         except Exception:
             logger.warning("Calendar mirror revert announcement failed", exc_info=True)
+            with contextlib.suppress(Exception):  # the sweep retries it, up to the cap
+                await mirror_drift.mark_announced(pool, receipt_id, attempts=1, done=False)
             return "error"
         done = status not in ("error", "skipped")
         attempts = 0 if done else mirror_drift.MAX_ANNOUNCE_ATTEMPTS

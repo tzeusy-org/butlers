@@ -41,7 +41,7 @@ CANDIDATE_PRIORITY = 55
 CANDIDATE_CATEGORY = "calendar_reminder"
 
 _UNANNOUNCED_SQL = """
-SELECT id, action_payload
+SELECT id, action_payload, action_result
 FROM calendar_action_log
 WHERE action_type = 'mirror_revert'
   AND COALESCE(action_result ->> 'announced', 'false') = 'false'
@@ -185,13 +185,14 @@ async def mark_announced(pool: Any, receipt_id: Any, *, attempts: int, done: boo
     )
 
 
-async def announce_pending(pool: Any, origin_butler: str, announcer: Any = announce) -> None:
+async def announce_pending(pool: Any, origin_butler: str, announcer: Any = None) -> None:
     """Announce every receipt the broker has not taken. Never raises; stops at the first outage."""
     try:
         rows = await pool.fetch(_UNANNOUNCED_SQL, MAX_ANNOUNCE_ATTEMPTS)
     except Exception:
         logger.warning("mirror drift: unannounced receipts unreadable", exc_info=True)
         return
+    announcer = announcer or announce
     now = datetime.now(UTC)
     for row in rows:
         payload = row["action_payload"]
@@ -206,4 +207,12 @@ async def announce_pending(pool: Any, origin_butler: str, announcer: Any = annou
             )
         except Exception:
             logger.warning("mirror drift: announcement failed", exc_info=True)
+            result = row["action_result"]
+            if isinstance(result, str):
+                result = json.loads(result)
+            tried = int((result or {}).get("attempts") or 0)
+            try:
+                await mark_announced(pool, row["id"], attempts=tried + 1, done=False)
+            except Exception:
+                logger.warning("mirror drift: attempt not counted", exc_info=True)
             return

@@ -257,7 +257,7 @@ async def test_the_sweep_retries_an_unannounced_receipt_and_marks_it_done() -> N
     from butlers.modules.calendar import mirror_drift
 
     payload = {"title": "Synthetic block", "start": START.isoformat(), "reasons": ["moved"]}
-    pool = _SweepPool([{"id": "r1", "action_payload": payload}])
+    pool = _SweepPool([{"id": "r1", "action_payload": payload, "action_result": {}}])
     announcer = AsyncMock(return_value="accepted")
     await mirror_drift.announce_pending(pool, "general", announcer)
     announcer.assert_awaited_once()
@@ -269,18 +269,21 @@ async def test_the_sweep_stops_at_a_broker_outage_and_does_not_mark_done() -> No
 
     payload = {"title": "Synthetic block", "start": START.isoformat(), "reasons": ["moved"]}
     pool = _SweepPool(
-        [{"id": "r1", "action_payload": payload}, {"id": "r2", "action_payload": payload}]
+        [
+            {"id": "r1", "action_payload": payload, "action_result": {"attempts": 2}},
+            {"id": "r2", "action_payload": payload, "action_result": {}},
+        ]
     )
     announcer = AsyncMock(side_effect=RuntimeError("broker down"))
     await mirror_drift.announce_pending(pool, "general", announcer)
     assert announcer.await_count == 1
-    assert pool.executed == []
+    assert pool.executed[-1][1][1:] == (False, 3)
 
 
 async def test_a_refusing_broker_is_not_retried() -> None:
     from butlers.modules.calendar import mirror_drift
 
     payload = {"title": "Synthetic block", "start": START.isoformat(), "reasons": ["moved"]}
-    pool = _SweepPool([{"id": "r1", "action_payload": payload}])
+    pool = _SweepPool([{"id": "r1", "action_payload": payload, "action_result": {}}])
     await mirror_drift.announce_pending(pool, "general", AsyncMock(return_value="skipped"))
     assert pool.executed[-1][1][1:] == (False, mirror_drift.MAX_ANNOUNCE_ATTEMPTS)
