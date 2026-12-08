@@ -323,13 +323,16 @@ async def test_executor_unavailable_opens_capability_episode_without_funnel_and_
 
 async def test_executor_env_unfit_opens_degraded_capability_condition_and_resolves(db_pool) -> None:
     pool = db_pool
-    patrol_id = await _patrol(pool, "error")
+    patrol_id = await _patrol(pool)
     await _attempt(
         pool,
         patrol_id,
         "failed",
         "executor_env_unfit: RuntimeError: authentication failed",
     )
+
+    before = (await _call(_app_for(pool), "GET", "/api/qa/summary")).json()["data"]
+    assert before["staffer_status"] == "healthy"
 
     await rl.reconcile_remediation_loop(pool)
     active = await _active(pool, rl.CAPABILITY_SOURCE)
@@ -343,3 +346,5 @@ async def test_executor_env_unfit_opens_degraded_capability_condition_and_resolv
     await _attempt(pool, patrol_id, "pr_merged", None)
     await rl.reconcile_remediation_loop(pool)
     assert await _active(pool, rl.CAPABILITY_SOURCE) == []
+    after = (await _call(_app_for(pool), "GET", "/api/qa/summary")).json()["data"]
+    assert after["staffer_status"] == "healthy"
