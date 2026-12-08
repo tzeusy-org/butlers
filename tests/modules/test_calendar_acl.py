@@ -277,3 +277,27 @@ async def test_the_google_provider_refuses_an_endless_acl() -> None:
     provider._request_google_json = AsyncMock(return_value={"items": [], "nextPageToken": "again"})
     with pytest.raises(CalendarRequestError):
         await provider.get_calendar_acl(calendar_id="cal")
+
+
+async def test_a_naive_now_is_refused() -> None:
+    provider = _Provider([_rule("owner")])
+    with pytest.raises(ValueError):
+        await resolve_sole_writer(
+            provider,
+            calendar_id="cal",
+            owner_email=OWNER,
+            cached=None,
+            now=datetime(2026, 12, 8, 12, 0),
+        )
+    assert provider.calls == 0
+
+
+@pytest.mark.parametrize("owner", [None, "", "   "])
+async def test_an_empty_owner_address_reads_nothing_and_caches_nothing(owner) -> None:
+    provider = _Provider([_rule("owner")])
+    verdict, cache = await resolve_sole_writer(
+        provider, calendar_id="cal", owner_email=owner, cached=None, now=NOW
+    )
+    assert provider.calls == 0 and cache is None
+    assert verdict.known is False and verdict.sole_writer is False
+    assert verdict.reason == "owner_unknown"

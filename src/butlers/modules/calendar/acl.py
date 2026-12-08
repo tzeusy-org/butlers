@@ -32,7 +32,7 @@ _SCOPE_TYPES = frozenset({"user", "group", "domain", "default"})
 
 @dataclass(frozen=True)
 class SoleWriterVerdict:
-    """The answer, why, and a digest of the rules it relied on (never an address)."""
+    """The answer, why, and a digest of the rules it relied on (it holds no plaintext addresses)."""
 
     sole_writer: bool
     known: bool
@@ -126,11 +126,15 @@ async def resolve_sole_writer(
     is read; any failure, including a 403 for a role that may not read it, is an unknown verdict
     and clears the cache.
     """
+    if now.tzinfo is None:
+        raise ValueError("resolve_sole_writer needs a timezone-aware now")
     owner = (owner_email or "").strip().casefold()
-    if owner:
-        hit = _from_cache(cached, owner, now)
-        if hit is not None:
-            return hit, cached
+    if not owner:
+        # No owner address means nothing to compare with: no read, and nothing is cached.
+        return SoleWriterVerdict(False, False, "owner_unknown"), None
+    hit = _from_cache(cached, owner, now)
+    if hit is not None:
+        return hit, cached
     try:
         rules = await provider.get_calendar_acl(calendar_id=calendar_id)
     except Exception as exc:
@@ -139,4 +143,4 @@ async def resolve_sole_writer(
     if not isinstance(rules, list):
         return SoleWriterVerdict(False, False, "unreadable"), None
     verdict = evaluate_sole_writer(rules, owner)
-    return verdict, _cache_entry(verdict, owner, now) if owner else None
+    return verdict, _cache_entry(verdict, owner, now)
