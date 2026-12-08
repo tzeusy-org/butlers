@@ -162,6 +162,10 @@ async def _resolve_people(pool: asyncpg.Pool, emails: set[str]) -> dict[str, dic
     leaves its ``has-email`` facts active.  One entity holding an address under several casings
     is one claimant.  See ``_merge_claimants`` for the rule; an email that stays ambiguous between
     active entities is left out, like one that resolves to nothing.
+
+    This resolver stays separate from the canonical one by decision: the canonical resolver
+    ignores tombstoned entities entirely, so routing debriefs through it would name a person
+    whose only ``no_contact`` or ``memorial`` record has been merged away or deleted.
     """
     if not emails:
         return {}
