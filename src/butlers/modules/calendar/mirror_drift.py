@@ -34,6 +34,7 @@ from .models import CalendarEvent, EventStatus
 
 logger = logging.getLogger(__name__)
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 MIRROR_REVERT_ACTION = "mirror_revert"
 #: One provider read per task at most this often (the pass itself runs on every sync).
 CHECK_INTERVAL = timedelta(minutes=10)
@@ -99,6 +100,29 @@ def find_divergence(
     seen = {"title": remote.title, "start": _iso(remote.start_at), "end": _iso(remote.end_at)}
     revision = remote.etag or hashlib.sha256(json.dumps(seen).encode()).hexdigest()
     return {"reasons": reasons, "seen": seen, "revision": revision}
+
+
+def view_digest(title: str, start: datetime, end: datetime) -> str:
+    """What the owner sees of an event (title, start, end), as a digest of what was last pushed."""
+    return hashlib.sha256(json.dumps([title.strip(), _iso(start), _iso(end)]).encode()).hexdigest()
+
+
+def find_edit(remote: CalendarEvent | None, *, stored_view: str | None) -> dict[str, Any] | None:
+    """An edit on Google relative to what the last landed push sent, before the next push.
+
+    Used when Butlers' own terms changed, so the provider copy legitimately differs from them:
+    the copy is compared with the *view digest of the last push* instead. A copy that is gone is
+    always a divergence; without a stored digest (an older row) only deletion is detectable.
+    """
+    if remote is None or remote.status == EventStatus.cancelled:
+        return find_divergence(remote, title="", start=_EPOCH, end=_EPOCH)
+    if stored_view is None:
+        return None
+    if view_digest(remote.title or "", remote.start_at, remote.end_at) == stored_view:
+        return None
+    seen = {"title": remote.title, "start": _iso(remote.start_at), "end": _iso(remote.end_at)}
+    revision = remote.etag or hashlib.sha256(json.dumps(seen).encode()).hexdigest()
+    return {"reasons": ["edited"], "seen": seen, "revision": revision}
 
 
 async def read_remote(
@@ -167,6 +191,8 @@ def _line(payload: dict[str, Any], zone: Any = UTC) -> str:
     reasons = payload.get("reasons") or []
     if "deleted" in reasons:
         return f"{title} was deleted on Google. I put it back."
+    if "edited" in reasons:
+        return f"{title} was changed on Google. I put it back as it was."
     start = datetime.fromisoformat(payload["start"]).astimezone(zone)
     if "moved" in reasons:
         return f"{title} was moved on Google. I put it back at {start:%a %d %b %H:%M %Z}."

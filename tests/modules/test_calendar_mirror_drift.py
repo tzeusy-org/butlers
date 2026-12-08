@@ -17,6 +17,7 @@ import pytest
 from butlers.modules.calendar import CalendarEvent, CalendarModule
 from butlers.modules.calendar.errors import CalendarRequestError
 from butlers.modules.calendar.internal_projection import _mirror_fingerprint
+from butlers.modules.calendar.mirror_drift import view_digest
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 START = NOW + timedelta(days=1)
@@ -130,6 +131,7 @@ def _event(**changes: Any) -> CalendarEvent:
 
 def _record() -> dict[str, Any]:
     fingerprint = _mirror_fingerprint("Synthetic block", START, END, "UTC", None, None)
+    fingerprint = f"{fingerprint}:{view_digest('Synthetic block', START, END)}"
     return {
         "id": TASK_ID,
         "name": "synthetic",
@@ -434,3 +436,48 @@ def test_the_sweep_query_only_reads_applied_receipts_under_the_cap() -> None:
 
     sql = mirror_drift._UNANNOUNCED_SQL
     assert "action_status = 'applied'" in sql and "< $1" in sql
+
+
+def _renamed_record() -> dict[str, Any]:
+    """The owner changed the task's own title in Butlers: a push is due."""
+    return {**_record(), "display_title": "Retitled in Butlers"}
+
+
+async def test_a_due_push_reads_the_copy_first_and_does_not_clobber_an_unseen_edit(
+    announced: AsyncMock,
+) -> None:
+    pool = _Pool()
+    mod = _module(pool)
+    # Google was dragged since the last push; the throttle window is open (a read just happened).
+    provider = _Provider(
+        _event(start_at=START + timedelta(hours=3), end_at=END + timedelta(hours=3), etag='"rev2"')
+    )
+    from butlers.modules.calendar.internal_projection import _MIRROR_CHECKED_AT
+
+    _MIRROR_CHECKED_AT.setdefault(mod, {})["11111111-1111-1111-1111-111111111111"] = NOW
+
+    outcome = await mod._mirror_one_task(provider, pool, "cal", _renamed_record(), NOW)
+
+    assert outcome == "updated"
+    assert pool.statuses() == ["applied"], "the edit got its receipt before it was overwritten"
+    assert announced.await_count == 1
+
+
+async def test_a_due_push_over_a_deleted_event_restores_it_with_a_receipt() -> None:
+    pool, provider = _Pool(), _Provider(_event())
+    provider.google_delete()
+    outcome = await mod_pass(_module(pool), provider, pool, _renamed_record())
+    assert outcome == "updated" and provider.cancelled is False
+    assert pool.statuses() == ["applied"]
+
+
+async def test_a_due_push_with_no_edit_on_google_writes_no_receipt() -> None:
+    pool, provider = _Pool(), _Provider(_event())
+    outcome = await mod_pass(_module(pool), provider, pool, _renamed_record())
+    assert outcome == "updated"
+    assert pool.receipts == {}
+    assert provider.updates[0].title == "Retitled in Butlers"
+
+
+async def mod_pass(mod, provider, pool, record, at=NOW):
+    return await mod._mirror_one_task(provider, pool, "cal", record, at)

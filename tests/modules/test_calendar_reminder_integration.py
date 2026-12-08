@@ -927,3 +927,40 @@ async def test_an_unchanged_reminder_sends_nothing_and_a_change_sends_one_update
     assert len(provider.update_calls) == 1
     await mod._push_internal_events_to_provider()
     assert len(provider.update_calls) == 1
+
+
+async def test_a_due_reminder_push_reads_first_and_receipts_an_unseen_edit(db_pool, monkeypatch):
+    from butlers.modules.calendar import mirror_drift
+
+    async def _broker(pool, receipt_id, payload, origin, now):
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _broker)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, starts_at = await _mirrored_reminder(db_pool, provider)
+    _forget_checks()
+    await mod._push_internal_events_to_provider()  # a clean read: the throttle window is open
+    provider.events[event_id] = provider.events[event_id].model_copy(
+        update={
+            "start_at": starts_at + timedelta(hours=5),
+            "end_at": starts_at + timedelta(hours=6),
+        }
+    )
+    # The owner changes the reminder in Butlers, so a push is due inside the throttle window.
+    await mod._update_native_reminder_event(
+        reminder_id=reminder_id,
+        title="Renamed in Butlers",
+        body=None,
+        start_at=None,
+        end_at=None,
+        timezone=None,
+        until_at=None,
+        recurrence_rule=None,
+        enabled=None,
+    )
+
+    await mod._push_internal_events_to_provider()
+
+    assert await _receipt_statuses(db_pool) == ["applied"], "the edit was seen before the push"
+    assert provider.events[event_id].title == "Renamed in Butlers"
+    assert provider.events[event_id].start_at == starts_at
