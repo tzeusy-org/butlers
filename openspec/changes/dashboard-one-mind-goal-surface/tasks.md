@@ -2,7 +2,7 @@
 
 - [ ] 1.1 Confirm ROOT allocation of the exact complete proposed paths/hunks and preserve every current foreign holder; create the actual OpenSpec scaffold with the installed CLI only after clearance.
 - [ ] 1.2 Reconcile PR4524 exact accepted recipient amendment as a prospective semantic union without modifying its three foreign paths.
-- [ ] 1.3 Resolve the full 45-change program collision union, including all 13 originally enumerated active contract collisions through owner-controlled adoption/archive or explicit atomic full-body/ID transfer; retain all 37 requirements and 281 scenario bodies in that account.
+- [ ] 1.3 Resolve the full 45-change program collision union, including all 13 originally enumerated active contract collisions through owner-controlled adoption/archive or explicit atomic full-body/ID transfer; account for all 37 requirements and 281 scenarios in `active-contract-coordination.md`; their bodies stay in their source files.
 - [ ] 1.4 Coordinate bu-60pwv6.6 requirement homes: D19 successor removals/transfers are explicit and the remaining unchanged split preserves exact bodies/headings/provenance.
 
 ## 2. Complete specification and experience
@@ -26,7 +26,7 @@
 - [ ] 4.1 Integrate the full bu-idcqzy Hold/Release/Stop-all semantic contract into Overview, persistent read-only shell status and D14 per-goal receipts; keep backend/RFC ownership and actual runtime gates separate without a D19 design-blocking edge.
 - [ ] 4.2 Specify the explicit future regional Pause retirement and historical door behavior, preserving current quarantine before cutover and the final D19 owner-signoff condition.
 - [ ] 4.3 Integrate bu-6qaju2.4/bu-0rbswe research-call audit with exact lineage, question, server-selected mode, opened URLs, citations and coverage; retain pending D20/retention/third-party/link-exception questions with their owners.
-- [ ] 4.4 Preserve every predecessor clause and scenario body, C1-C3/current/future accounts and foreign ownership; record current public chat proposals as pending adoption, not D19 authority.
+- [ ] 4.4 Preserve every predecessor clause and scenario body in its source, the disposition tables, C1-C3/current/future accounts and foreign ownership; record current public chat proposals as pending adoption, not D19 authority.
 - [ ] 4.5 Correct only rules.spec to rules.specs in openspec/config.yaml and demonstrate native OpenSpec instruction delivery while preserving all values/context and the independent public4513 hunks.
 - [ ] 4.6 Qualify all five amended synthetic mocks across light/dark, desktop/tablet/phone, native pointer/keyboard, Hold/release/unknown/partial status and research disclosure/coverage, including only-Theme theme changes, Dispatch statuses/rows/commit pills, 44×44 coarse targets, contrast and focus/content access.
 - [ ] 4.7 Retain immutable complete default before/after authoring diagnostics and automatic populations, require owned affected-authoring PASS against native1c4c with all owned errors resolved, and run exact strict/overwrite/full guards/fresh inventory/budgets/knip/hygiene on final bytes without a debt reset or product test.
