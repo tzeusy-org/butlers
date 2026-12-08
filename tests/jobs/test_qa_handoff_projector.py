@@ -22,6 +22,7 @@ from butlers.jobs.qa_handoff_projector import (
     OUTBOX_SCHEMA_VERSION,
     ConfigMapConflictError,
     ConfigMapState,
+    InClusterConfigMapClient,
     build_outbox_document,
     compute_packets_hash,
     fetch_handoff_packet_rows,
@@ -29,7 +30,12 @@ from butlers.jobs.qa_handoff_projector import (
     serialize_outbox_document,
 )
 from butlers.migrations import _build_alembic_config
-from butlers.testing.migration import create_migration_db, migration_db_name
+from butlers.testing.migration import (
+    create_migration_db,
+    init_db_sql_for_dbapi,
+    migration_bootstrap_db_url,
+    migration_db_name,
+)
 
 _NOW = datetime(2026, 12, 8, 3, 30, 0, tzinfo=UTC)
 
@@ -223,10 +229,50 @@ async def test_projector_cas_conflict_retries_once_then_fails() -> None:
     assert len(retry_fail.replace_calls) == 2
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("empty_rv", ["", "   "])
+def test_in_cluster_client_refuses_empty_resource_version(
+    monkeypatch: pytest.MonkeyPatch, empty_rv: str
+) -> None:
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "198.51.100.64")
+    monkeypatch.setenv("KUBERNETES_SERVICE_PORT", "6443")
+    client = InClusterConfigMapClient(
+        namespace="butlers-dev",
+        name="butlers-qa-handoff-outbox",
+    )
+    state = ConfigMapState(
+        name="butlers-qa-handoff-outbox",
+        namespace="butlers-dev",
+        resource_version=empty_rv,
+        data={},
+        metadata={"name": "butlers-qa-handoff-outbox", "namespace": "butlers-dev"},
+    )
+    with pytest.raises(RuntimeError, match="resourceVersion"):
+        client._replace_sync(state, {OUTBOX_DATA_KEY: "{}"})
+
+
+def _replay_init_db(postgres_container: Any, db_name: str, migration_user: str) -> None:
+    engine = create_engine(
+        migration_bootstrap_db_url(postgres_container, db_name), isolation_level="AUTOCOMMIT"
+    )
+    raw = engine.raw_connection()
+    try:
+        raw.autocommit = True
+        with raw.cursor() as cursor:
+            cursor.execute(
+                "SELECT set_config('butlers.connecting_user', %s, false)", (migration_user,)
+            )
+            cursor.execute(init_db_sql_for_dbapi())
+    finally:
+        raw.close()
+        engine.dispose()
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio(loop_scope="session")
 async def test_projector_role_reads_view_only_and_cannot_read_base_table(
     db_pool: asyncpg.Pool,
+    postgres_container: Any,
 ) -> None:
     finding = QaFinding(
         fingerprint=_fp("projector-view-fp"),
@@ -244,24 +290,83 @@ async def test_projector_role_reads_view_only_and_cannot_read_base_table(
     admitted = await admit_finding(db_pool, finding, patrols_seen=2)
     assert admitted.outcome == "offered" and admitted.handoff is not None
 
+    # View ownership matches public.qa_handoffs (ordinary migration owner, never superuser).
+    async with db_pool.acquire() as conn:
+        owners = await conn.fetchrow(
+            """
+            SELECT
+                (SELECT relowner FROM pg_class WHERE oid = 'public.qa_handoffs'::regclass)
+                    AS base_owner,
+                (SELECT relowner FROM pg_class WHERE oid = 'public.v_qa_handoff_packets'::regclass)
+                    AS view_owner,
+                current_database() AS db_name,
+                current_user AS migration_user
+            """
+        )
+        assert owners is not None
+        assert owners["view_owner"] == owners["base_owner"]
+        db_name = str(owners["db_name"])
+        migration_user = str(owners["migration_user"])
+
+        # Even the table owner cannot mutate through the OFFSET 0 non-updatable view.
+        with pytest.raises(asyncpg.FeatureNotSupportedError):
+            async with conn.transaction():
+                await conn.execute("DELETE FROM public.v_qa_handoff_packets")
+
     rows = await fetch_handoff_packet_rows(db_pool, db_role="qa_handoff_projector")
     assert len(rows) == 1
     assert rows[0]["handoff_id"] == admitted.handoff["id"]
 
-    # qa_handoff_projector must NOT be able to SELECT from public.qa_handoffs directly.
+    # qa_handoff_projector must NOT read base/unrelated tables or mutate the view.
     async with db_pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute('SET LOCAL ROLE "qa_handoff_projector"')
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
                 async with conn.transaction():
                     await conn.fetch("SELECT * FROM public.qa_handoffs")
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                async with conn.transaction():
+                    await conn.fetch("SELECT * FROM public.qa_findings")
+            with pytest.raises(asyncpg.PostgresError):
+                async with conn.transaction():
+                    await conn.execute("DELETE FROM public.v_qa_handoff_packets")
+            with pytest.raises(asyncpg.PostgresError):
+                async with conn.transaction():
+                    await conn.execute("UPDATE public.v_qa_handoff_packets SET state = 'dismissed'")
+            with pytest.raises(asyncpg.PostgresError):
+                async with conn.transaction():
+                    await conn.execute(
+                        "INSERT INTO public.v_qa_handoff_packets (handoff_id) "
+                        "VALUES (gen_random_uuid())"
+                    )
 
-        # Unrelated runtime role must NOT be able to SELECT from public.v_qa_handoff_packets.
+        # Unrelated runtime role must NOT read or mutate public.v_qa_handoff_packets.
         async with conn.transaction():
             await conn.execute('SET LOCAL ROLE "butler_general_rw"')
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
                 async with conn.transaction():
                     await conn.fetch("SELECT * FROM public.v_qa_handoff_packets")
+            with pytest.raises(asyncpg.PostgresError):
+                async with conn.transaction():
+                    await conn.execute("DELETE FROM public.v_qa_handoff_packets")
+
+    # Replaying scripts/init-db.sql must keep public.v_qa_handoff_packets fenced from
+    # runtime roles while keeping qa_handoff_projector working cleanly.
+    _replay_init_db(postgres_container, db_name, migration_user)
+
+    rows_after_replay = await fetch_handoff_packet_rows(db_pool, db_role="qa_handoff_projector")
+    assert len(rows_after_replay) == 1
+    assert rows_after_replay[0]["handoff_id"] == admitted.handoff["id"]
+
+    async with db_pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute('SET LOCAL ROLE "butler_general_rw"')
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                async with conn.transaction():
+                    await conn.fetch("SELECT * FROM public.v_qa_handoff_packets")
+            with pytest.raises(asyncpg.PostgresError):
+                async with conn.transaction():
+                    await conn.execute("DELETE FROM public.v_qa_handoff_packets")
 
 
 @pytest.mark.integration
@@ -287,7 +392,25 @@ def test_core_397_multi_schema_downgrade_keeps_view_until_last_schema(
         finally:
             engine.dispose()
 
+    def _owners_match() -> bool:
+        engine = create_engine(db_url)
+        try:
+            with engine.connect() as conn:
+                return bool(
+                    conn.execute(
+                        text(
+                            "SELECT (SELECT relowner FROM pg_class "
+                            "WHERE oid = 'public.qa_handoffs'::regclass) = "
+                            "(SELECT relowner FROM pg_class "
+                            "WHERE oid = 'public.v_qa_handoff_packets'::regclass)"
+                        )
+                    ).scalar()
+                )
+        finally:
+            engine.dispose()
+
     assert _view_exists() is True
+    assert _owners_match() is True
     command.downgrade(first, "core_396")
     assert _view_exists() is True
     command.downgrade(second, "core_396")

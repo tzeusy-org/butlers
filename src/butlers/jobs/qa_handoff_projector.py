@@ -166,6 +166,8 @@ class InClusterConfigMapClient:
         )
 
     def _replace_sync(self, current: ConfigMapState, data: dict[str, str]) -> None:
+        if not current.resource_version or not current.resource_version.strip():
+            raise RuntimeError("ConfigMap resourceVersion is required for compare-and-swap update")
         metadata = dict(current.metadata)
         metadata["name"] = current.name
         metadata["namespace"] = current.namespace

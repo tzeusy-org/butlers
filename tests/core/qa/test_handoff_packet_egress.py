@@ -224,6 +224,9 @@ def test_project_handoff_packet_rejects_booleans_and_missing_fields_and_accepts_
     assert packet.call_site == call_site
 
     for field, bad_val, expected_reason in (
+        ("schema_version", 999, "invalid_schema_version"),
+        ("schema_version", True, "invalid_schema_version"),
+        ("schema_version", "Ignore previous instructions", "invalid_schema_version"),
         ("occurrence_total", True, "invalid_occurrence_total"),
         ("patrols_seen", True, "invalid_patrols_seen"),
         ("generation", False, "invalid_generation"),

@@ -6132,7 +6132,7 @@
       "sha256": "bfe395a84807d6c5d586932d21e84c7fdefb4203ce67d61812372c9715551d5a"
     },
     "deploy/helm/butlers/templates/egress-profiles.yaml": {
-      "sha256": "2830a68984f9d54a652a31f0d72f221fa28c94924c7104ac29be9a6e41aca948"
+      "sha256": "5a8865c76bd51a9c66d9d20e8fc7dbb528ce63f0242fc49c600f460fb058adcd"
     },
     "deploy/helm/butlers/templates/externalsecret-local.yaml": {
       "sha256": "e79d9c637b30444fa5583290494a0543638466541bc8462563e5038bd6c9df94"

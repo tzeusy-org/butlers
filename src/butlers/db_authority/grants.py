@@ -305,12 +305,6 @@ _REPLAY_WIDENED: dict[str, RelationGrant] = {
         {},
         "migration: vendored Public Suffix List snapshot; read only through the definer functions",
     ),
-    "v_qa_handoff_packets": _replay_widened(
-        _NONE,
-        {},
-        "core_397: structure-only QA handoff packet view; SELECT granted to "
-        "qa_handoff_projector and owner only",
-    ),
     "vendor_doors": _replay_widened(
         _NONE,
         {},
@@ -400,6 +394,13 @@ _BOUNDARIES: dict[str, RelationGrant] = {
     "user_context": RelationGrant(
         frozenset({"SELECT", "INSERT", "UPDATE"}),
         reason="DND single writer: FORCE RLS policy is the write fence; no DELETE",
+    ),
+    "v_qa_handoff_packets": RelationGrant(
+        _NONE,
+        reason=(
+            "core_397: structure-only QA handoff packet view; read only by "
+            "qa_handoff_projector and owner, revoked on init-db replay"
+        ),
     ),
 }
 

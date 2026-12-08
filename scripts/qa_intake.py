@@ -27,6 +27,7 @@ from typing import Any, Final
 
 from butlers.core.qa.handoff_packet import (
     ALLOWED_PACKET_KEYS,
+    HANDOFF_PACKET_SCHEMA_VERSION,
     HandoffPacket,
     HandoffPacketValidationError,
     project_handoff_packet,
@@ -46,6 +47,8 @@ MAX_FUTURE_SKEW_SECONDS: Final[int] = 300
 EXIT_OUTBOX_INVALID: Final[int] = 2
 
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
+_BEAD_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_PLACEHOLDER_NEW_BEAD_ID: Final[str] = "<new-bead-id>"
 _CLOSED_BEAD_STATUSES: Final[frozenset[str]] = frozenset({"closed", "tombstone"})
 
 CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -68,6 +71,7 @@ class IntakeDecision:
     handoff_id: str | None = None
     incident_key: str | None = None
     argv: list[str] | None = None
+    dep_argv: list[str] | None = None
     human_duplicate_candidates: list[str] = field(default_factory=list)
 
 
@@ -96,6 +100,7 @@ class IntakeReport:
                     "handoff_id": d.handoff_id,
                     "incident_key": d.incident_key,
                     "argv": d.argv,
+                    "dep_argv": d.dep_argv,
                     "human_duplicate_candidates": d.human_duplicate_candidates,
                 }
                 for d in self.decisions
@@ -158,11 +163,10 @@ def parse_and_validate_outbox(
         raise OutboxInvalidError("invalid_packets_list")
 
     content_hash = doc.get("content_hash")
-    if content_hash is not None:
-        if not isinstance(content_hash, str) or not _HEX64_RE.fullmatch(content_hash):
-            raise OutboxInvalidError("invalid_content_hash")
-        if compute_packets_hash(packets) != content_hash:
-            raise OutboxInvalidError("content_hash_mismatch")
+    if not isinstance(content_hash, str) or not _HEX64_RE.fullmatch(content_hash):
+        raise OutboxInvalidError("invalid_content_hash")
+    if compute_packets_hash(packets) != content_hash:
+        raise OutboxInvalidError("content_hash_mismatch")
 
     return packets
 
@@ -173,27 +177,32 @@ def validate_intake_packet(raw: Any) -> HandoffPacket:
         raise HandoffPacketValidationError("packet_not_object")
     if not set(raw.keys()) <= ALLOWED_PACKET_KEYS:
         raise HandoffPacketValidationError("unexpected_packet_keys")
+    if "schema_version" in raw:
+        sv = raw["schema_version"]
+        if isinstance(sv, bool) or sv != HANDOFF_PACKET_SCHEMA_VERSION:
+            raise HandoffPacketValidationError("invalid_schema_version")
     return project_handoff_packet(raw)
 
 
-def _python_defined_symbols(source: str) -> set[str]:
-    """Return bare and dotted class/function names defined in a Python module."""
+def _python_defined_symbols(source: str) -> tuple[set[str], set[str]]:
+    """Return ``(qualified_names, bare_names)`` defined in a Python module."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return set()
-    defined: set[str] = set()
+        return set(), set()
+    qualnames: set[str] = set()
+    bare_names: set[str] = set()
 
     def walk(body: list[ast.stmt], prefix: str) -> None:
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 qual = f"{prefix}.{node.name}" if prefix else node.name
-                defined.add(node.name)
-                defined.add(qual)
+                bare_names.add(node.name)
+                qualnames.add(qual)
                 walk(node.body, qual)
 
     walk(tree.body, "")
-    return defined
+    return qualnames, bare_names
 
 
 def verify_call_site_in_repo(
@@ -225,9 +234,11 @@ def verify_call_site_in_repo(
         except (OSError, UnicodeDecodeError):
             return False, None
 
-    defined = _python_defined_symbols(source)
-    leaf = symbol.rsplit(".", 1)[-1]
-    if symbol in defined or leaf in defined:
+    qualnames, bare_names = _python_defined_symbols(source)
+    if "." in symbol:
+        if symbol in qualnames:
+            return True, source
+    elif symbol in bare_names:
         return True, source
     return False, None
 
@@ -309,6 +320,40 @@ def _index_handoff_beads(
     return open_keys, by_handoff_id
 
 
+def validate_bead_id(value: str) -> str:
+    """Validate a Beads issue ID so leading dashes or control tokens cannot inject CLI flags."""
+    cleaned = value.strip()
+    if not _BEAD_ID_RE.fullmatch(cleaned):
+        raise ValueError(f"Invalid bead ID: {value!r}")
+    return cleaned
+
+
+def build_bd_dep_add_argv(
+    new_bead_id: str,
+    parent_bead_id: str,
+    *,
+    actor: str,
+    allow_placeholder: bool = False,
+) -> list[str]:
+    """Render the follow-up ``bd dep add`` argv linking a regression bead to its prior bead."""
+    validated_parent = validate_bead_id(parent_bead_id)
+    if allow_placeholder and new_bead_id == _PLACEHOLDER_NEW_BEAD_ID:
+        validated_new = new_bead_id
+    else:
+        validated_new = validate_bead_id(new_bead_id)
+    return [
+        "bd",
+        "dep",
+        "add",
+        validated_new,
+        validated_parent,
+        "--type",
+        "discovered-from",
+        "--actor",
+        actor,
+    ]
+
+
 def build_bd_create_argv(
     packet: HandoffPacket,
     *,
@@ -316,7 +361,6 @@ def build_bd_create_argv(
     callers: Sequence[str],
     test_paths: Sequence[str],
     governing_specs: Sequence[str],
-    regression_parent_bead_id: str | None = None,
 ) -> list[str]:
     """Render the exact, structure-only ``bd create`` argv for one validated handoff packet."""
     file_path, symbol = packet.call_site.split(":", 1)
@@ -430,9 +474,8 @@ def build_bd_create_argv(
         design,
         "--acceptance",
         acceptance,
+        "--silent",
     ]
-    if regression_parent_bead_id:
-        argv.extend(["--deps", f"discovered-from:{regression_parent_bead_id}"])
     return argv
 
 
@@ -536,12 +579,16 @@ def run_intake(
         if search_results_by_path is not None:
             search_beads = search_results_by_path.get(file_path, ())
         else:
-            searched = runner(["bd", "search", file_path, "--status", "open", "--json"])
+            searched = runner(
+                ["bd", "search", file_path, "--status", "open,in_progress,blocked", "--json"]
+            )
             search_beads = _load_json_list(searched.stdout) if searched.returncode == 0 else ()
         human_dups = [
             str(b["id"])
             for b in search_beads
-            if isinstance(b.get("id"), str) and "qa-handoff" not in _bead_labels(b)
+            if isinstance(b.get("id"), str)
+            and "qa-handoff" not in _bead_labels(b)
+            and str(b.get("status") or "").lower() not in _CLOSED_BEAD_STATUSES
         ]
 
         callers = find_callers_in_repo(repo_root, file_path, symbol)
@@ -558,15 +605,13 @@ def run_intake(
             callers=callers,
             test_paths=test_paths,
             governing_specs=governing_specs,
-            regression_parent_bead_id=regression_parent,
         )
 
         if apply:
             if handoff_beads is None:
-                # Re-query open qa-handoff beads right before create to narrow concurrent races.
-                recheck = runner(
-                    ["bd", "list", "--label", "qa-handoff", "--status", "open", "--json"]
-                )
+                # Re-query all qa-handoff beads right before create to narrow concurrent races
+                # across open, in_progress, blocked, and deferred states.
+                recheck = runner(["bd", "list", "--label", "qa-handoff", "--all", "--json"])
                 if recheck.returncode == 0:
                     fresh_open, _ = _index_handoff_beads(_load_json_list(recheck.stdout))
                     if packet.incident_key in fresh_open:
@@ -580,9 +625,21 @@ def run_intake(
                             )
                         )
                         continue
+            validated_parent = (
+                validate_bead_id(regression_parent) if regression_parent is not None else None
+            )
             proc = runner(argv)
             if proc.returncode != 0:
                 raise RuntimeError(f"bd create failed (exit {proc.returncode}): {proc.stderr}")
+            dep_argv: list[str] | None = None
+            if validated_parent is not None:
+                new_bead_id = validate_bead_id(proc.stdout)
+                dep_argv = build_bd_dep_add_argv(new_bead_id, validated_parent, actor=actor)
+                dep_proc = runner(dep_argv)
+                if dep_proc.returncode != 0:
+                    raise RuntimeError(
+                        f"bd dep add failed (exit {dep_proc.returncode}): {dep_proc.stderr}"
+                    )
             open_keys.add(packet.incident_key)
             created_or_planned += 1
             decisions.append(
@@ -591,10 +648,21 @@ def run_intake(
                     handoff_id=hid,
                     incident_key=packet.incident_key,
                     argv=argv,
+                    dep_argv=dep_argv,
                     human_duplicate_candidates=human_dups,
                 )
             )
         else:
+            dep_argv = (
+                build_bd_dep_add_argv(
+                    _PLACEHOLDER_NEW_BEAD_ID,
+                    regression_parent,
+                    actor=actor,
+                    allow_placeholder=True,
+                )
+                if regression_parent is not None
+                else None
+            )
             open_keys.add(packet.incident_key)
             created_or_planned += 1
             decisions.append(
@@ -603,6 +671,7 @@ def run_intake(
                     handoff_id=hid,
                     incident_key=packet.incident_key,
                     argv=argv,
+                    dep_argv=dep_argv,
                     human_duplicate_candidates=human_dups,
                 )
             )

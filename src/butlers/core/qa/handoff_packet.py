@@ -285,6 +285,10 @@ def _require_int(row: Mapping[str, Any], key: str, *, minimum: int, reason: str)
 
 def project_handoff_packet(row: Mapping[str, Any]) -> HandoffPacket:
     """Project a ``public.qa_handoffs`` row onto the structure-only allowlist packet."""
+    if "schema_version" in row:
+        sv = row["schema_version"]
+        if isinstance(sv, bool) or sv != HANDOFF_PACKET_SCHEMA_VERSION:
+            raise HandoffPacketValidationError("invalid_schema_version")
     source_butler = validate_source_butler(row.get("source_butler"))
     exception_type = validate_exception_type(row.get("exception_type"))
     call_site = validate_call_site(row.get("call_site"))

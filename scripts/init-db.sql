@@ -137,7 +137,8 @@ BEGIN
            OR _amendment_target_oid = _bootstrap_oid
            OR _amendment_target ~ '^(butler_|connector_|restore_drill_)'
            OR _amendment_target IN (
-               'dnd_generation_owner', 'runtime_attention_outbox_owner', 'dashboard_auth_api'
+               'dnd_generation_owner', 'runtime_attention_outbox_owner', 'dashboard_auth_api',
+               'qa_handoff_projector'
            ) THEN
             RAISE EXCEPTION 'amendment ownership requires the configured ordinary migration login';
         END IF;
@@ -922,6 +923,22 @@ BEGIN
         END LOOP;
     END IF;
 
+    -- public.v_qa_handoff_packets projects structure-only QA handoff packets
+    -- for qa_handoff_projector and the table owner only (core_397, bu-ejow5p.10).
+    -- Keep the view fenced after the broad public grant above so a bootstrap
+    -- replay never opens it to runtime roles.
+    IF to_regclass('public.v_qa_handoff_packets') IS NOT NULL THEN
+        REVOKE ALL PRIVILEGES ON TABLE public.v_qa_handoff_packets FROM PUBLIC;
+        FOREACH _role IN ARRAY _all_runtime_roles || ARRAY[_connector_role, _optional_calendar_role] LOOP
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = _role) THEN
+                EXECUTE format(
+                    'REVOKE ALL PRIVILEGES ON TABLE public.v_qa_handoff_packets FROM %I',
+                    _role
+                );
+            END IF;
+        END LOOP;
+    END IF;
+
     -- CNPG's metrics exporter (a pg_monitor member CNPG creates; declared as
     -- CNPG_METRICS_EXPORTER in butlers.db_authority.grants) lost CONNECT when
     -- core_001 revoked it from PUBLIC, so every exporter query here was denied,
@@ -977,7 +994,8 @@ BEGIN
     IF NOT COALESCE(_target_safe, false) OR _target_oid = _bootstrap
        OR _target ~ '^(butler_|connector_|restore_drill_)'
        OR _target IN (
-           'dnd_generation_owner', 'runtime_attention_outbox_owner', 'dashboard_auth_api'
+           'dnd_generation_owner', 'runtime_attention_outbox_owner', 'dashboard_auth_api',
+           'qa_handoff_projector'
        ) THEN
         RAISE EXCEPTION 'amendment ownership requires the configured ordinary migration login';
     END IF;
@@ -6552,12 +6570,29 @@ $$;
 
 -- Narrow read-only capability role for the QA handoff ConfigMap projector CronJob (bu-ejow5p.10):
 -- holds SELECT on public.v_qa_handoff_packets only (granted by core_397), with no direct
--- privilege on public.qa_handoffs or any other table.
+-- privilege on public.qa_handoffs or any other table. Granted to the connecting user with
+-- INHERIT FALSE + SET TRUE so the CronJob can assume it via SET LOCAL ROLE without inheriting
+-- privileges outside that readonly transaction.
 DO $$
+DECLARE
+    _connecting_user TEXT := COALESCE(
+        NULLIF(current_setting('butlers.connecting_user', true), ''),
+        'butlers'
+    );
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'qa_handoff_projector') THEN
         CREATE ROLE qa_handoff_projector NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE
             NOCREATEDB NOREPLICATION NOBYPASSRLS;
+    END IF;
+    EXECUTE format(
+        'ALTER ROLE %I NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOREPLICATION NOCREATEDB NOBYPASSRLS',
+        'qa_handoff_projector'
+    );
+    REVOKE CREATE ON SCHEMA public FROM qa_handoff_projector;
+    GRANT USAGE ON SCHEMA public TO qa_handoff_projector;
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = _connecting_user) THEN
+        EXECUTE format('GRANT %I TO %I WITH INHERIT FALSE', 'qa_handoff_projector', _connecting_user);
+        EXECUTE format('GRANT %I TO %I WITH SET TRUE', 'qa_handoff_projector', _connecting_user);
     END IF;
 END;
 $$;

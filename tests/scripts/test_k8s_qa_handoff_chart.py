@@ -151,13 +151,25 @@ def test_qa_handoff_projector_rbac_cronjob_and_egress_profile() -> None:
 
 
 def test_qa_handoff_projector_enforces_tracker_denied_cidrs_render_fail() -> None:
-    # Missing trackerEgress.deniedCidrs must fail render (templates/egress-profiles.yaml:28-30).
+    # Missing egressProfiles.sites.kube-apiserver must fail render when projector is enabled.
+    missing_apiserver = _render(
+        "qaHandoffProjector.enabled=true",
+        "egressProfiles.enabled=true",
+        "egressProfiles.sites.database.namespace=postgres-dev",
+        f"egressProfiles.sites.otlp.cidr={_OTLP_CIDR}",
+        f"egressProfiles.sites.home-assistant.cidr={_HA_CIDR}",
+    )
+    assert missing_apiserver.returncode != 0
+    assert "egressProfiles.sites.kube-apiserver" in missing_apiserver.stderr
+
+    # Missing trackerEgress.deniedCidrs must fail render (templates/egress-profiles.yaml:31-33).
     missing_denied = _render(
         "qaHandoffProjector.enabled=true",
         "egressProfiles.enabled=true",
         "egressProfiles.sites.database.namespace=postgres-dev",
         f"egressProfiles.sites.otlp.cidr={_OTLP_CIDR}",
         f"egressProfiles.sites.home-assistant.cidr={_HA_CIDR}",
+        f"egressProfiles.sites.kube-apiserver.cidr={_APISERVER_CIDR}",
         include_denied_cidrs=False,
     )
     assert missing_denied.returncode != 0
