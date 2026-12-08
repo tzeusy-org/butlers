@@ -740,9 +740,47 @@ jobs:
           path: frontend/playwright-report/
           retention-days: 7
 
+  qa-red-green:
+    # Human-authored red-then-green reproducer check for self-healing PRs (bu-ejow5p.15).
+    # Provisional source-derived bound: 640s UV setup + two targeted pytest runs + reserve.
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'self-healing') }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up the CI Python environment
+        uses: ./.github/actions/ci-python-environment
+
+      - name: Verify added or modified tests fail at base and pass at head
+        run: |
+          mkdir -p "${RUNNER_TEMP}/qa-red-green"
+          uv run --no-sync python scripts/qa_red_green_check.py \
+            --repo-root "${GITHUB_WORKSPACE}" \
+            --base-ref "${{ github.event.pull_request.base.sha }}" \
+            --head-ref "${{ github.event.pull_request.head.sha }}" \
+            --output-json "${RUNNER_TEMP}/qa-red-green/verdict.json"
+
+      - name: Upload red-green verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-red-green-verdict
+          path: ${{ runner.temp }}/qa-red-green/verdict.json
+          retention-days: 14
+          if-no-files-found: warn
+          overwrite: true
+
   alls-green:
     # The one required check (bu-29wkwj.3). Every workload is a direct need and
     # must report success: a failure, cancellation or skip anywhere fails it.
+    # For `qa-red-green`, `skipped` is permitted ONLY when the event is not a
+    # `self-healing`-labelled pull request; on `self-healing` PRs a skip fails.
     # `always()` keeps this job from being skipped itself, which GitHub would
     # treat as passing.
     timeout-minutes: 3
@@ -757,13 +795,21 @@ jobs:
       - frontend-vitest
       - frontend-assurance
       - frontend-e2e
+      - qa-red-green
     if: always()
     steps:
       - name: Require every needed job to succeed
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          EXPECTED_JOBS: "9"
+          EXPECTED_JOBS: "10"
+          SELF_HEALING_PR: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'self-healing') }}
         run: |
           printf '%s' "$NEEDS_JSON" | jq -r 'to_entries[] | "\(.key)=\(.value.result)"'
-          printf '%s' "$NEEDS_JSON" | jq -e --argjson n "$EXPECTED_JOBS" \
-            'type == "object" and length == $n and all(.[]; .result == "success")' > /dev/null
+          printf '%s' "$NEEDS_JSON" | jq -e --argjson n "$EXPECTED_JOBS" --arg self_healing "${SELF_HEALING_PR:-}" \
+            'type == "object" and length == $n and (to_entries | all(
+              if .key == "qa-red-green" and $self_healing == "false" then
+                (.value.result == "success" or .value.result == "skipped")
+              else
+                .value.result == "success"
+              end
+            ))' > /dev/null

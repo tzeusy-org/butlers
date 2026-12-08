@@ -36,6 +36,12 @@ REQUIRED_WORKLOADS = frozenset(
         "frontend-e2e",
     }
 )
+SELF_HEALING_LABEL_GATE = (
+    "${{ github.event_name == 'pull_request' "
+    "&& contains(github.event.pull_request.labels.*.name, 'self-healing') }}"
+)
+LABEL_CONDITIONED_WORKLOADS = frozenset({"qa-red-green"})
+ALL_WORKLOADS = REQUIRED_WORKLOADS | LABEL_CONDITIONED_WORKLOADS
 NON_SUCCESS_RESULTS = ("failure", "cancelled", "skipped", "", "unknown")
 
 
@@ -56,19 +62,30 @@ def fan_in_is_complete(workflow: dict) -> bool:
     expected = _fan_in_step(workflow)["env"]["EXPECTED_JOBS"]
     return (
         len(needs) == len(set(needs))
-        and set(needs) == REQUIRED_WORKLOADS
+        and set(needs) == ALL_WORKLOADS
         and all(name in jobs for name in needs)
-        and set(jobs) - {FAN_IN} == REQUIRED_WORKLOADS
+        and set(jobs) - {FAN_IN} == ALL_WORKLOADS
         and str(expected) == str(len(needs))
     )
 
 
-def _run_fan_in(needs_json: str, *, run: str | None = None) -> subprocess.CompletedProcess[str]:
+def _run_fan_in(
+    needs_json: str,
+    *,
+    run: str | None = None,
+    self_healing_pr: str = "false",
+) -> subprocess.CompletedProcess[str]:
     step = _fan_in_step(_workflow())
     assert shutil.which("jq"), "the alls-green step needs jq, as on GitHub-hosted runners"
+    env = {
+        **os.environ,
+        "NEEDS_JSON": needs_json,
+        "EXPECTED_JOBS": step["env"]["EXPECTED_JOBS"],
+        "SELF_HEALING_PR": self_healing_pr,
+    }
     return subprocess.run(
         ["bash", "-e", "-c", run if run is not None else step["run"]],
-        env={**os.environ, "NEEDS_JSON": needs_json, "EXPECTED_JOBS": step["env"]["EXPECTED_JOBS"]},
+        env=env,
         capture_output=True,
         text=True,
         timeout=10,
@@ -76,27 +93,29 @@ def _run_fan_in(needs_json: str, *, run: str | None = None) -> subprocess.Comple
 
 
 def _all_success() -> dict[str, dict]:
-    return {name: {"result": "success", "outputs": {}} for name in sorted(REQUIRED_WORKLOADS)}
+    return {name: {"result": "success", "outputs": {}} for name in sorted(ALL_WORKLOADS)}
 
 
 def test_alls_green_needs_the_complete_required_workload_set() -> None:
     workflow = _workflow()
     gate = workflow["jobs"][FAN_IN]
+    step_env = _fan_in_step(workflow)["env"]
 
     assert fan_in_is_complete(workflow)
     assert gate["if"] == "always()"
-    assert _fan_in_step(workflow)["env"]["NEEDS_JSON"] == "${{ toJSON(needs) }}"
-    assert int(_fan_in_step(workflow)["env"]["EXPECTED_JOBS"]) == len(REQUIRED_WORKLOADS)
+    assert step_env["NEEDS_JSON"] == "${{ toJSON(needs) }}"
+    assert int(step_env["EXPECTED_JOBS"]) == len(ALL_WORKLOADS)
+    assert step_env["SELF_HEALING_PR"] == SELF_HEALING_LABEL_GATE
 
 
-@pytest.mark.parametrize("dropped", sorted(REQUIRED_WORKLOADS))
+@pytest.mark.parametrize("dropped", sorted(ALL_WORKLOADS))
 def test_dropping_any_workload_from_the_fan_in_is_detected(dropped: str) -> None:
     workflow = copy.deepcopy(_workflow())
     workflow["jobs"][FAN_IN]["needs"].remove(dropped)
 
     assert not fan_in_is_complete(workflow)
     # Lowering the count to match does not hide the hole either.
-    _fan_in_step(workflow)["env"]["EXPECTED_JOBS"] = str(len(REQUIRED_WORKLOADS) - 1)
+    _fan_in_step(workflow)["env"]["EXPECTED_JOBS"] = str(len(ALL_WORKLOADS) - 1)
     assert not fan_in_is_complete(workflow)
 
 
@@ -111,11 +130,44 @@ def test_no_workload_can_be_skipped_or_soft_failed_by_configuration() -> None:
     jobs = _workflow()["jobs"]
 
     for name, job in jobs.items():
-        # Any job-level condition (`if: false`, a route output) can skip a workload.
-        if name != FAN_IN:
+        # Any job-level condition (`if: false`, a route output) can skip an unconditional workload.
+        if name in REQUIRED_WORKLOADS:
             assert "if" not in job, f"{name} has a job-level condition"
+        elif name in LABEL_CONDITIONED_WORKLOADS:
+            assert job.get("if") == SELF_HEALING_LABEL_GATE, (
+                f"{name} must be gated solely by the self-healing PR label condition"
+            )
         assert "continue-on-error" not in job, f"{name} can soft-fail"
         assert "needs.route" not in json.dumps(job), f"{name} still reads the retired route job"
+
+
+def test_qa_red_green_job_is_label_gated_and_required_when_labelled() -> None:
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    assert "qa-red-green" in jobs
+    qa_job = jobs["qa-red-green"]
+    assert qa_job["if"] == SELF_HEALING_LABEL_GATE
+    assert "qa-red-green" in jobs[FAN_IN]["needs"]
+
+    # Unlabelled PRs (and merge_group / push) allow qa-red-green=skipped and still pass.
+    unlabelled = _all_success()
+    unlabelled["qa-red-green"]["result"] = "skipped"
+    assert _run_fan_in(json.dumps(unlabelled), self_healing_pr="false").returncode == 0
+
+    # Self-healing labelled PRs treat qa-red-green=skipped as FAILURE and require success.
+    assert _run_fan_in(json.dumps(unlabelled), self_healing_pr="true").returncode != 0
+    assert _run_fan_in(json.dumps(_all_success()), self_healing_pr="true").returncode == 0
+
+    # Fail closed if SELF_HEALING_PR is empty/malformed.
+    assert _run_fan_in(json.dumps(unlabelled), self_healing_pr="").returncode != 0
+    assert _run_fan_in(json.dumps(unlabelled), self_healing_pr="unknown").returncode != 0
+
+    # Non-skip failure on qa-red-green always fails even on unlabelled events.
+    for verdict in ("failure", "cancelled", "", "unknown"):
+        bad = _all_success()
+        bad["qa-red-green"]["result"] = verdict
+        assert _run_fan_in(json.dumps(bad), self_healing_pr="false").returncode != 0, verdict
+        assert _run_fan_in(json.dumps(bad), self_healing_pr="true").returncode != 0, verdict
 
 
 def test_ci_workflow_carries_no_inline_python_programs() -> None:
@@ -144,7 +196,7 @@ def test_fan_in_fails_on_any_non_success_result(verdict: str) -> None:
 
 
 def test_fan_in_fails_on_a_missing_or_extra_job() -> None:
-    for name in sorted(REQUIRED_WORKLOADS):
+    for name in sorted(ALL_WORKLOADS):
         needs = _all_success()
         del needs[name]
         assert _run_fan_in(json.dumps(needs)).returncode != 0, name

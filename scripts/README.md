@@ -269,6 +269,7 @@ changes infrastructure or historical data.
 | [`pre_push.py`](pre_push.py) | `.githooks/*`, Make | Local gate that runs the guards before a commit or push. |
 | [`pre_push_sandbox.py`](pre_push_sandbox.py) | `pre_push.py` | Denies network and database socket operations before a read-only guard starts (Linux). |
 | [`pytest_gate.py`](pytest_gate.py) | Make quality-gate recipes, watchdog profile | Records a positive pytest completion receipt and classifies it as PASS, FAILED, or UNKNOWN. |
+| [`qa_red_green_check.py`](qa_red_green_check.py) | `ci.yml` (`qa-red-green` job) | Verifies added/modified tests on `self-healing` PRs fail against the merge base (with isolated test-file overlay) and pass against PR head. |
 | [`reap_orphaned_testcontainers.py`](reap_orphaned_testcontainers.py) | root `conftest.py` | Reports Docker testcontainers left behind by dead pytest runs; `--reap` only after reviewing the candidates. |
 | [`session_link_guard.py`](session_link_guard.py) | `ci.yml`, Make, `pre_push.py`, `combine_review_comment_sources.py` | Scans PR metadata, commit ranges and review comments for prohibited tool-session links. |
 

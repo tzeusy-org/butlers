@@ -475,6 +475,22 @@
       "review_browser_hard_retry_interval_s": 0,
       "additional_provisional_cold_dependency_allowance_s": 0,
       "installed_timeout_minutes": 25
+    },
+    {
+      "workflow": ".github/workflows/ci.yml",
+      "job": "qa-red-green",
+      "existing_timeout_minutes": null,
+      "successful_sample_n": 0,
+      "p95_s": null,
+      "candidate_timeout_minutes": 15,
+      "retry_extra_s": 0,
+      "state": "provisional source-derived bound; label-gated self-healing PR check, no healthy whole-job observation or current p95 calibration",
+      "sample_source": "bu-ejow5p.15 source bounds: 640s UV setup envelope + two targeted pytest runs + checkout/upload reserve = 900s",
+      "reviewed_job_name": "qa-red-green",
+      "review_uv_nominal_envelope_s": 640,
+      "review_browser_hard_retry_interval_s": 0,
+      "additional_provisional_cold_dependency_allowance_s": 0,
+      "installed_timeout_minutes": 15
     }
   ],
   "tests": [

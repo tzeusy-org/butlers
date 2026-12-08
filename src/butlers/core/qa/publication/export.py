@@ -32,10 +32,11 @@ import asyncio
 import difflib
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from butlers.core.healing.anonymizer import validate_anonymized
+from butlers.core.qa.autonomy import ExportClassification, classify_export_paths
 from butlers.core.qa.publication.object_store import ObjectStore, ObjectStoreError
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -93,6 +94,7 @@ class SealedExport:
     commits: tuple[str, ...]
     objects: tuple[ExportedObject, ...]
     digest: str
+    classification: ExportClassification | None = field(default=None, compare=False)
 
     def verify(self) -> None:
         """Refuse unless every object still hashes to its id and the digest still matches."""
@@ -241,26 +243,32 @@ class _Walker:
     def __init__(self, reader: _ObjectReader) -> None:
         self._reader = reader
         self.objects: dict[str, ExportedObject] = {}
+        self.changed_paths: set[str] = set()
+        self.added_lines: int = 0
 
     async def _load(self, oid: str, kind: str) -> bytes:
         data = await self._reader.read(oid, kind)
         self.objects.setdefault(oid, ExportedObject(oid, kind, data))
         return data
 
-    async def diff_trees(self, old_oid: str | None, new_oid: str, prefix: str) -> None:
+    async def diff_trees(self, old_oid: str | None, new_oid: str | None, prefix: str) -> None:
         """Validate and collect everything in ``new_oid`` that ``old_oid`` does not hold.
 
+        Also records deleted paths from ``old_oid`` (without exporting their bytes) so
+        hard-stop and blast-radius classification cannot be bypassed by file deletion.
         Iterative with a depth cap, so a hostile deeply nested tree refuses ``tree_too_deep``
         instead of raising ``RecursionError``.
         """
-        stack: list[tuple[str | None, str, str, int]] = [(old_oid, new_oid, prefix, 0)]
+        stack: list[tuple[str | None, str | None, str, int]] = [(old_oid, new_oid, prefix, 0)]
         while stack:
             old_oid, new_oid, prefix, depth = stack.pop()
             if old_oid == new_oid:
                 continue
             if depth > MAX_TREE_DEPTH:
                 raise ExportRefused("tree_too_deep")
-            new_entries = _parse_tree(await self._load(new_oid, "tree"))
+            new_entries = (
+                _parse_tree(await self._load(new_oid, "tree")) if new_oid is not None else {}
+            )
             old_entries = (
                 _parse_tree(await self._reader.read(old_oid, "tree")) if old_oid is not None else {}
             )
@@ -273,11 +281,25 @@ class _Walker:
                 if entry.mode == _SUBMODULE_MODE:
                     raise ExportRefused("submodule")
                 if entry.mode == _TREE_MODE:
+                    if old is not None and old.mode != _TREE_MODE:
+                        self.changed_paths.add(path)
                     old_tree = old.oid if old is not None and old.mode == _TREE_MODE else None
                     stack.append((old_tree, entry.oid, path + "/", depth + 1))
                     continue
+                if old is not None and old.mode == _TREE_MODE:
+                    stack.append((old.oid, None, path + "/", depth + 1))
+                self.changed_paths.add(path)
                 old_blob = old.oid if old is not None and old.mode != _TREE_MODE else None
                 await self._diff_blob(old_blob, entry.oid)
+
+            for name, old_entry in old_entries.items():
+                if name in new_entries:
+                    continue
+                del_path = prefix + name.decode("utf-8", errors="replace")
+                if old_entry.mode == _TREE_MODE:
+                    stack.append((old_entry.oid, None, del_path + "/", depth + 1))
+                else:
+                    self.changed_paths.add(del_path)
 
     async def _diff_blob(self, old_oid: str | None, new_oid: str) -> None:
         if old_oid == new_oid:
@@ -294,6 +316,7 @@ class _Walker:
             for line in difflib.unified_diff(old_lines, new_text.splitlines(), lineterm="", n=0)
             if line.startswith("+") and not line.startswith("+++")
         ]
+        self.added_lines += len(added)
         _require_clean("\n".join(added), "content_leak")
 
     async def commit(self, oid: str) -> _Commit:
@@ -352,10 +375,16 @@ async def build_sealed_export(
 
     commits = tuple(oid for oid, _ in chain)
     objects = tuple(sorted(walker.objects.values(), key=lambda o: o.oid))
+    classification = classify_export_paths(
+        sorted(walker.changed_paths),
+        added_lines=walker.added_lines,
+        file_count=len(walker.changed_paths),
+    )
     return SealedExport(
         base_sha=base_sha,
         head_sha=head_sha,
         commits=commits,
         objects=objects,
         digest=_export_digest(base_sha, head_sha, commits, objects),
+        classification=classification,
     )
