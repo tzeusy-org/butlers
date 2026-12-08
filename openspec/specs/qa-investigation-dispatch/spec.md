@@ -144,12 +144,12 @@ Scope: v1-mandatory
 - **AND** named-remote fetches pin `--upload-pack=git-upload-pack` and the commit diff snapshot passes `--no-ext-diff --no-textconv` and no-op branch detection passes `--no-show-signature`, so agent-planted `.git/config` commands and drivers never execute
 
 #### Scenario: GitHub credentials from secrets store
-- **WHEN** the QA staffer needs GitHub access today
+- **WHEN** the QA staffer needs GitHub access
 - **THEN** it retrieves only the read-only polling token at key `BUTLERS_QA_GH_READ_TOKEN` (managed via the dashboard at /secrets); the write-scoped key is never resolved
 - **AND** the dedicated one-repository credential uses minimum documented provider grants; the trusted publisher confines effective operations to its attempt-bound branch publication, PR create/update and fixed sanitized labels
 - **AND** the agent and publisher action surface SHALL NOT merge, approve, review or queue; humans remain in the merge seat. Coarse provider grants may include greater permission, and trusted-publisher compromise remains an explicit residual risk, not provider-side absence of permission
 - **AND** if the read-only secret is not found, polling is skipped, PR status stays `unknown` and one action-needed alert is raised per patrol
-- **AND** the QA staffer performs no repository write today, so a `git_auth_failed` write-denial applies only to the future isolated publisher, not to investigations or the dispatcher
+- **AND** the QA staffer performs no repository write, so a `git_auth_failed` write-denial applies only to the future isolated publisher, not to investigations or the dispatcher
 
 ### Requirement: QA Investigation Agent Prompt
 The QA investigation agent SHALL receive a prompt that includes the error context from the discovery source, not from a live session. No raw logs or user data are included.
