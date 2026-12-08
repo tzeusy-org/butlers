@@ -156,6 +156,11 @@ def _other_attendees(meta: dict[str, Any]) -> list[dict[str, str]]:
 async def _resolve_people(pool: asyncpg.Pool, emails: set[str]) -> dict[str, dict[str, Any]]:
     """Map email -> {entity_id, name, posture, is_owner} for emails that resolve.
 
+    This job keeps its own resolver on purpose (standing owner decision, 2026-12-08): it must keep
+    withheld ``no_contact`` and ``memorial`` entities hidden, so it returns their posture instead of
+    dropping them, and the selection and prompt-time checks then exclude them. Do not merge it into
+    the shared resolver.
+
     Like the canonical contact resolver, a merged-away or soft-deleted ("tombstoned") entity never
     resolves an address and never makes it ambiguous, but its posture still counts: a tombstoned
     ``no_contact`` or ``memorial`` entity keeps withholding its email, because entity deletion
