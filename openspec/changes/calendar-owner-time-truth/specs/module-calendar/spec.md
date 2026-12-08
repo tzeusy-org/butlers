@@ -52,6 +52,58 @@ Scope: v1-mandatory
 - **WHEN** the tick fires an anchored reminder whose anchor row is missing
 - **THEN** the reminder SHALL be sent with an "as of" suffix
 
+### Requirement: An owner's own drag or delete is adopted only when they are the calendar's sole writer
+
+When a butler-owned one-off event (a scheduled task or internal reminder with no recurrence) is
+moved, retimed or deleted on Google, the module SHALL adopt the edit as an owner instruction, with a
+receipt and an undo, only when the owner is the sole writer of that calendar according to its
+access control list, because Google reports no editor identity. On any other calendar the edit
+SHALL NOT be adopted and the revert path of REQ-module-calendar-059 applies unchanged.
+
+The owner is the sole writer when every ACL rule has role `reader` or `freeBusyReader`, except
+exactly one rule with role `owner` or `writer` whose scope is a user equal to the owner's connected
+account address. An extra `owner` or `writer`, a `domain`, `group` or `default` scope with a
+writing role, an unreadable ACL (including a 403), a failed or stale read, and any rule whose scope
+or role the module cannot classify SHALL each mean "not the sole writer". The ACL SHALL be read at
+detection time and cached in the calendar source's metadata for at most one hour; a refresh
+failure SHALL discard the cache and read as unknown, and unknown SHALL never adopt.
+
+A recurring item or a member of a series SHALL never be adopted; it takes the revert path. An
+adoption SHALL write the edit to the task (or retire it, for a delete), write one receipt row that
+carries the hash of the ACL snapshot it relied on, propose exactly one insight candidate through
+the broker, and park one approvals card whose call is the exact inverse, bound to the etag the
+adoption left, declining when the event changed since. A replayed pass SHALL add no second receipt,
+candidate or card.
+
+ID: REQ-module-calendar-065
+Source: bu-5ii4gj.10 slices R-S4, gesture S2; owner decision 2026-12-08
+Scope: v1-mandatory
+
+#### Scenario: A drag on a sole-writer calendar is adopted
+
+- **WHEN** a one-off butler-owned event is moved on Google and the calendar's ACL names only the owner's account as a writer
+- **THEN** the task SHALL take the new time, one receipt row SHALL record the ACL snapshot hash, one insight candidate SHALL be proposed, one undo card SHALL be parked, and a second pass SHALL add none of them
+
+#### Scenario: A calendar anyone else can write is not adopted
+
+- **WHEN** the same move happens on a calendar whose ACL has a second writer, a group or domain writer, or a rule the module cannot classify
+- **THEN** the butler's state SHALL be restored on Google with a revert receipt and nothing SHALL be adopted
+
+#### Scenario: An unknown ACL fails closed
+
+- **WHEN** the ACL read fails, returns 403, or the cached read is older than one hour and cannot be refreshed
+- **THEN** the edit SHALL NOT be adopted and the revert path SHALL apply
+
+#### Scenario: A recurring item is never adopted
+
+- **WHEN** a recurring butler-owned event or one of its occurrences is edited on Google on a sole-writer calendar
+- **THEN** it SHALL be reverted with a receipt, and no "this occurrence or the series" question SHALL be asked
+
+#### Scenario: Undo puts the earlier terms back
+
+- **WHEN** the owner approves the undo card and the event is still as the adoption left it
+- **THEN** the task SHALL return to its earlier terms and the provider copy SHALL follow; if the event changed since, the card SHALL decline and write nothing
+
 ## MODIFIED Requirements
 
 ### Requirement: Dual-Lane Ownership and Authoritativeness
@@ -59,7 +111,7 @@ Scope: v1-mandatory
 The projection SHALL use a dual-lane model to separate event authority. Each `calendar_sources` row has a `lane` field: `"user"` or `"butler"`. The lane determines which system is authoritative for an event's state.
 
 - **`lane="user"`** — Provider-synced external events (meetings, appointments created by humans on Google Calendar). Google is the source of truth. The local projection faithfully mirrors whatever the provider reports on each sync cycle.
-- **`lane="butler"`** — Internal scheduled tasks and reminders managed by the butler. The butler's `calendar_events` rows (for reminders with `source_kind='internal_reminders'`) and `scheduled_tasks` table are the source of truth. These are pushed outbound to Google for visibility but Google is never read back as authoritative for them. An edit made to one of them on Google is never reverted silently: the revert leaves a receipt the owner can see.
+- **`lane="butler"`** — Internal scheduled tasks and reminders managed by the butler. The butler's `calendar_events` rows (for reminders with `source_kind='internal_reminders'`) and `scheduled_tasks` table are the source of truth. These are pushed outbound to Google for visibility but Google is never read back as authoritative for them. An edit made to one of them on Google is never undone or kept silently: it is either reverted or, under REQ-module-calendar-065, adopted, and either way it leaves a receipt the owner can see.
 
 ID: REQ-module-calendar-059
 Source: bu-5ii4gj.10 slice gesture S2 (revert with receipt); design "The owner's gesture is an instruction"
@@ -74,12 +126,16 @@ Scope: v1-mandatory
 
 #### Scenario: Butler overwrites external edits to butler-owned events
 
-- **WHEN** a user manually moves or edits a pushed butler-owned event (a scheduled task or internal reminder) directly on Google Calendar
-- **AND** the next sync and push cycle runs
+- **WHEN** a user manually moves, edits or deletes a pushed butler-owned event (a scheduled task or internal reminder) directly on Google Calendar
+- **AND** the next sync cycle runs
 - **THEN** the provider sync persists the edited copy to the projection with its butler-generated metadata, like any other butler-generated event (there is no butler-generated filter)
-- **AND** the outbound push of internal events overwrites the Google event with the butler's local state, and writes one receipt row recording what the edit was and that it was reverted, so the owner can be told rather than the event silently snapping back
-- **AND** the projection converges on the restored state on the following sync
+- **AND** the mirror pass SHALL compare the provider copy's title, start, end, timezone, description and location with the task's own terms, and on a difference SHALL either adopt the edit (REQ-module-calendar-065) or restore the butler's state on Google and write one receipt row recording what the edit was and that it was reverted
+- **AND** the projection converges on the resulting state on the following sync
 - **BECAUSE** the butler's database is authoritative for butler-owned events; Google is a mirror for them
+
+The outbound push is idempotent on the task's own fingerprint: an unchanged task is never sent
+again, so the push alone cannot notice or undo an edit made on Google. Divergence is therefore
+detected by comparing the provider copy with the task's terms, not by the push.
 
 #### Scenario: External events faithfully track provider state
 
@@ -94,9 +150,9 @@ Scope: v1-mandatory
 - **WHEN** a user wants to reschedule or edit a butler-managed event
 - **THEN** they must use butler MCP tools (`calendar_update_butler_event`, `calendar_update_event` with the event ID)
 - **AND** the butler updates both its local state and the Google Calendar event atomically
-- **AND** a direct Google Calendar edit is reverted on the next sync cycle with a receipt, never silently
+- **AND** a direct Google Calendar edit is reverted on the next mirror pass with a receipt, or adopted under REQ-module-calendar-065, never silently
 
 #### Scenario: A revert tells the owner once
 
 - **WHEN** an edit on Google to a butler-owned event is reverted
-- **THEN** one receipt row SHALL exist and exactly one insight candidate SHALL be proposed through the broker (the same line as a reminder rebase: digest lane, or timed when the event is under 2 hours away), and a replayed push SHALL add neither
+- **THEN** one receipt row SHALL exist and exactly one insight candidate SHALL be proposed through the broker (the same line as a reminder rebase: digest lane, or timed when the event is under 2 hours away), and a replayed mirror pass SHALL add neither

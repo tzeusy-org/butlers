@@ -21,29 +21,29 @@ pursuit run 26 move 10).
 - **Reminders that follow their event.** `reminder_create` accepts an anchor (provider identity,
   original start, offset). An anchored reminder rebases when its occurrence moves, retires when it
   is cancelled or declined, and the tick rechecks the anchor at fire.
-- **No silent revert.** When a Butlers-owned event is edited on Google, the push still restores the
-  butler's state, but it now writes a receipt the owner can see. The scenario that reverts silently is
-  replaced.
+- **No silent divergence.** The outbound push is idempotent on the task's fingerprint, so today an edit
+  made on Google is neither reverted nor noticed. A mirror-pass comparison now detects it and either
+  restores the butler's state or, on a sole-writer calendar, adopts it, with a receipt either way.
 
 ## Slices (each its own PR, after this spec is reviewed)
 
 - Changed since you said yes: A-S1 snapshot table and writer, A-S3 probe, A-S2 reconciler, A-S4
   proposer, A-S5 dashboard chip.
 - Reminders: R-S1 anchor fields, R-S2 rebase and retire, R-S3 fire-time check, R-S4 owner-drag
-  adoption (parked, see the open decision).
+  adoption (REQ-module-calendar-065).
 - Gesture: S1 push-loop honesty is already on main (calendar-mirror-truth, core_377); S2 revert-with-receipt
-  (adoption, If-Match and the recurring question wait on the owner decision).
+  (adoption under REQ-module-calendar-065).
 
 Note: main's Dual-Lane requirement carries no id; REQ-module-calendar-059 is its MODIFIED form (the
 existing scenario names are kept).
 
-## Open owner decision (parked, not specified here)
+## Owner decision (2026-12-08)
 
-Whether an owner's own drag or delete of a Butlers-owned one-off in Google should be adopted as an
-instruction (with a receipt and an undo) instead of reverted. The revision journal records no editor
-identity, so the options are trusting the calendar's ACL (owner as the only writer) or something
-weaker, and a recurring item needs a "this occurrence or the series" question. None of this is
-specified or built until the owner decides; R-S4 and the gesture adoption slices wait on it.
+An owner's own drag or delete of a Butlers-owned one-off in Google is adopted as an instruction,
+with a receipt and an undo, only when the owner is that calendar's sole writer per its ACL, because
+Google reports no editor identity. On a calendar anyone else can write it is not adopted and the
+revert-with-receipt path applies. Recurring items and series members are never adopted, so no
+"this occurrence or the series" question exists.
 
 ## Not in this change
 

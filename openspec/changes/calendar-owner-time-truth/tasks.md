@@ -15,10 +15,11 @@
 - [ ] 2.1 R-S1 anchor fields on `reminder_create`, validation, derived `due_at`.
 - [ ] 2.2 R-S2 rebase and retire at the projection upsert and cancel paths, with receipts.
 - [ ] 2.3 R-S3 fire-time anchor check in the tick.
-- [ ] 2.4 R-S4 owner-drag adoption: parked on the owner decision, not built.
+- [ ] 2.4 R-S4 owner-drag adoption of a butler-owned reminder (REQ-module-calendar-065, slice G3).
 
 ## 3. The owner's gesture is an instruction
 
 - [x] 3.1 Push-loop honesty: already on main (calendar-mirror-truth).
-- [ ] 3.2 Revert with a receipt row and one broker insight line (digest, or timed when under 2 hours) when a butler-owned event is edited on Google.
-- [ ] 3.3 Adoption, undo, If-Match and the recurring question: parked on the owner decision, not built.
+- [ ] 3.2 Detect a Google edit by comparing the provider copy with the task, then revert with a receipt row and one broker insight line (digest, or timed when under 2 hours) (slice G1).
+- [ ] 3.2a ACL reader and sole-writer evaluator (slice G2).
+- [ ] 3.3 Adoption of a one-off on a sole-writer calendar, with receipt and undo (slice G3); recurring items always revert.
