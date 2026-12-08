@@ -921,8 +921,9 @@ The fixed Python route registry SHALL contain `approval_detail` with exactly one
 canonical UUID `action_id` parameter, `approvals_queue` with no parameters and
 `decision_set` with exactly one canonical UUID `set_id` parameter and no other (no
 version, selection, digest or call content).
-Self references SHALL NOT expire. Callback actions SHALL retain their signed
-callback tokens and SHALL NOT carry link URLs or self references.
+Self references SHALL NOT expire. Callback actions (Approve and Reject) SHALL
+each carry a single-use owner-delivery callback token and SHALL NOT carry link
+URLs or self references.
 
 Switchboard delivery SHALL resolve admitted references using only the server's
 configured HTTPS `DASHBOARD_URL` origin and the fixed route registry. A valid
@@ -935,8 +936,8 @@ Public `notify.v1` tool input SHALL reject `open_link`, raw `dashboard_url`, and
 caller claims of URL, host, provenance or server construction. The internal
 Messenger receiver SHALL reconstruct the reference and independently resolve it
 against its current server configuration. It SHALL NOT trust the output URL or
-label supplied on the wire. Existing owner lookup, recipient admission, signed
-callbacks, exact stored replay and authenticated recovery checks SHALL remain
+label supplied on the wire. Existing owner lookup, recipient admission,
+owner-delivery callback tokens, exact stored replay and authenticated recovery checks SHALL remain
 required on both normal and recovery delivery paths.
 
 Live URLs SHALL be at most 300 characters, use HTTPS without user information,
@@ -961,7 +962,8 @@ authorize general model-supplied URLs, research links or login actions.
   its fixed path prefix when one is configured (`https://host/butlers-dev`
   yields `https://host/butlers-dev/approvals/<action_id>`)
 - **AND** Messenger independently reconstructs that URL before rendering the
-  host-labelled dashboard button, retaining signed Approve and Reject controls
+  host-labelled dashboard button, retaining the Approve and Reject controls and
+  their owner-delivery callback tokens
 
 #### Scenario: An unverifiable self reference preserves the notification
 - **WHEN** the route key is unknown, parameters are invalid, the configured
@@ -969,7 +971,8 @@ authorize general model-supplied URLs, research links or login actions.
   percent-encoded segments, or a query or fragment), or the resulting URL exceeds 300 characters
 - **THEN** the message is still delivered through the existing admission path
 - **AND** it contains `[link not verified]` and no URL button for that reference
-- **AND** unresolved links do not disable otherwise valid signed callbacks
+- **AND** unresolved links do not disable otherwise valid Approve and Reject
+  callback buttons
 
 #### Scenario: Caller link claims cannot create a live control
 - **WHEN** a caller submits a raw URL or `open_link` through the notify tool

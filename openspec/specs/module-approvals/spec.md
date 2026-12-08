@@ -828,7 +828,8 @@ argument or recipient the preview cannot enumerate, a shown value containing a C
 control character (other than a newline) or a Unicode format character, an
 over-budget call, and any tool whose effect class is `administer` or protected or
 consequential actuation. The budget SHALL be measured in UTF-16 code units.
-The RFC 0023 `presentation_key` and the HMAC callback token SHALL be unchanged.
+Card rendering SHALL NOT change the RFC 0023 `presentation_key`, and the Approve
+and Reject buttons SHALL carry only the card's single-use owner-delivery tokens.
 
 When the parked action carries RFC 0038 goal lineage, the card and the dashboard approval detail
 SHALL show the same authoritative lineage lines, built once from the broker's park record and never

@@ -253,13 +253,13 @@ dashboard action detail for edit-then-approve.
 
 #### Scenario: Tap on an already-decided or expired action
 
-- **WHEN** the owner taps a button whose token is stale, expired or bound to an
-  action that is already decided
+- **WHEN** the owner taps a button whose token is stale, expired, or a token
+  other than the winning one on an action that is already decided
 - **THEN** the redemption is refused, no state transition occurs, and the
   tapped card's keyboard is removed
-- **AND** a second tap on the button that won the decision is answered from
-  the stored outcome without deciding or dispatching again, and the card is
-  edited to that outcome
+- **AND** a second tap on the button that won the decision is answered with
+  the action's current status without deciding or dispatching again, and the
+  card is edited to that status
 
 #### Scenario: Stored call changed after the card was sent
 

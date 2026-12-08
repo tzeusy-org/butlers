@@ -99,12 +99,13 @@ Scope: v1-mandatory
 - **THEN** the update is silently skipped — no ingest submission
 
 ### Requirement: Update Type Handling
-The connector SHALL process a defined subset of Telegram update types. It SHALL
-also recognize one strictly additive `callback_query` exception: a
-`callback_data` carrying the `cgi:` gap-interview prefix SHALL be routed to the
-chronicler gap-interview resolve path instead of being dropped, while every
-other `callback_query` SHALL retain its existing drop behavior unless it carries
-an owner-delivery card token (see Approval Callback Ingestion).
+The connector SHALL process a defined subset of Telegram update types. A
+`callback_query` SHALL be handled only when a requirement assigns its
+`callback_data` prefix a handler: `cgi:` (the gap-interview scenario below,
+routed to the chronicler gap-interview resolve path), `rch1:` (Owner Reach
+Command), and `od1:` and `apr1:` (Approval Callback Ingestion). Every
+`callback_query` whose data no handler recognizes SHALL be acknowledged and
+dropped.
 
 ID: REQ-connector-telegram-bot-006
 Source: RFC-0021,RFC-0023; RFC 0038 S6; bu-jv1moa.2 S1; bu-dhloi1.13
@@ -113,15 +114,15 @@ Scope: v1-mandatory
 #### Scenario: Processed update types
 - **WHEN** a Telegram update arrives
 - **THEN** the connector processes: `message`, `edited_message`, `channel_post`,
-  and `callback_query` (owner-delivery card tokens; see Approval Callback
-  Ingestion)
+  and `callback_query` whose `callback_data` prefix a requirement assigns a
+  handler (`cgi:`, `rch1:`, `od1:`, `apr1:`)
 
 #### Scenario: Skipped update types
 - **WHEN** a non-message update arrives (`callback_query`, `inline_query`, `chosen_inline_result`, etc.)
 - **THEN** it is silently skipped — no ingest submission — UNLESS it is a
-  `callback_query` whose `callback_data` carries the `cgi:` gap-interview
-  prefix, which is handled per the gap-interview scenario, or an owner-delivery
-  card token, which is handled per Approval Callback Ingestion
+  `callback_query` whose `callback_data` prefix a requirement assigns a
+  handler: `cgi:` per the gap-interview scenario, `rch1:` per Owner Reach
+  Command, and `od1:` and `apr1:` per Approval Callback Ingestion
 
 #### Scenario: Unrecognized callback queries are acknowledged and dropped
 - **WHEN** a `callback_query` arrives whose data no callback handler recognizes
@@ -304,13 +305,19 @@ malformed, unknown, expired, already superseded, bound to another owner,
 surface, verb or subject, or whose stored-call digest has changed, and
 otherwise consumes the token and runs the standard approve or reject
 transition, audit logging (actor `human:owner@telegram`) and dispatch in one
-transaction. The connector credential reaches only the owner-delivery action
-and retraction routes. No LLM session is involved at any step, and a refused
-tap MUST NOT mutate any state other than an append-only refusal receipt.
+transaction. Among decision routes, the connector credential reaches only the
+owner-delivery action and retraction routes, the only routes on which it
+carries the owner principal; it does not reach `/api/approvals`. The same
+credential also authenticates, without an owner principal, exactly three
+non-decision routes: `POST /api/confirms/callback`,
+`POST /api/chronicler/gap-interview/resolve` and
+`POST /api/attention/reach/telegram`. No LLM session is involved at any step,
+and a refused tap MUST NOT mutate any state other than an append-only refusal
+receipt.
 
-A `callback_query` whose data begins with the retired `apr1:` prefix decides
-nothing, whoever sends it: the callback is answered "This approval card has
-expired." and the card's keyboard is removed.
+A `callback_query` whose data begins with `apr1:` decides nothing, whoever
+sends it; no card carries an `apr1` token. The callback is answered "This
+approval card has expired." and the card's keyboard is removed.
 
 ID: REQ-connector-telegram-bot-007
 Source: RFC-0021,RFC-0023; RFC 0038 S6; bu-dhloi1.13; bu-dhloi1.36
@@ -355,7 +362,7 @@ Scope: v1-mandatory
 - **THEN** the route answers with the action's current status without deciding
   or dispatching again, and the card is edited to that status
 
-#### Scenario: Retired apr1 button
+#### Scenario: An apr1 button decides nothing
 
 - **WHEN** a `callback_query` arrives whose data begins with `apr1:`, from any
   sender
