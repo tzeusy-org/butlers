@@ -43,7 +43,9 @@ An owner's own drag or delete of a Butlers-owned one-off in Google is adopted as
 with a receipt and an undo, only when the owner is that calendar's sole writer per its ACL, because
 Google reports no editor identity. On a calendar anyone else can write it is not adopted and the
 revert-with-receipt path applies. Recurring items and series members are never adopted, so no
-"this occurrence or the series" question exists.
+"this occurrence or the series" question exists. Adoption covers one-off native reminders only:
+a scheduled-task mirror is always reverted with a receipt, because the task's cron expression and
+`next_run_at` own its time (narrowed 2026-12-09).
 
 ## Not in this change
 

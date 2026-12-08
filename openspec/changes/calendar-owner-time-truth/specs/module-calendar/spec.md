@@ -54,8 +54,8 @@ Scope: v1-mandatory
 
 ### Requirement: An owner's own drag or delete is adopted only when they are the calendar's sole writer
 
-When a butler-owned one-off event (a scheduled task or internal reminder with no recurrence) is
-moved, retimed or deleted on Google, the module SHALL adopt the edit as an owner instruction, with a
+When a one-off native butler reminder (an internal reminder with no recurrence) is moved,
+retimed or deleted on Google, the module SHALL adopt the edit as an owner instruction, with a
 receipt and an undo, only when the owner is the sole writer of that calendar according to its
 access control list, because Google reports no editor identity. On any other calendar the edit
 SHALL NOT be adopted and the revert path of REQ-module-calendar-059 applies unchanged.
@@ -68,12 +68,14 @@ or role the module cannot classify SHALL each mean "not the sole writer". The AC
 detection time unless a read under one hour old is cached in the calendar source's metadata; a refresh
 failure SHALL discard the cache and read as unknown, and unknown SHALL never adopt.
 
-A recurring item or a member of a series SHALL never be adopted; it takes the revert path. An
-adoption SHALL write the edit to the task or reminder row (or retire the row, for a delete), write
+A recurring item or a member of a series SHALL never be adopted; it takes the revert path. A
+scheduled-task mirror SHALL never be adopted either, because the task's cron expression and
+`next_run_at` own its time: an edit to it is always reverted with a receipt that gives that reason.
+An adoption SHALL write the edit to the reminder row (or cancel the row, for a delete), write
 one receipt row that carries the hash of the ACL snapshot it relied on, propose exactly one insight
 candidate through the broker, and park one approvals card whose call is the exact inverse. The undo
 of an adopted move is bound to the etag the adoption left and declines when the event changed since.
-The undo of an adopted delete restores the row's prior terms and un-retires it, and the mirror then
+The undo of an adopted delete restores the row's prior terms and un-cancels it, and the mirror then
 pushes a new provider copy (its provider id may differ); it is bound to the row's state after the
 adoption and declines when the row has been rescheduled or changed since. A replayed pass SHALL add
 no second receipt, candidate or card.
@@ -84,8 +86,8 @@ Scope: v1-mandatory
 
 #### Scenario: A drag on a sole-writer calendar is adopted
 
-- **WHEN** a one-off butler-owned event is moved on Google and the calendar's ACL names only the owner's account as a writer
-- **THEN** the task or reminder row SHALL take the new time, one receipt row SHALL record the ACL snapshot hash, one insight candidate SHALL be proposed, one undo card SHALL be parked, and a second pass SHALL add none of them
+- **WHEN** a one-off native reminder's event is moved on Google and the calendar's ACL names only the owner's account as a writer
+- **THEN** the reminder row SHALL take the new time, one receipt row SHALL record the ACL snapshot hash, one insight candidate SHALL be proposed, one undo card SHALL be parked, and a second pass SHALL add none of them
 
 #### Scenario: A calendar anyone else can write is not adopted
 
@@ -97,6 +99,11 @@ Scope: v1-mandatory
 - **WHEN** the ACL read fails, returns 403, or the cached read is older than one hour and cannot be refreshed
 - **THEN** the edit SHALL NOT be adopted and the revert path SHALL apply
 
+#### Scenario: A scheduled task is never adopted
+
+- **WHEN** a scheduled task's mirrored event is moved or deleted on Google, on a calendar whose ACL names only the owner's account as a writer
+- **THEN** the event SHALL be restored on Google with a revert receipt that says the task's schedule owns its time, and nothing SHALL be adopted
+
 #### Scenario: A recurring item is never adopted
 
 - **WHEN** a recurring butler-owned event or one of its occurrences is edited on Google on a sole-writer calendar
@@ -104,8 +111,8 @@ Scope: v1-mandatory
 
 #### Scenario: A delete on a sole-writer calendar is adopted
 
-- **WHEN** a one-off butler-owned event is deleted on Google and the calendar's ACL names only the owner's account as a writer
-- **THEN** the task or reminder row SHALL be retired, one receipt row, one insight candidate and one undo card SHALL exist, and a second pass SHALL add none of them
+- **WHEN** a one-off native reminder's event is deleted on Google and the calendar's ACL names only the owner's account as a writer
+- **THEN** the reminder row SHALL be cancelled, one receipt row, one insight candidate and one undo card SHALL exist, and a second pass SHALL add none of them
 
 #### Scenario: Undo of an adopted move puts the earlier terms back
 
@@ -115,7 +122,7 @@ Scope: v1-mandatory
 #### Scenario: Undo of an adopted delete restores the row
 
 - **WHEN** the owner approves the undo card of an adopted delete and the row is still as the adoption left it
-- **THEN** the row SHALL be un-retired with its prior terms and the mirror SHALL push a new provider copy; if the row has been rescheduled or changed since, the card SHALL decline and write nothing
+- **THEN** the row SHALL be un-cancelled with its prior terms and the mirror SHALL push a new provider copy; if the row has been rescheduled or changed since, the card SHALL decline and write nothing
 
 ## MODIFIED Requirements
 

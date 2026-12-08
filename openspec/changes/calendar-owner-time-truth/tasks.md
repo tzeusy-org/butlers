@@ -15,7 +15,7 @@
 - [ ] 2.1 R-S1 anchor fields on `reminder_create`, validation, derived `due_at`.
 - [ ] 2.2 R-S2 rebase and retire at the projection upsert and cancel paths, with receipts.
 - [ ] 2.3 R-S3 fire-time anchor check in the tick.
-- [ ] 2.4 R-S4 owner-drag adoption of a butler-owned reminder (REQ-module-calendar-065, slice G3).
+- [ ] 2.4 R-S4 owner-drag adoption of a one-off native reminder (scheduled tasks always revert) (REQ-module-calendar-065, slice G3).
 
 ## 3. The owner's gesture is an instruction
 
