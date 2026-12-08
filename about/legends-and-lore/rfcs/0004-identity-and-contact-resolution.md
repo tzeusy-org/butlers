@@ -7,9 +7,9 @@
 **Amended:** 2026-06-18 — declared entity_info/entity_facts seam law; telegram_chat_id mapped to has-handle predicate; write-guard added
 Governing doctrine: [security.md, Identity Resolution](../../heart-and-soul/security.md#identity-resolution) (`relationship.entity_facts` joined to `public.entities` is the source of truth for who a sender is) and [architecture.md, Why Single PostgreSQL with Schema Isolation](../../heart-and-soul/architecture.md#why-single-postgresql-with-schema-isolation) (the shared `public` entity registry).
 
-**Proposed amendment:** Amendment 4 below is an unadopted design candidate.
-The owner's recorded adoption answer on the exact reviewed text adopts the
-contract, not a merge; implementation and live cutover remain separate.
+**Amendment 4** (source-owned public identity-channel projection) is accepted
+and not yet implemented; implementation and live cutover are separate
+authorizations.
 
 ## Summary
 
@@ -277,16 +277,11 @@ of epic bu-oluyt.
 
 ---
 
-## Amendment 4: Source-owned public identity-channel projection (proposed)
+## Amendment 4: Source-owned public identity-channel projection
 
-**Status:** Proposed until the owner records adoption of the exact
-independently reviewed text; that recorded answer, not a merge, is the
-adoption event. Implementation is separate.
-**Decision basis:** The owner's 2026-10-14 `identity-direct-read` choice D authorizes
-this amendment draft. Independent review and the owner's recorded adoption
-answer are required for adoption; merging needs its own approval.
-Implementation is `bu-ys9hdx.4`; the measured foreign-schema fence is `bu-ys9hdx.5`.
-Neither a source-only validation receipt nor adoption authorizes a live backfill.
+**Status:** Accepted; not implemented. Acceptance authorizes neither the
+implementation nor a live backfill, and a source-only validation receipt
+authorizes neither.
 
 ### 4.1 Boundary and precedence
 
@@ -298,7 +293,7 @@ Amendments 2 and 3; it does not add a third private-schema exception to vision
 rule 3. The owner-approved credential seam, technical whitelist, entity-only
 return shape and transitory reservation/notification flow are unchanged.
 
-Upon adoption, sections 4.2–4.7 supersede this RFC's earlier direct-read SQL,
+Sections 4.2–4.7 supersede this RFC's earlier direct-read SQL,
 its assertion that all identity tables have unrestricted public-schema read
 access, and any identity-specific definer bridge into Relationship. Earlier
 amendments remain historical records. Current implementation still contains
@@ -595,7 +590,7 @@ owner adoption of a different contract, not an operational escape hatch.
 
 ### 4.7 Implementation allocation and proof boundary
 
-This amendment changes only the contract/doctrine and an unadopted OpenSpec delta.
+This amendment changes only the contract/doctrine and an OpenSpec delta that is not yet implemented.
 There is no migration number reservation, grant execution, product edit,
 live DB inspection, backfill, deployment or implementation-test claim.
 
@@ -607,12 +602,10 @@ live DB inspection, backfill, deployment or implementation-test claim.
 | Daemon/core notifications and approvals gate/email guard | Forward ordering; all runtime roles; existing owner, dossier, context, parking and pending-action failure semantics |
 | Connector sender discretion and dashboard identity consumers | Existing runtime pool roles and actual aliases; no added enumeration API or permissive login fallback |
 | Existing Relationship merge/adoption and RFC 0017 owners | Complete lifecycle/replay/lock ordering and authorization survivors; no source-owner takeover |
-| Separate `.4` implementation review | Real migrated PostgreSQL: committed readback, injected projection failures, both race orders, delete/retraction/adoption/merge, replay/backfill/restore and role/bootstrap negatives |
-| Separate `.5` fence | Measure actual foreign SQL and preserve its explicit RFC 0010/0020, RFC 0014, RFC 0030 and QA allowances; no guessed 18-file claim |
+| Separate implementation review (`bu-ys9hdx.4`) | Real migrated PostgreSQL: committed readback, injected projection failures, both race orders, delete/retraction/adoption/merge, replay/backfill/restore and role/bootstrap negatives |
+| Separate foreign-schema fence (`bu-ys9hdx.5`) | Measure actual foreign SQL and preserve its explicit RFC 0010/0020, RFC 0014, RFC 0030 and QA allowances; no guessed 18-file claim |
 
-`.4` remains gated on this amendment's adoption and must reconcile its actual
-source owners before implementation. `.5` remains gated on the implementation.
-The held run-18 production gate is unchanged. Native spec/parser/preservation
-checks prove a coherent source candidate only. Independent security/spec review
-and the owner's recorded adoption answer are still required before this
-contract is adopted.
+The implementation must reconcile its actual source owners before it starts;
+the foreign-schema fence is gated on the implementation. The held production
+gate is unchanged. Native spec/parser/preservation checks prove a coherent
+source candidate only.

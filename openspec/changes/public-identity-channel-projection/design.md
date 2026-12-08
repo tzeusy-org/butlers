@@ -7,7 +7,7 @@ text is not the final decision. Current source still uses private SQL and
 `public.resolve_owner_triple` as a private-schema definer bridge; this source
 candidate neither replaces those readers nor asserts deployed equivalence.
 
-RFC 0004 Amendment 4 is the authoritative detailed candidate. This file records
+RFC 0004 Amendment 4 is the authoritative detailed contract. This file records
 source allocation, alternatives and review obligations rather than a second
 independent schema design.
 
