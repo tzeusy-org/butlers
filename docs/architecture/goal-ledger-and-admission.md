@@ -218,15 +218,16 @@ review, then the later catalog/producer/runtime milestones.
 
 Three things could defeat a ledger invariant without touching its guard:
 
-- (a) a trigger the runtime attaches itself. TRIGGER lets `butler_switchboard_rw`
+- (a) a trigger the runtime attaches itself. Before `core_400`, TRIGGER let `butler_switchboard_rw`
   add a BEFORE ROW trigger that sorts after a guard and rewrites `NEW` once the
   guard has passed it, or returns NULL to drop a row another trigger derives
   (an epoch, a projection). Its function runs as whoever writes the row, so on
   a table the owner writes (owner policy, owner modes) it runs owner code;
 - (b) the blanket re-grant. `core_001`, re-run for every butler schema, and
-  `scripts/init-db.sql` replays grant `SELECT, INSERT, UPDATE, DELETE, TRIGGER,
-  REFERENCES` on every Switchboard table, undoing each migration's narrower
-  grant (column-level UPDATE included) and handing TRIGGER back;
+  `scripts/init-db.sql` replays grant `SELECT, INSERT, UPDATE, DELETE` on every
+  Switchboard table, undoing each migration's narrower grant (column-level UPDATE
+  included). Both once granted TRIGGER and REFERENCES too; `core_400` revoked them
+  fleet-wide and neither grants them any more;
 - (c) a connection that is, or can become, the table owner. The owner bypasses
   non-FORCE RLS and can disable or drop any guard.
 
@@ -246,9 +247,9 @@ Three things could defeat a ledger invariant without touching its guard:
   owner or a superuser it changes nothing; the runtime holds EXECUTE and is
   refused by the owner check. Every other schema keeps exactly the grants
   `core_001` gives it (`tests/migrations/test_sw091_ledger_privilege_fence.py`).
-  The owner's default privileges still give every new Switchboard table TRIGGER
-  for the runtime (`init-db.sql` sets them and the bootstrap prerequisite check
-  requires them), so a new ledger table joins the model in the migration that
+  The owner's default privileges no longer give a new Switchboard table TRIGGER
+  or REFERENCES for the runtime (`core_400`), but the blanket DML default still
+  applies, so a new ledger table joins the model in the migration that
   creates it ([recipe](../data_and_storage/migration-patterns.md#ordinary-owner-held-goal-ledger));
   the same test fails while an RLS-enabled Switchboard table since `sw_047` is
   missing from the live model;

@@ -636,9 +636,9 @@ to discard configured admission limits. These migrations do not activate callers
 
 A new ledger table (RLS-enabled, Switchboard, `sw_047` onward) must join the
 explicit grant model, which lives in the database (`switchboard.ledger_grant_model`,
-seeded by `sw_091`). `core_001` and `init-db.sql` re-grant TRIGGER and full DML on
+seeded by `sw_091`). `core_001` and `init-db.sql` re-grant full DML on
 every Switchboard table, and the owner's default privileges give a new table
-TRIGGER; the model is what takes it back. In the migration that creates the table,
+full DML (never TRIGGER or REFERENCES, since `core_400`); the model is what narrows it. In the migration that creates the table,
 after its own grants and policies:
 
 ```sql

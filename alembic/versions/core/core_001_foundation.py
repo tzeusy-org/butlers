@@ -49,7 +49,9 @@ _RUNTIME_ROLES = {schema: f"butler_{schema}_rw" for schema in _ROLE_SCHEMAS}
 
 _CONNECTOR_ROLE = "connector_writer"
 
-_OWN_TABLE_PRIVILEGES = "SELECT, INSERT, UPDATE, DELETE, TRIGGER, REFERENCES"
+# Never TRIGGER or REFERENCES (core_400): a runtime role must not attach code to a table the
+# owner writes or pin rows it does not own.
+_OWN_TABLE_PRIVILEGES = "SELECT, INSERT, UPDATE, DELETE"
 _OWN_SEQUENCE_PRIVILEGES = "USAGE, SELECT, UPDATE"
 _PUBLIC_TABLE_PRIVILEGES = "SELECT"
 _PUBLIC_SEQUENCE_PRIVILEGES = "USAGE, SELECT"
@@ -705,8 +707,9 @@ def _apply_runtime_acl() -> None:
 def _reapply_ledger_grants() -> None:
     """Put the Switchboard goal-ledger tables back on their explicit grants (sw_091).
 
-    The blanket own-schema grant above hands the Switchboard runtime TRIGGER and full DML on
-    every ledger table whenever this revision runs for another schema. Before sw_091 exists
+    The blanket own-schema grant above hands the Switchboard runtime full DML on every
+    ledger table whenever this revision runs for another schema (it never grants TRIGGER since
+    core_400; this call also keeps the declared per-table narrowing). Before sw_091 exists
     this is a no-op, so every other schema keeps exactly the grants this revision gives it.
     Once sw_091 exists its role guard is fail-closed for every schema: while a runtime role can
     bypass RLS or assume a ledger owner, this revision raises 42501 whichever butler runs it.

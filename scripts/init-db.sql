@@ -516,7 +516,14 @@ BEGIN
         EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', _db_name, _role);
         EXECUTE format('GRANT USAGE, CREATE ON SCHEMA %I TO %I', _schema, _role);
         EXECUTE format(
-            'GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER, REFERENCES ON ALL TABLES IN SCHEMA %I TO %I',
+            'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO %I',
+            _schema,
+            _role
+        );
+        -- A runtime role never holds TRIGGER or REFERENCES on its own-schema tables
+        -- (core_400); a replay over an older database takes them back.
+        EXECUTE format(
+            'REVOKE TRIGGER, REFERENCES ON ALL TABLES IN SCHEMA %I FROM %I',
             _schema,
             _role
         );
@@ -542,7 +549,13 @@ BEGIN
         );
 
         EXECUTE format(
-            'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER, REFERENCES ON TABLES TO %I',
+            'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I',
+            _migration_user,
+            _schema,
+            _role
+        );
+        EXECUTE format(
+            'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE TRIGGER, REFERENCES ON TABLES FROM %I',
             _migration_user,
             _schema,
             _role

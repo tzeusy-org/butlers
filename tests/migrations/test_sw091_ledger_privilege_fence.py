@@ -131,9 +131,13 @@ async def test_core_001_rerun_restores_the_ledger_and_leaves_other_schemas_alone
 ):
     owner, runtime = ledger
     _core_001_acl(ledger_url, hook=False)
-    # The gap this closes: the bare blanket grant hands the runtime TRIGGER on the ledger.
-    assert await owner.fetchval(
+    # The gap this closes: the bare blanket grant widens an insert-only ledger table to full
+    # DML (it no longer hands out TRIGGER since core_400).
+    assert not await owner.fetchval(
         "SELECT has_table_privilege($1, 'switchboard.goals', 'TRIGGER')", RUNTIME
+    )
+    assert await owner.fetchval(
+        "SELECT has_table_privilege($1, 'switchboard.broker_refusals', 'UPDATE')", RUNTIME
     )
     unhooked = await _acl(owner)
     _core_001_acl(ledger_url, hook=True)
@@ -142,10 +146,13 @@ async def test_core_001_rerun_restores_the_ledger_and_leaves_other_schemas_alone
     ledger_relations = {f"switchboard.{t}" for t in await _model(owner)}
     others = {key for key in unhooked if key[0] not in ledger_relations}
     assert others and {k: hooked[k] for k in others} == {k: unhooked[k] for k in others}
-    # Other schemas keep core_001's own-schema TRIGGER grant (no regression).
+    # Other schemas keep core_001's own-schema DML and never get TRIGGER (core_400).
     assert any(
-        rel.startswith("relationship.") and role == "butler_relationship_rw" and "TRIGGER" in held
+        rel.startswith("relationship.") and role == "butler_relationship_rw" and "DELETE" in held
         for (rel, role), held in hooked.items()
+    )
+    assert not any(
+        role == "butler_relationship_rw" and "TRIGGER" in held for (_, role), held in hooked.items()
     )
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
         await runtime.execute(
@@ -379,8 +386,8 @@ async def test_a_new_ledger_table_joins_the_live_model_without_trigger(ledger):
     relation_acl = await owner.fetchval(_RELACL, f"switchboard.{table}")
     relation = f"switchboard.{table}"
     try:
-        # core_001's grants still hand it TRIGGER (the bootstrap check requires the defaults).
-        assert await owner.fetchval(
+        # core_001's grants no longer hand it TRIGGER (core_400); the model still sets its DML.
+        assert not await owner.fetchval(
             "SELECT has_table_privilege($1, $2::regclass, 'TRIGGER')", RUNTIME, relation
         )
         await owner.execute(

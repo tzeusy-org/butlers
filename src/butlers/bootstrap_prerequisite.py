@@ -336,7 +336,6 @@ def _default_profile() -> list[dict[str, str]]:
             ("public", "S", ("USAGE", "SELECT", "UPDATE")),
         ]
         if schema != "connectors":
-            scopes.append((schema, "r", ("TRIGGER", "REFERENCES")))
             scopes.append(("connectors", "r", ("SELECT",)))
             # core_001 removes this ordinary cross-schema read default and
             # core_077 restores it. It is not stable bootstrap authority:

@@ -489,7 +489,7 @@ def test_bootstrap_checker_is_read_only_fail_closed_and_distinguishes_connection
         in commands
     )
     assert (
-        'ALTER DEFAULT PRIVILEGES IN SCHEMA "relationship" GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER, REFERENCES ON TABLES TO "butler_relationship_rw"'
+        'ALTER DEFAULT PRIVILEGES IN SCHEMA "relationship" GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "butler_relationship_rw"'
         in commands
     )
     profile = prerequisite._default_profile()
