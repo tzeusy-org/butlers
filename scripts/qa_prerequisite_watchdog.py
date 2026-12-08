@@ -68,7 +68,7 @@ class Finding:
 @dataclass(frozen=True)
 class ApplyResult:
     item: str
-    action: str  # filed | skipped_existing | skipped_closed | failed
+    action: str  # filed | skipped_existing | skipped_closed | skipped_not_stalled | failed
     detail: str
 
 
@@ -241,6 +241,8 @@ def apply_stall_notes(
     findings: list[Finding],
     issues: dict[str, dict[str, Any]] | None,
     *,
+    now: datetime | None = None,
+    days: int = DEFAULT_DAYS,
     actor: str = DEFAULT_ACTOR,
     bd_bin: str = DEFAULT_BD_BIN,
     repo_root: Path | None = None,
@@ -249,14 +251,17 @@ def apply_stall_notes(
     """File or refresh idempotent stall notes via ``bd note --actor``.
 
     Never writes when ``issues`` is ``None`` (unreadable export) or for ``ok`` / ``unknown``
-    findings. Deduplicates against both exported notes and live ``bd show`` notes so re-runs
-    against a fresh or stale export do not spam duplicate stall notes.
+    findings. Re-evaluates each stalled item against live ``bd show`` state so issues closed,
+    unblocked, claimed, or freshly updated since export are skipped, and deduplicates against both
+    exported and live notes so re-runs do not spam duplicate stall notes.
     """
     clean_actor = actor.strip()
     if not clean_actor:
         raise ValueError("actor must be non-empty")
     if issues is None:
         return []
+    eval_now = now if now is not None else datetime.now(UTC)
+    limit = timedelta(days=days)
     results: list[ApplyResult] = []
     for finding in findings:
         if finding.state != "stalled":
@@ -275,12 +280,31 @@ def apply_stall_notes(
         if live.get("status") == "closed":
             results.append(ApplyResult(finding.item, "skipped_closed", "closed since export"))
             continue
-        if note_already_present(live.get("notes"), finding):
+        live_finding = _judge(live, eval_now, limit)
+        if live_finding.state == "unknown":
+            results.append(
+                ApplyResult(
+                    finding.item, "failed", f"live issue unreadable ({live_finding.detail})"
+                )
+            )
+            continue
+        if live_finding.state == "ok":
+            results.append(
+                ApplyResult(
+                    finding.item,
+                    "skipped_not_stalled",
+                    f"no longer stalled ({live_finding.detail})",
+                )
+            )
+            continue
+        if note_already_present(live.get("notes"), live_finding) or note_already_present(
+            live.get("notes"), finding
+        ):
             results.append(
                 ApplyResult(finding.item, "skipped_existing", "already noted in tracker")
             )
             continue
-        note = stall_note_text(finding)
+        note = stall_note_text(live_finding)
         cmd = [*_bd_base_cmd(bd_bin, repo_root), "note", "--actor", clean_actor, finding.item, note]
         try:
             proc = runner(
@@ -324,7 +348,7 @@ def render(
             if f.state == "stalled":
                 note = shlex.quote(stall_note_text(f))
                 lines.append(
-                    f"# bd note --actor {shlex.quote(actor)} {f.item} {note} "
+                    f"# bd note --actor {shlex.quote(actor)} {shlex.quote(f.item)} {note} "
                     "(pass --apply to file or refresh the stall note)"
                 )
     return "\n".join(lines)
@@ -388,6 +412,8 @@ def main(
         apply_stall_notes(
             findings,
             issues,
+            now=now,
+            days=args.days,
             actor=args.actor.strip(),
             bd_bin=args.bd_bin,
             repo_root=args.repo_root,

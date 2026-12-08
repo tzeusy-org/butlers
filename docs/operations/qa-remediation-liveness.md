@@ -73,6 +73,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now butlers-qa-prerequisite-watchdog.timer
 ```
 
-Optional overrides (`BUTLERS_REPO_ROOT`, `QA_WATCHDOG_DAYS`, `QA_WATCHDOG_ACTOR`) go in
-`~/.config/butlers/qa-prerequisite-watchdog.env`. Exit codes 0 and 1 succeed; exit 2 (unreadable
-export) and exit 3 (tracker write failure) fail the unit so operators notice.
+Optional overrides (`PATH`, `BUTLERS_REPO_ROOT`, `QA_WATCHDOG_DAYS`, `QA_WATCHDOG_ACTOR`) go in
+`~/.config/butlers/qa-prerequisite-watchdog.env` (`%h/.local/bin` is on the default `PATH`). Exit
+codes 0 and 1 succeed; exit 2 (unreadable export) and exit 3 (tracker write failure) fail the unit
+so operators notice.

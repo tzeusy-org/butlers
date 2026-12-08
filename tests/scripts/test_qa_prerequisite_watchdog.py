@@ -126,13 +126,22 @@ def test_apply_files_idempotent_stall_notes_only_for_stalled_items(
         ],
     )
     live_notes: dict[str, str] = {"bu-ejow5p.11": ""}
+    live_updated: dict[str, str] = {"bu-ejow5p.11": "2026-11-10T00:00:00Z"}
     calls: list[list[str]] = []
 
     def fake_bd(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         calls.append(cmd)
         if "show" in cmd:
             ident = cmd[cmd.index("show") + 1]
-            payload = [{"id": ident, "status": "blocked", "notes": live_notes[ident]}]
+            payload = [
+                {
+                    "id": ident,
+                    "status": "blocked",
+                    "assignee": "lane-1",
+                    "updated_at": live_updated[ident],
+                    "notes": live_notes[ident],
+                }
+            ]
             return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
         if "note" in cmd:
             ident = cmd[-2]
@@ -194,6 +203,7 @@ def test_apply_files_idempotent_stall_notes_only_for_stalled_items(
     assert calls == []
 
     # A later stall period with a newer updated_at refreshes the stall note.
+    live_updated["bu-ejow5p.11"] = "2026-11-23T00:00:00Z"
     later_dir = tmp_path / "later"
     later_dir.mkdir()
     later_export = _export(
@@ -254,36 +264,72 @@ def test_apply_never_writes_on_unreadable_export_or_failed_live_check(
     assert "live issue unreadable" in capsys.readouterr().out
 
 
-def test_export_from_bd_and_closed_race_protection(tmp_path: Path) -> None:
+def test_export_from_bd_and_live_state_race_protection(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    live_rows: dict[str, dict[str, str]] = {
+        "bu-ejow5p.11": _row("bu-ejow5p.11", "closed", "", "2026-11-22T00:00:00Z"),
+        "bu-6a9xxw.2": _row("bu-6a9xxw.2", "in_progress", "lane-3", "2026-11-22T00:00:00Z"),
+        "bu-gjmx8w": _row("bu-gjmx8w", "blocked", "lane-1", "2026-11-20T00:00:00Z"),
+    }
+
     def fake_bd(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         if "export" in cmd:
             out_path = Path(cmd[cmd.index("-o") + 1])
             rows = [
                 _row("bu-ejow5p.11", "blocked", "lane-1", "2026-11-10T00:00:00Z"),
-                _row("bu-6a9xxw.1", "closed", "", "2026-11-01T00:00:00Z"),
-                _row("bu-gjmx8w", "closed", "", "2026-11-01T00:00:00Z"),
+                _row("bu-6a9xxw.2", "open", "", "2026-11-10T00:00:00Z"),
+                _row("bu-gjmx8w", "blocked", "lane-1", "2026-11-10T00:00:00Z"),
                 _row("bu-ratgnb", "closed", "", "2026-11-01T00:00:00Z"),
             ]
             out_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if "show" in cmd:
-            payload = [{"id": "bu-ejow5p.11", "status": "closed", "notes": ""}]
-            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
-        raise AssertionError(f"closed issue must never receive bd note: {cmd}")
+            ident = cmd[cmd.index("show") + 1]
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps([live_rows[ident]]), stderr=""
+            )
+        raise AssertionError(f"non-stalled live issue must never receive bd note: {cmd}")
 
     code = wd.main(["--export-from-bd", "--now", "2026-11-23T00:00:00Z", "--apply"], runner=fake_bd)
+    out = capsys.readouterr().out
     assert code == 1
+    assert "apply    bu-ejow5p.11: skipped_closed" in out
+    assert (
+        "apply    bu-6a9xxw.2: skipped_not_stalled (no longer stalled (in_progress, owned))" in out
+    )
+    assert (
+        "apply    bu-gjmx8w: skipped_not_stalled (no longer stalled (blocked for 3d, within 7d))"
+        in out
+    )
+
+    # Live state missing a parseable updated_at fails closed (exit 3) without writing a note.
+    live_rows["bu-gjmx8w"] = {"id": "bu-gjmx8w", "status": "blocked", "assignee": "lane-1"}
+    code_unknown = wd.main(
+        ["--export-from-bd", "--now", "2026-11-23T00:00:00Z", "--apply"], runner=fake_bd
+    )
+    assert code_unknown == 3
+    assert "live issue unreadable (no readable updated_at)" in capsys.readouterr().out
 
 
 def test_scheduled_dev_systemd_units_wire_apply_and_actor() -> None:
+    service_path = _REPO_ROOT / "deploy/qa-watchdog/butlers-qa-prerequisite-watchdog.service"
+    service_text = service_path.read_text(encoding="utf-8")
     service = configparser.ConfigParser(interpolation=None, strict=False)
-    service.read(_REPO_ROOT / "deploy/qa-watchdog/butlers-qa-prerequisite-watchdog.service")
+    service.read(service_path)
     exec_start = service["Service"]["ExecStart"]
+    assert service["Service"]["WorkingDirectory"] == "%h"
+    assert "WorkingDirectory=%h/GitHub/butlers" not in service_text
+    assert "uv run --directory ${BUTLERS_REPO_ROOT}" in exec_start
     assert "scripts/qa_prerequisite_watchdog.py" in exec_start
     assert "--export-from-bd" in exec_start
     assert "--apply" in exec_start
     assert "--actor" in exec_start
     assert service["Service"]["SuccessExitStatus"] == "0 1"
+    path_idx = service_text.index("Environment=PATH=")
+    env_file_idx = service_text.index("EnvironmentFile=")
+    assert path_idx < env_file_idx
+    assert "%h/.local/bin" in service_text[path_idx:env_file_idx]
 
     timer = configparser.ConfigParser(interpolation=None, strict=False)
     timer.read(_REPO_ROOT / "deploy/qa-watchdog/butlers-qa-prerequisite-watchdog.timer")
