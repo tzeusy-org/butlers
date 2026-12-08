@@ -571,6 +571,10 @@ def _build_google_event_patch_body(
     """
     body: dict[str, Any] = {}
 
+    # Only the mirror revert sets this, to un-cancel an event the owner deleted on Google.
+    if patch.status is not None:
+        body["status"] = patch.status.value
+
     # Title / summary
     if patch.title is not None:
         body["summary"] = patch.title

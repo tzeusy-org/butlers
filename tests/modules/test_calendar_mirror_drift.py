@@ -26,10 +26,11 @@ EVENT_ID = "a" * 32
 
 
 class _Pool:
-    """Records writes; the receipt insert answers like ``INSERT ... RETURNING id``."""
+    """Records writes; answers the receipt statements like the real table would."""
 
     def __init__(self) -> None:
         self.executed: list[tuple[str, tuple[Any, ...]]] = []
+        # idempotency key -> {"id", "status", "payload"}
         self.receipts: dict[str, dict[str, Any]] = {}
 
     async def execute(self, sql: str, *args: Any) -> str:
@@ -37,37 +38,65 @@ class _Pool:
         return "UPDATE 1"
 
     async def fetchval(self, sql: str, *args: Any) -> Any:
-        if "calendar_action_log" in sql and "INSERT" in sql:
+        if "count(*)" in sql and "calendar_action_log" in sql:
+            return sum(1 for r in self.receipts.values() if r["status"] == "applied")
+        if "INSERT INTO calendar_action_log" in sql:
             key = args[0]
             if key in self.receipts:
                 return None
-            self.receipts[key] = {"payload": args}
-            return f"receipt-{len(self.receipts)}"
+            row = {
+                "id": f"receipt-{len(self.receipts) + 1}",
+                "status": "pending",
+                "payload": args[2],
+            }
+            self.receipts[key] = row
+            return row["id"]
         return None
 
     async def fetchrow(self, sql: str, *args: Any) -> Any:
         return None
 
     async def fetch(self, sql: str, *args: Any) -> list[Any]:
+        if "SET action_status = 'applied'" in sql:
+            rows = [r for r in self.receipts.values() if r["status"] == "pending"]
+            for row in rows:
+                row["status"] = "applied"
+            return [{"id": r["id"], "action_payload": r["payload"]} for r in rows]
         return []
+
+    def statuses(self) -> list[str]:
+        return [r["status"] for r in self.receipts.values()]
 
 
 class _Provider:
+    """A provider shaped like the real one: a deleted event reads as ``None`` and keeps its id."""
+
     def __init__(self, remote: CalendarEvent | None) -> None:
         self.remote = remote
+        self.cancelled = False
         self.updates: list[Any] = []
         self.creates: list[Any] = []
         self.get_error: Exception | None = None
+        self.update_error: Exception | None = None
+
+    def google_delete(self) -> None:
+        self.cancelled = True
 
     async def get_event(self, *, calendar_id: str, event_id: str) -> CalendarEvent | None:
         if self.get_error is not None:
             raise self.get_error
-        return self.remote
+        return None if self.cancelled else self.remote
 
     async def update_event(self, *, calendar_id: str, event_id: str, patch: Any) -> CalendarEvent:
         self.updates.append(patch)
+        if self.update_error is not None:
+            raise self.update_error
         if self.remote is None:
             raise CalendarRequestError(status_code=404, message="gone")
+        if self.cancelled:
+            if patch.status != "confirmed":
+                raise CalendarRequestError(status_code=200, message="returned a cancelled event")
+            self.cancelled = False
         self.remote = self.remote.model_copy(
             update={"title": patch.title, "start_at": patch.start_at, "end_at": patch.end_at}
         )
@@ -75,6 +104,8 @@ class _Provider:
 
     async def create_event(self, *, calendar_id: str, payload: Any) -> CalendarEvent:
         self.creates.append(payload)
+        if self.cancelled:
+            raise CalendarRequestError(status_code=409, message="duplicate")
         self.remote = CalendarEvent(
             event_id=payload.event_id or EVENT_ID,
             title=payload.title,
@@ -141,13 +172,18 @@ async def _pass(mod: CalendarModule, provider: _Provider, pool: _Pool, at: datet
     return await mod._mirror_one_task(provider, pool, "cal", _record(), at)
 
 
+LATER = NOW + timedelta(minutes=30)
+
+
 async def test_an_unchanged_provider_copy_sends_nothing_and_writes_no_receipt() -> None:
     pool, provider = _Pool(), _Provider(_event())
     assert await _pass(_module(pool), provider, pool) is None
     assert provider.updates == [] and pool.receipts == {}
 
 
-async def test_a_moved_event_is_put_back_with_one_receipt() -> None:
+async def test_a_moved_event_is_put_back_and_the_receipt_applied_after_the_push(
+    announced: AsyncMock,
+) -> None:
     pool = _Pool()
     provider = _Provider(
         _event(start_at=START + timedelta(hours=2), end_at=END + timedelta(hours=2), etag='"rev2"')
@@ -156,7 +192,9 @@ async def test_a_moved_event_is_put_back_with_one_receipt() -> None:
     assert outcome == "updated"
     assert len(provider.updates) == 1
     assert provider.updates[0].start_at == START and provider.updates[0].end_at == END
-    assert len(pool.receipts) == 1
+    assert provider.updates[0].status is None
+    assert pool.statuses() == ["applied"]
+    assert announced.await_count == 1
 
 
 async def test_a_retitled_event_is_put_back() -> None:
@@ -165,45 +203,78 @@ async def test_a_retitled_event_is_put_back() -> None:
     assert provider.updates[0].title == "Synthetic block"
 
 
-@pytest.mark.parametrize("how", ["missing", "gone", "cancelled"])
-async def test_a_deleted_event_is_created_again_with_one_receipt(how: str) -> None:
+async def test_sub_second_differences_are_not_a_divergence() -> None:
     pool = _Pool()
-    if how == "cancelled":
-        provider = _Provider(_event(status="cancelled", etag='"rev2"'))
-    else:
-        provider = _Provider(None)
-        if how == "gone":
-            provider.get_error = CalendarRequestError(status_code=410, message="gone")
+    provider = _Provider(_event(start_at=START.replace(microsecond=700_000)))
+    assert await _pass(_module(pool), provider, pool) is None
+    assert pool.receipts == {}
+
+
+async def test_a_deleted_event_is_restored_under_its_own_id_by_confirming_it() -> None:
+    pool, provider = _Pool(), _Provider(_event())
+    provider.google_delete()
+    assert await _pass(_module(pool), provider, pool) == "updated"
+    assert provider.creates == []
+    assert provider.updates[0].status == "confirmed"
+    assert provider.cancelled is False
+    assert pool.statuses() == ["applied"]
+
+
+@pytest.mark.parametrize("error_status", [404, 410])
+async def test_a_hard_gone_event_is_created_again(error_status: int) -> None:
+    pool = _Pool()
+    provider = _Provider(None)
+    provider.get_error = CalendarRequestError(status_code=error_status, message="gone")
+    outcome = await _pass(_module(pool), provider, pool)
+    assert outcome == "pushed" and provider.creates
+    assert pool.statuses() == ["applied"]
+
+
+async def test_a_second_delete_after_a_restore_is_a_second_receipt_and_announcement(
+    announced: AsyncMock,
+) -> None:
+    pool, provider = _Pool(), _Provider(_event())
     mod = _module(pool)
-    outcome = await _pass(mod, provider, pool)
-    assert outcome in ("pushed", "updated")
-    assert provider.updates or provider.creates
-    assert len(pool.receipts) == 1
+    provider.google_delete()
+    await _pass(mod, provider, pool)
+    provider.google_delete()
+    await _pass(mod, provider, pool, LATER)
+    assert pool.statuses() == ["applied", "applied"]
+    assert announced.await_count == 2
 
 
-async def test_the_same_edit_seen_again_adds_no_second_receipt_or_announcement(
+async def test_a_failed_push_leaves_the_receipt_pending_and_announces_nothing(
+    announced: AsyncMock,
+) -> None:
+    pool = _Pool()
+    provider = _Provider(_event(title="Edited", etag='"rev2"'))
+    provider.update_error = CalendarRequestError(status_code=500, message="boom")
+    assert await _pass(_module(pool), provider, pool) is None
+    assert pool.statuses() == ["pending"]
+    announced.assert_not_awaited()
+
+
+async def test_the_same_edit_seen_again_adds_no_second_receipt_and_one_announcement(
     announced: AsyncMock,
 ) -> None:
     pool = _Pool()
     mod = _module(pool)
-    moved = _event(start_at=START + timedelta(hours=2), end_at=END + timedelta(hours=2))
-    first = _Provider(moved.model_copy())
-    second = _Provider(moved.model_copy())
-    await _pass(mod, first, pool)
-    # The revert push failed to land (the same Google revision is still there): a later pass.
-    await _pass(mod, second, pool, NOW + timedelta(minutes=30))
+    provider = _Provider(_event(title="Edited", etag='"rev2"'))
+    provider.update_error = CalendarRequestError(status_code=500, message="boom")
+    await _pass(mod, provider, pool)
+    provider.update_error = None
+    await _pass(mod, provider, pool, LATER)  # the same Google revision, push now lands
     assert len(pool.receipts) == 1
+    assert pool.statuses() == ["applied"]
     assert announced.await_count == 1
 
 
-async def test_a_new_edit_after_a_revert_is_a_new_receipt() -> None:
+async def test_a_new_edit_after_a_restore_is_a_new_receipt() -> None:
     pool = _Pool()
     mod = _module(pool)
     await _pass(mod, _Provider(_event(title="One", etag='"rev2"')), pool)
-    await _pass(
-        mod, _Provider(_event(title="Two", etag='"rev3"')), pool, NOW + timedelta(minutes=30)
-    )
-    assert len(pool.receipts) == 2
+    await _pass(mod, _Provider(_event(title="Two", etag='"rev3"')), pool, LATER)
+    assert pool.statuses() == ["applied", "applied"]
 
 
 async def test_checks_are_throttled_per_task() -> None:
@@ -213,7 +284,7 @@ async def test_checks_are_throttled_per_task() -> None:
     await _pass(mod, provider, pool)
     await _pass(mod, provider, pool, NOW + timedelta(minutes=1))
     assert provider.get_event.await_count == 1
-    await _pass(mod, provider, pool, NOW + timedelta(minutes=30))
+    await _pass(mod, provider, pool, LATER)
     assert provider.get_event.await_count == 2
 
 
@@ -253,37 +324,61 @@ class _SweepPool(_Pool):
         return self.rows
 
 
-async def test_the_sweep_retries_an_unannounced_receipt_and_marks_it_done() -> None:
+_PAYLOAD = {"title": "Synthetic block", "start": START.isoformat(), "reasons": ["moved"]}
+
+
+def _row(receipt_id: str, attempts: int = 0) -> dict[str, Any]:
+    return {
+        "id": receipt_id,
+        "action_payload": _PAYLOAD,
+        "action_result": {"announced": False, "attempts": attempts},
+    }
+
+
+def _marks(pool: _Pool) -> list[tuple[Any, bool, int]]:
+    return [(a[0], a[1], a[2]) for _sql, a in pool.executed]
+
+
+async def test_the_sweep_marks_a_taken_receipt_done() -> None:
     from butlers.modules.calendar import mirror_drift
 
-    payload = {"title": "Synthetic block", "start": START.isoformat(), "reasons": ["moved"]}
-    pool = _SweepPool([{"id": "r1", "action_payload": payload, "action_result": {}}])
-    announcer = AsyncMock(return_value="accepted")
+    pool = _SweepPool([_row("r1", 2)])
+    await mirror_drift.announce_pending(pool, "general", AsyncMock(return_value="accepted"))
+    assert _marks(pool) == [("r1", True, 2)]
+
+
+async def test_a_receipt_that_always_raises_counts_attempts_and_never_blocks_the_rest() -> None:
+    from butlers.modules.calendar import mirror_drift
+
+    pool = _SweepPool([_row("r1", 2), _row("r2")])
+
+    async def announcer(pool, receipt_id, payload, origin, now):
+        if receipt_id == "r1":
+            raise RuntimeError("broker down")
+        return "accepted"
+
     await mirror_drift.announce_pending(pool, "general", announcer)
-    announcer.assert_awaited_once()
-    assert pool.executed[-1][1][1:] == (True, 0)
+    assert _marks(pool) == [("r1", False, 3), ("r2", True, 0)]
 
 
-async def test_the_sweep_stops_at_a_broker_outage_and_does_not_mark_done() -> None:
+async def test_a_skipped_announcement_is_transient_and_counted() -> None:
     from butlers.modules.calendar import mirror_drift
 
-    payload = {"title": "Synthetic block", "start": START.isoformat(), "reasons": ["moved"]}
-    pool = _SweepPool(
-        [
-            {"id": "r1", "action_payload": payload, "action_result": {"attempts": 2}},
-            {"id": "r2", "action_payload": payload, "action_result": {}},
-        ]
-    )
-    announcer = AsyncMock(side_effect=RuntimeError("broker down"))
-    await mirror_drift.announce_pending(pool, "general", announcer)
-    assert announcer.await_count == 1
-    assert pool.executed[-1][1][1:] == (False, 3)
-
-
-async def test_a_refusing_broker_is_not_retried() -> None:
-    from butlers.modules.calendar import mirror_drift
-
-    payload = {"title": "Synthetic block", "start": START.isoformat(), "reasons": ["moved"]}
-    pool = _SweepPool([{"id": "r1", "action_payload": payload, "action_result": {}}])
+    pool = _SweepPool([_row("r1")])
     await mirror_drift.announce_pending(pool, "general", AsyncMock(return_value="skipped"))
-    assert pool.executed[-1][1][1:] == (False, mirror_drift.MAX_ANNOUNCE_ATTEMPTS)
+    assert _marks(pool) == [("r1", False, 1)]
+
+
+async def test_only_the_brokers_validation_error_is_terminal() -> None:
+    from butlers.modules.calendar import mirror_drift
+
+    pool = _SweepPool([_row("r1")])
+    await mirror_drift.announce_pending(pool, "general", AsyncMock(return_value="error"))
+    assert _marks(pool) == [("r1", False, mirror_drift.MAX_ANNOUNCE_ATTEMPTS)]
+
+
+def test_the_sweep_query_only_reads_applied_receipts_under_the_cap() -> None:
+    from butlers.modules.calendar import mirror_drift
+
+    sql = mirror_drift._UNANNOUNCED_SQL
+    assert "action_status = 'applied'" in sql and "< $1" in sql

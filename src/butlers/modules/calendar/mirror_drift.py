@@ -6,13 +6,18 @@ module holds the pieces the mirror pass uses to close that gap:
 
 * :func:`find_divergence` compares the provider copy with the task's own terms (title, start, end,
   or the copy being gone or cancelled; free-text fields are not compared, Google normalises them);
-* :func:`write_receipt` records one ``calendar_action_log`` row (``mirror_revert``) per distinct
-  provider revision, so a replayed pass adds nothing;
-* :func:`announce` proposes the one insight candidate through the Switchboard broker, never a
-  direct notify, and :func:`announce_pending` retries one the broker did not take.
+* :func:`write_receipt` records one ``calendar_action_log`` row (``mirror_revert``, ``pending``)
+  per distinct provider revision and per occurrence, so a replayed pass adds nothing and a second
+  delete after a restore is a second receipt;
+* :func:`settle` turns pending receipts into ``applied`` once the push that restores the butler's
+  state has succeeded, and only then is the one insight candidate proposed through the Switchboard
+  broker (never a direct notify) by :func:`attempt`; :func:`announce_pending` retries one the
+  broker did not take.
 
-Restoring the butler's state is the ordinary push: the caller falls through to it. Nothing here
-raises: a provider that cannot be read is an unknown copy, never a divergence.
+Restoring the butler's state is the ordinary push: the caller falls through to it, with
+``status: confirmed`` when the owner deleted the event (Google keeps the id, and a PATCH without
+a status leaves it cancelled). Nothing here raises: a provider that cannot be read is an unknown
+copy, never a divergence.
 """
 
 from __future__ import annotations
@@ -44,21 +49,40 @@ _UNANNOUNCED_SQL = """
 SELECT id, action_payload, action_result
 FROM calendar_action_log
 WHERE action_type = 'mirror_revert'
+  AND action_status = 'applied'
   AND COALESCE(action_result ->> 'announced', 'false') = 'false'
   AND COALESCE((action_result ->> 'attempts')::int, 0) < $1
 ORDER BY created_at
 LIMIT 20
 """
+_APPLIED_COUNT_SQL = (
+    "SELECT count(*) FROM calendar_action_log WHERE action_type = 'mirror_revert' "
+    "AND action_status = 'applied' AND action_payload ->> 'subject_id' = $1"
+)
+_SETTLE_SQL = (
+    "UPDATE calendar_action_log SET action_status = 'applied', applied_at = now(), "
+    "updated_at = now() WHERE action_type = 'mirror_revert' AND action_status = 'pending' "
+    "AND action_payload ->> 'subject_id' = $1 RETURNING id, action_payload"
+)
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.astimezone(UTC).isoformat() if value is not None else None
+    return _seconds(value).isoformat() if value is not None else None
+
+
+def _seconds(value: datetime) -> datetime:
+    """A whole-second UTC instant: Google stores seconds, the task may carry microseconds."""
+    return value.astimezone(UTC).replace(microsecond=0)
 
 
 def find_divergence(
     remote: CalendarEvent | None, *, title: str, start: datetime, end: datetime
 ) -> dict[str, Any] | None:
-    """What differs between the provider copy and the task's terms, or ``None`` when nothing."""
+    """What differs between the provider copy and the row's terms, or ``None`` when nothing.
+
+    A cancelled event reads as ``None`` through the real provider, so ``remote is None`` is the
+    deleted case; a status of ``cancelled`` is handled the same for a provider that returns it.
+    """
     if remote is None or remote.status == EventStatus.cancelled:
         return {
             "reasons": ["deleted"],
@@ -66,7 +90,7 @@ def find_divergence(
             "revision": f"deleted:{remote.etag if remote is not None else ''}",
         }
     reasons: list[str] = []
-    if remote.start_at != start or remote.end_at != end:
+    if _seconds(remote.start_at) != _seconds(start) or _seconds(remote.end_at) != _seconds(end):
         reasons.append("moved")
     if (remote.title or "").strip() != title.strip():
         reasons.append("retitled")
@@ -95,16 +119,24 @@ async def read_remote(
 async def write_receipt(
     pool: Any,
     *,
-    task_id: Any,
+    subject_id: Any,
+    kind: str,
     title: str,
     start: datetime,
     end: datetime,
     divergence: dict[str, Any],
 ) -> Any:
-    """Record the revert once per provider revision; the new row id, or ``None`` on a replay."""
-    key = f"mirror-revert:{task_id}:{divergence['revision']}"
+    """Record the divergence as a pending receipt, once per revision and occurrence.
+
+    The key carries how many receipts of this subject were already applied, so the same Google
+    revision seen again before the restore lands adds nothing, while a new edit or a second
+    delete after a restore is a new receipt. Returns the new row id, or ``None`` on a replay.
+    """
+    applied = int(await pool.fetchval(_APPLIED_COUNT_SQL, str(subject_id)) or 0)
+    key = f"mirror-revert:{subject_id}:{applied}:{divergence['revision']}"
     payload = {
-        "task_id": str(task_id),
+        "subject_id": str(subject_id),
+        "kind": kind,
         "reasons": divergence["reasons"],
         "title": title,
         "start": _iso(start),
@@ -113,15 +145,19 @@ async def write_receipt(
     }
     return await pool.fetchval(
         "INSERT INTO calendar_action_log "
-        "(idempotency_key, action_type, action_status, action_payload, "
-        "action_result, applied_at) "
-        "VALUES ($1, $2, 'applied', $3::jsonb, "
-        '\'{"announced": false, "attempts": 0}\'::jsonb, now()) '
+        "(idempotency_key, action_type, action_status, action_payload, action_result) "
+        "VALUES ($1, $2, 'pending', $3::text::jsonb, "
+        '\'{"announced": false, "attempts": 0}\'::jsonb) '
         "ON CONFLICT (idempotency_key) DO NOTHING RETURNING id",
         key,
         MIRROR_REVERT_ACTION,
         json.dumps(payload),
     )
+
+
+async def settle(pool: Any, subject_id: Any) -> list[Any]:
+    """Mark the subject's pending receipts applied; the rows (``id``, ``action_payload``)."""
+    return list(await pool.fetch(_SETTLE_SQL, str(subject_id)))
 
 
 def _line(payload: dict[str, Any], zone: Any = UTC) -> str:
@@ -185,34 +221,56 @@ async def mark_announced(pool: Any, receipt_id: Any, *, attempts: int, done: boo
     )
 
 
+async def attempt(
+    pool: Any,
+    receipt_id: Any,
+    payload: dict[str, Any],
+    prior_attempts: int,
+    origin_butler: str,
+    now: datetime,
+    announcer: Any = None,
+) -> str:
+    """One try to announce a receipt; records the outcome and never raises.
+
+    Taken by the broker: done. The broker's validation ``error`` is terminal (the line is refused,
+    so no retry). ``skipped`` (an outage or an import failure) and an exception are transient: one
+    more attempt is counted and the sweep tries again, up to ``MAX_ANNOUNCE_ATTEMPTS``.
+    """
+    announcer = announcer or announce
+    try:
+        status = str(await announcer(pool, receipt_id, payload, origin_butler, now))
+    except Exception:
+        logger.warning("mirror drift: announcement failed", exc_info=True)
+        status = "skipped"
+    try:
+        if status == "error":
+            await mark_announced(pool, receipt_id, attempts=MAX_ANNOUNCE_ATTEMPTS, done=False)
+        elif status == "skipped":
+            await mark_announced(pool, receipt_id, attempts=prior_attempts + 1, done=False)
+        else:
+            await mark_announced(pool, receipt_id, attempts=prior_attempts, done=True)
+    except Exception:
+        logger.warning("mirror drift: announcement outcome not recorded", exc_info=True)
+    return status
+
+
 async def announce_pending(pool: Any, origin_butler: str, announcer: Any = None) -> None:
-    """Announce every receipt the broker has not taken. Never raises; stops at the first outage."""
+    """Retry every applied receipt the broker has not taken. Never raises.
+
+    One receipt that keeps failing counts its attempts and never blocks the ones after it.
+    """
     try:
         rows = await pool.fetch(_UNANNOUNCED_SQL, MAX_ANNOUNCE_ATTEMPTS)
     except Exception:
         logger.warning("mirror drift: unannounced receipts unreadable", exc_info=True)
         return
-    announcer = announcer or announce
     now = datetime.now(UTC)
     for row in rows:
         payload = row["action_payload"]
+        result = row["action_result"]
         if isinstance(payload, str):
             payload = json.loads(payload)
-        try:
-            status = await announcer(pool, row["id"], payload, origin_butler, now)
-            # A broker that answers error or skipped has refused it: not retried.
-            done = status not in ("error", "skipped")
-            await mark_announced(
-                pool, row["id"], attempts=MAX_ANNOUNCE_ATTEMPTS if not done else 0, done=done
-            )
-        except Exception:
-            logger.warning("mirror drift: announcement failed", exc_info=True)
-            result = row["action_result"]
-            if isinstance(result, str):
-                result = json.loads(result)
-            tried = int((result or {}).get("attempts") or 0)
-            try:
-                await mark_announced(pool, row["id"], attempts=tried + 1, done=False)
-            except Exception:
-                logger.warning("mirror drift: attempt not counted", exc_info=True)
-            return
+        if isinstance(result, str):
+            result = json.loads(result)
+        tried = int((result or {}).get("attempts") or 0)
+        await attempt(pool, row["id"], payload, tried, origin_butler, now, announcer)

@@ -463,6 +463,9 @@ class CalendarEventUpdate(BaseModel):
     entity_ids: list[uuid.UUID] | None = None
     # Etag from the existing event for optimistic concurrency (sent as If-Match header).
     etag: str | None = None
+    # Set only to put a deleted (cancelled) provider event back: Google keeps the id and a PATCH
+    # without ``status`` leaves the event cancelled. No tool sets it (mirror revert only).
+    status: EventStatus | None = None
     # One attempt, never the generic 429/503 retry: a retried etag-bound PATCH can see 412
     # for its own committed first attempt (the conditional replan move, RFC 0038 D13).
     single_attempt: bool = False

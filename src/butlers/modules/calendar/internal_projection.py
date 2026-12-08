@@ -255,76 +255,67 @@ class InternalProjectionMixin:
         provider: Any,
         pool: Any,
         cal_id: str,
-        record: dict[str, Any],
+        *,
+        subject_id: Any,
+        kind: str,
+        provider_event_id: str,
         title: str,
         occ_start: datetime,
         occ_end: datetime,
         now: datetime,
-    ) -> bool:
-        """Whether the provider copy of an unchanged task was edited on Google.
+    ) -> dict[str, Any] | None:
+        """The divergence of a provider copy that was edited on Google, else ``None``.
 
-        On a first sighting of a provider revision this writes the one receipt and announces it.
-        Reads at most once per ``CHECK_INTERVAL`` per task, skips occurrences long past, and an
-        unreadable copy is never a divergence. Never raises.
+        A divergence writes one pending receipt (settled and announced only once the push that
+        restores the state succeeds). Reads at most once per ``CHECK_INTERVAL`` per subject,
+        skips occurrences long past, and an unreadable copy is never a divergence. Never raises.
         """
-        task_id = record["id"]
         if occ_end < now - mirror_drift.PAST_GRACE:
-            return False
+            return None
         checked = _MIRROR_CHECKED_AT.setdefault(self, {})
-        last = checked.get(task_id)
+        last = checked.get(subject_id)
         if last is not None and now - last < mirror_drift.CHECK_INTERVAL:
-            return False
-        checked[task_id] = now
+            return None
+        checked[subject_id] = now
         try:
-            known, remote = await mirror_drift.read_remote(
-                provider, cal_id, str(record["calendar_event_id"])
-            )
+            known, remote = await mirror_drift.read_remote(provider, cal_id, provider_event_id)
             if not known:
-                return False
+                return None
             divergence = mirror_drift.find_divergence(
                 remote, title=title, start=occ_start, end=occ_end
             )
             if divergence is None:
-                return False
-            receipt = await mirror_drift.write_receipt(
+                return None
+            await mirror_drift.write_receipt(
                 pool,
-                task_id=task_id,
+                subject_id=subject_id,
+                kind=kind,
                 title=title,
                 start=occ_start,
                 end=occ_end,
                 divergence=divergence,
             )
-            if receipt is not None:
-                payload = {
-                    "title": title,
-                    "start": occ_start.astimezone(UTC).isoformat(),
-                    "reasons": divergence["reasons"],
-                }
-                await self._announce_mirror_revert(pool, receipt, payload, now)
         except Exception:
-            logger.warning("Calendar mirror drift check failed for task %s", task_id, exc_info=True)
-            return False
-        return True
+            logger.warning(
+                "Calendar mirror drift check failed for %s %s", kind, subject_id, exc_info=True
+            )
+            return None
+        return divergence
 
-    async def _announce_mirror_revert(
-        self, pool: Any, receipt_id: Any, payload: dict[str, Any], now: datetime
-    ) -> str:
-        """Propose the one insight candidate for a receipt; a refusal is not retried."""
-        origin = self._mirror_origin_butler()
+    async def _settle_mirror_reverts(self, pool: Any, subject_id: Any, now: datetime) -> None:
+        """After a push succeeded: its pending receipts are applied and announced. Never raises."""
         try:
-            status = await mirror_drift.announce(pool, receipt_id, payload, origin, now)
+            rows = await mirror_drift.settle(pool, subject_id)
         except Exception:
-            logger.warning("Calendar mirror revert announcement failed", exc_info=True)
-            with contextlib.suppress(Exception):  # the sweep retries it, up to the cap
-                await mirror_drift.mark_announced(pool, receipt_id, attempts=1, done=False)
-            return "error"
-        done = status not in ("error", "skipped")
-        attempts = 0 if done else mirror_drift.MAX_ANNOUNCE_ATTEMPTS
-        if status == "error":  # the broker may be down: the sweep retries it
-            attempts = 1
-        with contextlib.suppress(Exception):
-            await mirror_drift.mark_announced(pool, receipt_id, attempts=attempts, done=done)
-        return status
+            logger.warning("Calendar mirror revert receipts not settled", exc_info=True)
+            return
+        for row in rows:
+            payload = row["action_payload"]
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            await mirror_drift.attempt(
+                pool, row["id"], payload, 0, self._mirror_origin_butler(), now
+            )
 
     async def _delete_mirror_copy(self, provider: Any, cal_id: str, event_id: str) -> None:
         """Delete a provider copy; a copy that is already gone (404 or 410) counts as deleted."""
@@ -411,16 +402,27 @@ class InternalProjectionMixin:
         attempt_fingerprint = _mirror_fingerprint(
             title, cron_expr, start_at, end_at, timezone, task_description, task_location
         )
+        revert: dict[str, Any] | None = None
         if (
             google_event_id is not None
             and record.get("mirror_state") == "mirrored"
             and record.get("mirror_fingerprint") == fingerprint
         ):
             # Our terms are unchanged, so the push would send nothing. An edit made on Google is
-            # still noticed here, receipted once and put back by falling through to the push.
-            if not await self._mirror_drift_found(
-                provider, pool, cal_id, record, title, occ_start, occ_end, now
-            ):
+            # still noticed here, receipted and put back by falling through to the push.
+            revert = await self._mirror_drift_found(
+                provider,
+                pool,
+                cal_id,
+                subject_id=task_id,
+                kind="task",
+                provider_event_id=str(google_event_id),
+                title=title,
+                occ_start=occ_start,
+                occ_end=occ_end,
+                now=now,
+            )
+            if revert is None:
                 return None
         if not self._mirror_attempt_allowed(record, now, attempt_fingerprint):
             return None
@@ -432,6 +434,9 @@ class InternalProjectionMixin:
             timezone=timezone,
             description=event_description,
             location=task_location,
+            # An event the owner deleted on Google keeps its id as a cancelled tombstone: only an
+            # explicit status brings it back (a create under that id is a 409).
+            status=EventStatus.confirmed if revert and "deleted" in revert["reasons"] else None,
         )
         outcome = "updated"
         if google_event_id is not None:
@@ -528,6 +533,7 @@ class InternalProjectionMixin:
             with contextlib.suppress(Exception):
                 await self._delete_mirror_copy(provider, cal_id, str(google_event_id))
             return None
+        await self._settle_mirror_reverts(pool, task_id, now)
         return outcome
 
     async def _push_internal_events_unlocked(self) -> None:

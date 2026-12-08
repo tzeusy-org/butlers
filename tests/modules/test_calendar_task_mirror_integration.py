@@ -30,6 +30,9 @@ pytestmark = [
 class _Provider(CalendarProvider):
     def __init__(self) -> None:
         self.events: dict[str, CalendarEvent] = {}
+        # Ids deleted on Google: real Google keeps them as cancelled tombstones.
+        self.cancelled: set[str] = set()
+        self._tombstones: dict[str, CalendarEvent] = {}
         self.creates = 0
         self.updates: list[str] = []
         self.deletes: list[str] = []
@@ -45,7 +48,7 @@ class _Provider(CalendarProvider):
         if self.fail_create is not None:
             raise self.fail_create
         event_id = payload.event_id or f"g{uuid.uuid4().hex[:24]}"
-        if event_id in self.events:
+        if event_id in self.events or event_id in self.cancelled:
             raise CalendarRequestError(status_code=409, message="duplicate")
         self.creates += 1
         event = CalendarEvent(
@@ -62,6 +65,15 @@ class _Provider(CalendarProvider):
         if self.fail_update is not None:
             raise self.fail_update
         self.updates.append(event_id)
+        if event_id in self.cancelled:
+            if getattr(patch, "status", None) != "confirmed":
+                # What the real provider does: a PATCH leaves a cancelled event cancelled.
+                raise CalendarRequestError(
+                    status_code=200,
+                    message="Google Calendar returned a cancelled event after update",
+                )
+            self.cancelled.discard(event_id)
+            self.events[event_id] = self._tombstones.pop(event_id)
         if event_id not in self.events:
             raise CalendarRequestError(status_code=404, message="not found")
         event = self.events[event_id] = self.events[event_id].model_copy(
@@ -79,7 +91,12 @@ class _Provider(CalendarProvider):
         return list(self.events.values())
 
     async def get_event(self, *, calendar_id, event_id):
-        return self.events.get(event_id)
+        return self.events.get(event_id)  # a cancelled event reads as None, like the real one
+
+    def google_delete(self, event_id: str) -> None:
+        """The owner deletes the event in Google: it becomes a cancelled tombstone."""
+        self._tombstones[event_id] = self.events.pop(event_id)
+        self.cancelled.add(event_id)
 
     async def add_attendees(self, **_kw):
         raise NotImplementedError
@@ -746,20 +763,20 @@ async def test_the_same_google_revision_seen_twice_writes_one_receipt(db_pool):
     assert len(await _receipts(db_pool)) == 1
 
 
-async def test_an_event_deleted_on_google_is_created_again_with_one_receipt(db_pool):
+async def test_an_event_deleted_on_google_is_restored_with_one_receipt(db_pool):
     task_id = await _task(db_pool)
     provider = _Provider()
     mod = _module(db_pool, provider)
     await mod._push_internal_events_to_provider()
     event_id = (await _row(db_pool, task_id))["calendar_event_id"]
-    provider.events.pop(event_id)
+    provider.google_delete(event_id)
 
     _forget_checks()
     await mod._push_internal_events_to_provider()
 
-    assert provider.creates == 2
     row = await _row(db_pool, task_id)
-    assert row["calendar_event_id"] in provider.events and row["mirror_state"] == "mirrored"
+    assert row["calendar_event_id"] == event_id, "the same id comes back: Google keeps deleted ids"
+    assert event_id in provider.events and row["mirror_state"] == "mirrored"
     assert len(await _receipts(db_pool)) == 1
 
 
@@ -794,3 +811,62 @@ async def test_an_unannounced_receipt_is_retried_until_the_broker_takes_it(db_po
     assert calls.count("up") == 1  # taken once, then never again
     result = (await _receipts(db_pool))[0]["action_result"]
     assert "true" in str(result).lower()
+
+
+async def test_deleting_the_event_again_after_a_restore_is_a_second_receipt(db_pool, monkeypatch):
+    from butlers.modules.calendar import mirror_drift
+
+    task_id = await _task(db_pool)
+    provider = _Provider()
+    mod = _module(db_pool, provider)
+    taken: list[str] = []
+
+    async def _broker(pool, receipt_id, payload, origin, now):
+        taken.append(str(receipt_id))
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _broker)
+    await mod._push_internal_events_to_provider()
+    event_id = (await _row(db_pool, task_id))["calendar_event_id"]
+
+    for _ in range(2):
+        provider.google_delete(event_id)
+        _forget_checks()
+        await mod._push_internal_events_to_provider()
+        assert event_id in provider.events
+
+    receipts = await _receipts(db_pool)
+    assert [r["action_status"] for r in receipts] == ["applied", "applied"]
+    assert len(taken) == 2 and len(set(taken)) == 2
+
+
+async def test_a_receipt_is_announced_only_after_the_restoring_push_lands(db_pool, monkeypatch):
+    from butlers.modules.calendar import mirror_drift
+
+    task_id = await _task(db_pool)
+    provider = _Provider()
+    mod = _module(db_pool, provider)
+    taken: list[str] = []
+
+    async def _broker(pool, receipt_id, payload, origin, now):
+        taken.append(str(receipt_id))
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _broker)
+    await mod._push_internal_events_to_provider()
+    event_id = (await _row(db_pool, task_id))["calendar_event_id"]
+    provider.events[event_id] = provider.events[event_id].model_copy(update={"title": "Edited"})
+    provider.fail_update = CalendarRequestError(status_code=500, message="boom")
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert [r["action_status"] for r in await _receipts(db_pool)] == ["pending"]
+    assert taken == []
+
+    provider.fail_update = None
+    await _age(db_pool, task_id)
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert [r["action_status"] for r in await _receipts(db_pool)] == ["applied"]
+    assert len(taken) == 1
+    assert provider.events[event_id].title != "Edited"
