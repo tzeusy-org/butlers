@@ -11224,6 +11224,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/qa/handoffs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Qa Handoffs
+         * @description Return a cursor-paginated page of durable QA handoff outbox rows.
+         *
+         *     Ordered by ``updated_at DESC, id DESC``. Degrades cleanly via ``sources_degraded``
+         *     when the backing pool or table query fails, and treats a pre-migration missing
+         *     ``public.qa_handoffs`` table as an empty page rather than a false degradation.
+         */
+        get: operations["get_qa_handoffs_api_qa_handoffs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/qa/investigations": {
         parameters: {
             query?: never;
@@ -36086,6 +36110,89 @@ export interface components {
             name: string;
         };
         /**
+         * QaHandoffItem
+         * @description Structure-only summary of one durable QA-to-fleet handoff outbox entry.
+         */
+        QaHandoffItem: {
+            /** Call Site */
+            call_site: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Dismissed Until */
+            dismissed_until?: string | null;
+            /** Dossier Case Id */
+            dossier_case_id?: string | null;
+            /** Exception Type */
+            exception_type: string;
+            /** Fingerprints */
+            fingerprints: string[];
+            /**
+             * First Seen
+             * Format: date-time
+             */
+            first_seen: string;
+            /** Generation */
+            generation: number;
+            /** Healing Attempt Id */
+            healing_attempt_id?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Incident Key */
+            incident_key: string;
+            /**
+             * Last Seen
+             * Format: date-time
+             */
+            last_seen: string;
+            /** Occurrence Total */
+            occurrence_total: number;
+            /** Patrols Seen */
+            patrols_seen: number;
+            /** Regression Of */
+            regression_of?: string | null;
+            /** Severity Min */
+            severity_min: number;
+            /** Source Butler */
+            source_butler: string;
+            /** Source Types */
+            source_types: string[];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "offered" | "merged_seen" | "deployed" | "verified" | "regressed" | "dismissed" | "expired";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * QaHandoffPage
+         * @description Cursor-paginated list of durable QA handoff outbox entries.
+         */
+        QaHandoffPage: {
+            /** Items */
+            items: components["schemas"]["QaHandoffItem"][];
+            /** Limit */
+            limit: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /**
+             * Pending Beyond Cap
+             * @default 0
+             */
+            pending_beyond_cap?: number;
+            /** Sources Degraded */
+            sources_degraded?: string[] | null;
+        };
+        /**
          * QaInvestigation
          * @description A QA-originated healing attempt with PR info.
          */
@@ -36182,7 +36289,7 @@ export interface components {
              * Step
              * @enum {string}
              */
-            step: "flagged" | "sampled" | "cross-checked" | "considered" | "concluded" | "drafted" | "wait" | "merged" | "tick" | "escalated";
+            step: "flagged" | "sampled" | "cross-checked" | "considered" | "concluded" | "drafted" | "wait" | "merged" | "tick" | "escalated" | "handed_off" | "cap_deferred";
             /** Text */
             text: string;
             /**
@@ -58850,6 +58957,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiResponse_ForcePatrolResponse_"];
+                };
+            };
+        };
+    };
+    get_qa_handoffs_api_qa_handoffs_get: {
+        parameters: {
+            query?: {
+                /** @description Opaque keyset pagination cursor */
+                cursor?: string | null;
+                limit?: number;
+                /** @description Filter by source butler name */
+                source_butler?: string | null;
+                /** @description Filter by handoff state */
+                state?: ("pending" | "offered" | "merged_seen" | "deployed" | "verified" | "regressed" | "dismissed" | "expired") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaHandoffPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

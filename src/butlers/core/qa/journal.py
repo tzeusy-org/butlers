@@ -22,6 +22,8 @@ JournalStep = Literal[
     "merged",
     "tick",
     "escalated",
+    "handed_off",
+    "cap_deferred",
 ]
 
 VALID_JOURNAL_STEPS: frozenset[str] = frozenset(JournalStep.__args__)
@@ -204,6 +206,58 @@ async def record_escalated_event(
         step="escalated",
         text=text,
         detail=detail,
+        ts=ts,
+    )
+
+
+async def record_handed_off_event(
+    session: AsyncSession,
+    *,
+    attempt_id: uuid.UUID,
+    handoff_id: uuid.UUID,
+    incident_key: str,
+    finding_id: uuid.UUID | None = None,
+    ts: datetime | None = None,
+) -> uuid.UUID:
+    """Insert the journal event when a QA incident is offered to the fleet handoff outbox."""
+    return await record_event(
+        session,
+        attempt_id=attempt_id,
+        finding_id=finding_id,
+        step="handed_off",
+        text=f"Handed off to fleet outbox · {incident_key[:12]}",
+        detail=f"handoff_id={handoff_id}",
+        data={
+            "handoff_id": str(handoff_id),
+            "incident_key": incident_key,
+        },
+        ts=ts,
+    )
+
+
+async def record_cap_deferred_event(
+    session: AsyncSession,
+    *,
+    attempt_id: uuid.UUID,
+    handoff_id: uuid.UUID,
+    incident_key: str,
+    cap_reason: str,
+    finding_id: uuid.UUID | None = None,
+    ts: datetime | None = None,
+) -> uuid.UUID:
+    """Insert the journal event when a QA handoff is held pending due to flood-control caps."""
+    return await record_event(
+        session,
+        attempt_id=attempt_id,
+        finding_id=finding_id,
+        step="cap_deferred",
+        text=f"Handoff deferred beyond cap ({cap_reason}) · {incident_key[:12]}",
+        detail=f"handoff_id={handoff_id}",
+        data={
+            "handoff_id": str(handoff_id),
+            "incident_key": incident_key,
+            "cap_reason": cap_reason,
+        },
         ts=ts,
     )
 

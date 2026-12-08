@@ -71,6 +71,7 @@ from butlers.api.models import (
     PaginatedResponse,
     PaginationMeta,
 )
+from butlers.api.pagination import Page, decode_cursor, encode_cursor
 from butlers.config import ConfigError, load_config
 from butlers.core.failover_classifier import is_provider_auth_marker
 from butlers.core.healing.constants import (
@@ -84,6 +85,8 @@ from butlers.core.logging import redact_text
 from butlers.core.model_routing import get_breaker_states
 from butlers.core.qa.breaker_state import EXTRA_ROWS_FOR_BACKOFF, derive_breaker_state
 from butlers.core.qa.github_pr import GithubPrClient, get_pr_client, parse_pr_url
+from butlers.core.qa.handoff import HandoffState, list_handoffs
+from butlers.core.qa.journal import JournalStep
 from butlers.core.qa.known_issue_links import (
     DEFAULT_LINK_TTL,
     MAX_LINK_TTL,
@@ -551,21 +554,41 @@ class QaJournalEvent(BaseModel):
 
     id: uuid.UUID
     ts: datetime
-    step: Literal[
-        "flagged",
-        "sampled",
-        "cross-checked",
-        "considered",
-        "concluded",
-        "drafted",
-        "wait",
-        "merged",
-        "tick",
-        "escalated",
-    ]
+    step: JournalStep
     text: str
     detail: str | None = None
     data: dict[str, Any]
+
+
+class QaHandoffItem(BaseModel):
+    """Structure-only summary of one durable QA-to-fleet handoff outbox entry."""
+
+    id: uuid.UUID
+    incident_key: str
+    source_butler: str
+    exception_type: str
+    call_site: str
+    fingerprints: list[str]
+    source_types: list[str]
+    severity_min: int
+    occurrence_total: int
+    patrols_seen: int
+    first_seen: datetime
+    last_seen: datetime
+    state: HandoffState
+    generation: int
+    regression_of: uuid.UUID | None = None
+    dossier_case_id: uuid.UUID | None = None
+    healing_attempt_id: uuid.UUID | None = None
+    dismissed_until: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class QaHandoffPage(Page[QaHandoffItem]):
+    """Cursor-paginated list of durable QA handoff outbox entries."""
+
+    pending_beyond_cap: int = 0
 
 
 #: ``unpublished`` requires a publisher trace (a retained sealed export or a
@@ -4075,4 +4098,107 @@ async def list_meta_review_findings(
     return PaginatedResponse(
         data=data,
         meta=PaginationMeta(total=total, offset=offset, limit=limit),
+    )
+
+
+# ---------------------------------------------------------------------------
+# GET /api/qa/handoffs — cursor-paginated durable QA-to-fleet handoff outbox
+# ---------------------------------------------------------------------------
+
+_HANDOFFS_CURSOR_SCOPE = "qa-handoffs"
+
+
+@router.get("/handoffs", response_model=QaHandoffPage)
+async def get_qa_handoffs(
+    cursor: str | None = Query(None, description="Opaque keyset pagination cursor"),
+    limit: int = Query(50, ge=1, le=200),
+    state: HandoffState | None = Query(None, description="Filter by handoff state"),
+    source_butler: str | None = Query(None, description="Filter by source butler name"),
+    *,
+    db: Db,
+) -> QaHandoffPage:
+    """Return a cursor-paginated page of durable QA handoff outbox rows.
+
+    Ordered by ``updated_at DESC, id DESC``. Degrades cleanly via ``sources_degraded``
+    when the backing pool or table query fails, and treats a pre-migration missing
+    ``public.qa_handoffs`` table as an empty page rather than a false degradation.
+    """
+    after: tuple[datetime, uuid.UUID] | None = None
+    if cursor is not None:
+        decoded = decode_cursor(cursor, (datetime, uuid.UUID), scope=_HANDOFFS_CURSOR_SCOPE)
+        after = (decoded[0], decoded[1])  # type: ignore[assignment]
+
+    try:
+        pool = db.credential_shared_pool()
+    except KeyError:
+        logger.warning("GET /api/qa/handoffs: shared database pool unavailable")
+        return QaHandoffPage(
+            items=[],
+            next_cursor=None,
+            limit=limit,
+            sources_degraded=["qa_handoffs"],
+            pending_beyond_cap=0,
+        )
+
+    try:
+        rows, pending_beyond_cap = await list_handoffs(
+            pool,
+            limit=limit,
+            after=after,
+            state=state,
+            source_butler=source_butler,
+        )
+    except asyncpg.UndefinedTableError:
+        return QaHandoffPage(
+            items=[],
+            next_cursor=None,
+            limit=limit,
+            pending_beyond_cap=0,
+        )
+    except (asyncpg.PostgresError, OSError, TimeoutError):
+        logger.warning("GET /api/qa/handoffs: database read failed", exc_info=True)
+        return QaHandoffPage(
+            items=[],
+            next_cursor=None,
+            limit=limit,
+            sources_degraded=["qa_handoffs"],
+            pending_beyond_cap=0,
+        )
+
+    page = rows[:limit]
+    next_cursor = (
+        encode_cursor((page[-1]["updated_at"], page[-1]["id"]), scope=_HANDOFFS_CURSOR_SCOPE)
+        if len(rows) > limit
+        else None
+    )
+    items = [
+        QaHandoffItem(
+            id=r["id"],
+            incident_key=r["incident_key"],
+            source_butler=r["source_butler"],
+            exception_type=r["exception_type"],
+            call_site=r["call_site"],
+            fingerprints=list(r.get("fingerprints") or []),
+            source_types=list(r.get("source_types") or []),
+            severity_min=r["severity_min"],
+            occurrence_total=r["occurrence_total"],
+            patrols_seen=r["patrols_seen"],
+            first_seen=r["first_seen"],
+            last_seen=r["last_seen"],
+            state=r["state"],
+            generation=r["generation"],
+            regression_of=r.get("regression_of"),
+            dossier_case_id=r.get("dossier_case_id"),
+            healing_attempt_id=r.get("healing_attempt_id"),
+            dismissed_until=r.get("dismissed_until"),
+            created_at=r["created_at"],
+            updated_at=r["updated_at"],
+        )
+        for r in page
+    ]
+    return QaHandoffPage(
+        items=items,
+        next_cursor=next_cursor,
+        limit=limit,
+        pending_beyond_cap=pending_beyond_cap,
     )

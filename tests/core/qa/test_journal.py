@@ -18,7 +18,9 @@ from butlers.core.qa.dispatch import (
 )
 from butlers.core.qa.journal import (
     OPEN_PATROL_TICK_STATUSES,
+    record_cap_deferred_event,
     record_event,
+    record_handed_off_event,
     record_patrol_tick_events,
     record_pr_drafted_event,
 )
@@ -112,6 +114,38 @@ async def test_record_event_helper_rejects_unknown_step() -> None:
         )
 
     session.fetchval.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_record_handoff_journal_events() -> None:
+    session = MagicMock()
+    session.fetchval = AsyncMock()
+    attempt_id = uuid.uuid4()
+    handoff_id = uuid.uuid4()
+    incident_key = "b" * 64
+
+    ev1 = await record_handed_off_event(
+        session,
+        attempt_id=attempt_id,
+        handoff_id=handoff_id,
+        incident_key=incident_key,
+    )
+    ev2 = await record_cap_deferred_event(
+        session,
+        attempt_id=attempt_id,
+        handoff_id=handoff_id,
+        incident_key=incident_key,
+        cap_reason="max_open",
+    )
+
+    assert ev1.version == 7 and ev2.version == 7
+    assert session.fetchval.await_count == 2
+    first_args = session.fetchval.await_args_list[0].args
+    second_args = session.fetchval.await_args_list[1].args
+    assert first_args[5] == "handed_off"
+    assert first_args[8] == {"handoff_id": str(handoff_id), "incident_key": incident_key}
+    assert second_args[5] == "cap_deferred"
+    assert second_args[8]["cap_reason"] == "max_open"
 
 
 @pytest.mark.asyncio

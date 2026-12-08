@@ -136,6 +136,23 @@ async def update_finding_attempt(
     )
 
 
+async def update_finding_handoff(
+    session: asyncpg.Pool | asyncpg.Connection,
+    finding_id: uuid.UUID,
+    handoff_id: uuid.UUID,
+) -> None:
+    """Link a finding to its durable ``public.qa_handoffs`` outbox row."""
+    await session.execute(
+        """
+        UPDATE public.qa_findings
+        SET handoff_id = $1
+        WHERE id = $2
+        """,
+        handoff_id,
+        finding_id,
+    )
+
+
 async def update_finding_dedup_reason(
     pool: asyncpg.Pool,
     finding_id: uuid.UUID,

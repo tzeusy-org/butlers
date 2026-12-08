@@ -335,6 +335,7 @@ OP GET /api/qa/cases/{case_id}/journal d03323a3ee23
 OP GET /api/qa/circuit-breaker 76aafc5e6e3c
 OP GET /api/qa/dismissals 4f25d1200caa
 OP GET /api/qa/findings/by-attempt/{attempt_id} 652c6721c999
+OP GET /api/qa/handoffs e7ab108b68d4
 OP GET /api/qa/investigations 981ca343b772
 OP GET /api/qa/known-issues c0c840160ca1
 OP GET /api/qa/meta-review c7811ed19e06
@@ -1063,6 +1064,7 @@ ROUTE APIRoute GET '/api/qa/cases/{case_id}/journal' name=get_case_journal op=ge
 ROUTE APIRoute GET '/api/qa/circuit-breaker' name=get_circuit_breaker_status op=get_circuit_breaker_status_api_qa_circuit_breaker_get tags=qa schema=True
 ROUTE APIRoute GET '/api/qa/dismissals' name=list_dismissals op=list_dismissals_api_qa_dismissals_get tags=qa schema=True
 ROUTE APIRoute GET '/api/qa/findings/by-attempt/{attempt_id}' name=get_finding_by_attempt op=get_finding_by_attempt_api_qa_findings_by_attempt__attempt_id__get tags=qa schema=True
+ROUTE APIRoute GET '/api/qa/handoffs' name=get_qa_handoffs op=get_qa_handoffs_api_qa_handoffs_get tags=qa schema=True
 ROUTE APIRoute GET '/api/qa/investigations' name=list_investigations op=list_investigations_api_qa_investigations_get tags=qa schema=True
 ROUTE APIRoute GET '/api/qa/known-issues' name=list_known_issues op=list_known_issues_api_qa_known_issues_get tags=qa schema=True
 ROUTE APIRoute GET '/api/qa/meta-review' name=list_meta_review_findings op=list_meta_review_findings_api_qa_meta_review_get tags=qa schema=True
@@ -2500,8 +2502,10 @@ SCHEMA QaDismissal 087ba4ff726a
 SCHEMA QaFindingRecord 95c578be2648
 SCHEMA QaGitAuthorStatus 11ca80ec0825
 SCHEMA QaGitAuthorUpdate ad009dd109f0
+SCHEMA QaHandoffItem c0b44050ac73
+SCHEMA QaHandoffPage 71766c4efc17
 SCHEMA QaInvestigation 371ef9cc455e
-SCHEMA QaJournalEvent fa1859cb8e91
+SCHEMA QaJournalEvent dfab38c8e20c
 SCHEMA QaKnownIssueLink 211ae679aff7
 SCHEMA QaKpiBlock 3d42bd9431cb
 SCHEMA QaLoopCondition 147cc33769bb
