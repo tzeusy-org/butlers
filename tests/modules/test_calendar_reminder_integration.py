@@ -24,6 +24,7 @@ from butlers.modules.calendar import (
     CalendarEventUpdate,
     CalendarProvider,
 )
+from butlers.modules.calendar.errors import CalendarRequestError
 from butlers.testing.mcp import tool_fn
 
 pytestmark = [
@@ -63,6 +64,11 @@ class _ReminderProviderDouble(CalendarProvider):
         self.create_calls: list[CalendarEventCreate] = []
         self.update_calls: list[tuple[str, CalendarEventUpdate]] = []
         self.delete_calls: list[str] = []
+        # Deleted on Google: a cancelled tombstone that keeps its id, like the real provider.
+        self.cancelled: dict[str, CalendarEvent] = {}
+
+    def google_delete(self, event_id: str) -> None:
+        self.cancelled[event_id] = self.events.pop(event_id)
 
     @property
     def name(self) -> str:
@@ -94,6 +100,12 @@ class _ReminderProviderDouble(CalendarProvider):
 
     async def update_event(self, *, calendar_id, event_id, patch):
         self.update_calls.append((event_id, patch))
+        if event_id in self.cancelled:
+            if patch.status != "confirmed":
+                raise CalendarRequestError(
+                    status_code=200, message="Google Calendar returned a cancelled event"
+                )
+            self.events[event_id] = self.cancelled.pop(event_id)
         existing = self.events[event_id]
         updated = existing.model_copy(
             update={
@@ -764,4 +776,102 @@ async def test_native_following_delete_rejects_non_occurrence_boundary_without_m
             event_id,
         )
         == 0
+    )
+
+
+async def _mirrored_reminder(pool, provider):
+    mod = _make_module(pool, butler_name="finance")
+    mod._provider = provider
+    mod._resolved_calendar_id = "butlers-calendar"
+    starts_at = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
+    reminder_id, _ = await mod._insert_reminder_to_calendar_events(
+        title="Synthetic reminder",
+        body=None,
+        description=None,
+        location=None,
+        starts_at=starts_at,
+        ends_at=starts_at + timedelta(minutes=30),
+        timezone="UTC",
+        recurrence_rule=None,
+        entity_ids=[],
+    )
+    await mod._push_internal_events_to_provider()
+    provider_event_id = await pool.fetchval(
+        "SELECT metadata->>'provider_event_id' FROM calendar_events WHERE id = $1", reminder_id
+    )
+    return mod, reminder_id, provider_event_id, starts_at
+
+
+def _forget_checks() -> None:
+    from butlers.modules.calendar import internal_projection
+
+    internal_projection._MIRROR_CHECKED_AT.clear()
+
+
+async def _receipt_statuses(pool) -> list[str]:
+    rows = await pool.fetch(
+        "SELECT action_status FROM calendar_action_log WHERE action_type = 'mirror_revert' "
+        "ORDER BY created_at"
+    )
+    return [r["action_status"] for r in rows]
+
+
+async def test_a_native_reminder_edited_on_google_is_put_back_with_a_receipt(db_pool, monkeypatch):
+    from butlers.modules.calendar import mirror_drift
+
+    taken: list[str] = []
+
+    async def _broker(pool, receipt_id, payload, origin, now):
+        taken.append(payload["kind"])
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _broker)
+    provider = _ReminderProviderDouble()
+    mod, _reminder_id, event_id, starts_at = await _mirrored_reminder(db_pool, provider)
+    provider.events[event_id] = provider.events[event_id].model_copy(
+        update={
+            "start_at": starts_at + timedelta(hours=4),
+            "end_at": starts_at + timedelta(hours=5),
+        }
+    )
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert provider.events[event_id].start_at == starts_at
+    assert await _receipt_statuses(db_pool) == ["applied"]
+    assert taken == ["reminder"]
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert await _receipt_statuses(db_pool) == ["applied"] and taken == ["reminder"]
+
+
+async def test_a_native_reminder_deleted_on_google_is_restored_each_time(db_pool, monkeypatch):
+    from butlers.modules.calendar import mirror_drift
+
+    taken: list[str] = []
+
+    async def _broker(pool, receipt_id, payload, origin, now):
+        taken.append(str(receipt_id))
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _broker)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, _starts_at = await _mirrored_reminder(db_pool, provider)
+
+    for _ in range(2):
+        provider.google_delete(event_id)
+        _forget_checks()
+        await mod._push_internal_events_to_provider()
+        assert event_id in provider.events and event_id not in provider.cancelled
+
+    assert len(provider.create_calls) == 1, "restored in place, never recreated under a new id"
+    assert await _receipt_statuses(db_pool) == ["applied", "applied"]
+    assert len(taken) == 2
+    assert (
+        await db_pool.fetchval(
+            "SELECT metadata->>'provider_event_id' FROM calendar_events WHERE id = $1", reminder_id
+        )
+        == event_id
     )

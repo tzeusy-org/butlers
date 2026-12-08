@@ -665,6 +665,21 @@ class InternalProjectionMixin:
                         )
                     continue
 
+                # This push sends every pass, so an edit made on Google is overwritten here; it is
+                # read back first so the owner gets a receipt instead of a silent snap-back.
+                pass_now = datetime.now(UTC)
+                revert = await self._mirror_drift_found(
+                    provider,
+                    pool,
+                    cal_id,
+                    subject_id=reminder_id,
+                    kind="reminder",
+                    provider_event_id=str(provider_event_id),
+                    title=title,
+                    occ_start=starts_at,
+                    occ_end=ends_at,
+                    now=pass_now,
+                )
                 try:
                     await provider.update_event(
                         calendar_id=cal_id,
@@ -679,9 +694,15 @@ class InternalProjectionMixin:
                             location=location,
                             recurrence_rule=recurrence_rule,
                             private_metadata=create_payload.private_metadata,
+                            status=(
+                                EventStatus.confirmed
+                                if revert and "deleted" in revert["reasons"]
+                                else None
+                            ),
                         ),
                     )
                     updated += 1
+                    await self._settle_mirror_reverts(pool, reminder_id, pass_now)
                 except CalendarRequestError as exc:
                     if exc.status_code != 404:
                         logger.warning(
@@ -712,6 +733,7 @@ class InternalProjectionMixin:
                             reminder_id,
                         )
                         pushed += 1
+                        await self._settle_mirror_reverts(pool, reminder_id, pass_now)
                     except Exception as create_exc:
                         logger.warning(
                             "Failed to recreate missing provider event for native reminder %s: %s",
