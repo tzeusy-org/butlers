@@ -56,6 +56,9 @@ def test_dnd_and_runtime_attention_fences_are_explicit_rows() -> None:
     assert user_context == {frozenset({"SELECT", "INSERT", "UPDATE"})}
     outbox = expected_privileges("runtime_attention_outbox")
     assert {r for r, p in outbox.items() if p} == {"butler_switchboard_rw"}
+    exports = expected_privileges("qa_publication_exports")
+    assert {r for r, p in exports.items() if p} == {"butler_qa_rw"}
+    assert exports["butler_qa_rw"] == frozenset({"SELECT", "INSERT"})
 
 
 def test_wa_bridge_relations_are_in_the_manifest() -> None:

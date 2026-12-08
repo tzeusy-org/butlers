@@ -41,8 +41,9 @@ The `public` schema contains tables that multiple butlers need to read. It is th
   row per attempt, written by the publisher before its first egress so a failed or ambiguous
   publication stays recoverable after worktree teardown. core_301 adds `pruned_at`: 30 days after
   a terminal attempt closes with no held lineage, the bytes are emptied and the row stays as a
-  binding tombstone. Only `butler_qa_rw` writes (forced RLS);
-  every runtime role reads. See [QA Publication Boundary](../operations/qa-publication-boundary.md).
+  binding tombstone. Only `butler_qa_rw` writes, and under core_395 only `butler_qa_rw` and the
+  table owner (dashboard API) read (forced RLS; unrelated runtime roles have no SELECT grant and
+  are fenced by policy). See [QA Publication Boundary](../operations/qa-publication-boundary.md).
 - **`public.qa_known_issue_links`** -- Owner and QA links from a finding fingerprint to the bead,
   pull request or issue tracking it (core_372): `state` (`tracked`, `fix_merged`,
   `awaiting_recovery`, `regressed`, `closed`), a required `expires_at` CHECKed to at most 90 days
@@ -56,8 +57,8 @@ The `public` schema contains tables that multiple butlers need to read. It is th
   runtime role write it. See [Home Butler](../butlers/home.md#owner-places).
 - **`public.qa_publication_refusals`** -- QA publisher refusal receipts (core_302): one immutable,
   content-free row (status, category) per attempt the publisher refused before retaining an export,
-  so the case API can prove such an attempt `unpublished`. Fenced like the exports table. See
-  [QA Publication Boundary](../operations/qa-publication-boundary.md).
+  so the case API can prove such an attempt `unpublished`. Only `butler_qa_rw` writes (forced RLS);
+  every runtime role reads. See [QA Publication Boundary](../operations/qa-publication-boundary.md).
 - **`public.owner_delivery_*`** -- Canonical owner-delivery ledger (core_317, dark): subjects,
   presentations, single-use token verifiers, append-only receipts and the RFC 0023 source map,
   plus the `owner_delivery_rollout` flag. In `public` because subject CAS, the owning approval
