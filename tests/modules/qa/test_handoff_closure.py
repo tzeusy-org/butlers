@@ -231,6 +231,18 @@ class _InMemoryClosureDB:
                 row["closure_cause"] = cause
                 row["updated_at"] = datetime.now(UTC)
             return "UPDATE 1"
+        if "SET closure_cause = NULL" in norm and "closure_cause = ANY($4::text[])" in norm:
+            hid, state, gen, causes = args
+            row = self.handoffs.get(hid)
+            if (
+                row
+                and row["state"] == state
+                and row["generation"] == gen
+                and row["closure_cause"] in set(causes)
+            ):
+                row["closure_cause"] = None
+                row["updated_at"] = datetime.now(UTC)
+            return "UPDATE 1"
         raise AssertionError(f"Unhandled execute SQL: {norm}")
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
@@ -450,11 +462,17 @@ async def test_git_trailer_land_deploy_ancestry_revert_and_forged_id_ignored(
     assert "not-a-uuid" in res0.ignored_forged_ids
     assert db.handoffs[hid]["state"] == "offered"
 
-    # 2. Clone refresh failure leaves offered handoff untouched with cause recorded.
+    # 2. Clone refresh failure leaves offered handoff untouched with cause recorded,
+    #    and a subsequent clean git scan clears the stale transient cause.
     res_fail = await run_handoff_closure(db, repo_root=repo.clone, clone_refresh_failed=True)
     assert res_fail.skipped_reason == "clone_refresh_failed"
     assert db.handoffs[hid]["state"] == "offered"
     assert db.handoffs[hid]["closure_cause"] == "clone_refresh_failed"
+
+    res_recover_git = await run_handoff_closure(db, repo_root=repo.clone)
+    assert res_recover_git.transition_count == 0
+    assert db.handoffs[hid]["state"] == "offered"
+    assert db.handoffs[hid]["closure_cause"] is None
 
     # 3. Real trailer commit advances offered -> merged_seen with fix_commit_sha.
     fix_sha = repo.commit(
@@ -471,12 +489,19 @@ async def test_git_trailer_land_deploy_ancestry_revert_and_forged_id_ignored(
     assert db.handoffs[hid]["fix_commit_sha"] == fix_sha
     assert db.handoffs[hid]["closure_cause"] is None
 
-    # 4. Deployment with git_sha='unknown' holds merged_seen with cause='deploy_sha_unknown'.
+    # 4. Deployment with git_sha='unknown' holds merged_seen with cause='deploy_sha_unknown',
+    #    and a valid pre-fix deployment SHA clears the stale transient cause while staying merged_seen.
     db.record_deploy("unknown", started_at=_NOW + timedelta(minutes=1))
     res_unk = await run_handoff_closure(db, repo_root=repo.clone)
     assert res_unk.deployed == []
     assert db.handoffs[hid]["state"] == "merged_seen"
     assert db.handoffs[hid]["closure_cause"] == "deploy_sha_unknown"
+
+    db.record_deploy(repo.base_sha, started_at=_NOW + timedelta(minutes=2))
+    res_pre = await run_handoff_closure(db, repo_root=repo.clone)
+    assert res_pre.deployed == []
+    assert db.handoffs[hid]["state"] == "merged_seen"
+    assert db.handoffs[hid]["closure_cause"] is None
 
     # 5. Deployment of a descendant SHA advances merged_seen -> deployed with deployment_id.
     deploy_sha = repo.commit("bump.txt", "release 2\n", "chore: release bump")
@@ -743,6 +768,255 @@ async def test_api_qa_summary_handoff_funnel_matches_fixture_and_exposes_unknown
             "dismissed": 0,
             "expired": 0,
         }
+
+    # Missing table / Postgres error must return None (never mask as all-zero) and log PostgresError.
+    from butlers.api.routers.qa import _fetch_handoff_funnel
+
+    undef_pool = AsyncMock()
+    undef_pool.fetchrow = AsyncMock(
+        side_effect=asyncpg.UndefinedTableError('relation "public.qa_handoffs" does not exist')
+    )
+    assert await _fetch_handoff_funnel(undef_pool) is None
+
+    err_pool = AsyncMock()
+    err_pool.fetchrow = AsyncMock(side_effect=asyncpg.PostgresConnectionError("db down"))
+    assert await _fetch_handoff_funnel(err_pool) is None
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_pre_deploy_log_activity_does_not_verify_deployed_handoff(tmp_path: Path) -> None:
+    import json
+
+    from butlers.core.qa.sources.log_scanner import LogScannerSource
+
+    repo = _GitRepoFixture(tmp_path)
+    db = _InMemoryClosureDB()
+    now = datetime.now(UTC)
+    deployed_at = now - timedelta(minutes=2)
+    handoff = db.seed_handoff(
+        state="deployed",
+        source_butler="chronicler",
+        source_types=["log_scanner"],
+        deployed_at=deployed_at,
+    )
+    hid = handoff["id"]
+
+    # Log file name differs from JSON entry's `butler` field; timestamp is BEFORE deployed_at.
+    log_root = tmp_path / "logs"
+    butlers_dir = log_root / "butlers"
+    butlers_dir.mkdir(parents=True)
+    log_file = butlers_dir / "shared.log"
+    pre_deploy_ts = (deployed_at - timedelta(minutes=3)).isoformat()
+    log_file.write_text(
+        json.dumps(
+            {
+                "timestamp": pre_deploy_ts,
+                "level": "info",
+                "butler": "chronicler",
+                "event": "pre-deploy heartbeat",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    scanner = LogScannerSource(log_root=log_root, repo_root=repo.clone)
+    findings = await scanner.discover(lookback_minutes=15)
+    assert findings == []
+    # Keyed by entry.butler_name ("chronicler"), NOT filename stem ("shared").
+    assert scanner.last_observed_activity_by_butler == {"chronicler": 1}
+    assert "shared" not in scanner.last_observed_activity_by_butler
+    assert scanner.last_observed_latest_ts_by_butler["chronicler"] < deployed_at
+
+    pre_obs = PatrolObservation(
+        patrol_id=uuid.uuid4(),
+        patrol_started_at=now,
+        discovery_complete=True,
+        sources_polled=frozenset({"log_scanner"}),
+        observed_findings=findings,
+        observed_opportunities_by_butler=scanner.last_observed_activity_by_butler,
+        observed_latest_activity_at_by_butler=scanner.last_observed_latest_ts_by_butler,
+        patrol_window_start=now - timedelta(minutes=15),
+    )
+    res_pre = await run_handoff_closure(db, repo_root=repo.clone, observation=pre_obs)
+    assert res_pre.verified == []
+    assert db.handoffs[hid]["state"] == "deployed"
+    assert db.handoffs[hid]["closure_cause"] == "no_opportunity"
+
+    # Append a post-deploy log line (>= deployed_at) -> now verifies cleanly.
+    post_deploy_ts = (deployed_at + timedelta(minutes=1)).isoformat()
+    with log_file.open("a", encoding="utf-8") as fh:
+        fh.write(
+            json.dumps(
+                {
+                    "timestamp": post_deploy_ts,
+                    "level": "info",
+                    "butler": "chronicler",
+                    "event": "post-deploy heartbeat",
+                }
+            )
+            + "\n"
+        )
+    findings2 = await scanner.discover(lookback_minutes=15)
+    post_obs = PatrolObservation(
+        patrol_id=uuid.uuid4(),
+        patrol_started_at=now,
+        discovery_complete=True,
+        sources_polled=frozenset({"log_scanner"}),
+        observed_findings=findings2,
+        observed_opportunities_by_butler=scanner.last_observed_activity_by_butler,
+        observed_latest_activity_at_by_butler=scanner.last_observed_latest_ts_by_butler,
+        patrol_window_start=now - timedelta(minutes=15),
+    )
+    res_post = await run_handoff_closure(db, repo_root=repo.clone, observation=post_obs)
+    assert len(res_post.verified) == 1
+    assert db.handoffs[hid]["state"] == "verified"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_shallow_clone_refresh_unshallows_for_trailer_and_ancestry(tmp_path: Path) -> None:
+    from butlers.core.qa.repo_clone import ManagedRepoClone
+
+    repo = _GitRepoFixture(tmp_path)
+    db = _InMemoryClosureDB()
+    handoff = db.seed_handoff(state="offered")
+    hid = handoff["id"]
+
+    # Land fix commit, then push 2 more commits on top so fix_sha is 2 commits behind origin/main.
+    fix_sha = repo.commit(
+        "fix.py",
+        "def sync_batch(): return True\n",
+        f"fix(chronicler): shallow history test\n\nQA-Handoff: {hid}\n",
+    )
+    repo.commit("follow1.txt", "1\n", "chore: follow up 1")
+    deploy_sha = repo.commit("follow2.txt", "2\n", "chore: follow up 2")
+    repo.push()
+
+    # Create a real --depth 1 shallow clone (file:// forces git's upload-pack shallow protocol,
+    # matching ManagedRepoClone's HTTPS clone behavior).
+    origin_url = f"file://{repo.origin}"
+    shallow_dir = tmp_path / "shallow-qa-clone"
+    _GitRepoFixture._git(
+        tmp_path,
+        "clone",
+        "--depth",
+        "1",
+        "--single-branch",
+        "--branch",
+        "main",
+        origin_url,
+        str(shallow_dir),
+    )
+    assert (shallow_dir / ".git" / "shallow").is_file()
+
+    # Refresh via ManagedRepoClone -> must unshallow so trailer + merge-base ancestry both succeed.
+    from unittest.mock import AsyncMock, MagicMock
+
+    pool = MagicMock()
+    pool.fetchrow = AsyncMock(return_value={"repo_url": origin_url})
+    pool.execute = AsyncMock(return_value=None)
+    managed = ManagedRepoClone(pool=pool, clone_dir=shallow_dir)
+    await managed.refresh()
+    assert managed.last_refresh_failed is False
+    assert not (shallow_dir / ".git" / "shallow").exists()
+
+    db.record_deploy(deploy_sha, started_at=_NOW + timedelta(minutes=5))
+    res = await run_handoff_closure(db, repo_root=shallow_dir)
+    assert len(res.merged_seen) == 1
+    assert len(res.deployed) == 1
+    assert db.handoffs[hid]["state"] == "deployed"
+    assert db.handoffs[hid]["fix_commit_sha"] == fix_sha
+    assert db.handoffs[hid]["deployed_sha"] == deploy_sha
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_truncated_log_scanner_prevents_verification(tmp_path: Path) -> None:
+    import json
+
+    from butlers.core.qa.sources.log_scanner import LogScannerSource
+    from butlers.modules.qa import QaConfig, QaModule
+
+    repo = _GitRepoFixture(tmp_path)
+    db = _InMemoryClosureDB()
+    now = datetime.now(UTC)
+    deployed_at = now - timedelta(minutes=5)
+    handoff = db.seed_handoff(
+        state="deployed",
+        source_butler="chronicler",
+        source_types=["log_scanner"],
+        deployed_at=deployed_at,
+    )
+    hid = handoff["id"]
+
+    log_root = tmp_path / "logs"
+    butlers_dir = log_root / "butlers"
+    butlers_dir.mkdir(parents=True)
+    log_file = butlers_dir / "chronicler.log"
+    ts = (deployed_at + timedelta(minutes=1)).isoformat()
+    lines = [
+        json.dumps({"timestamp": ts, "level": "info", "butler": "chronicler", "event": f"line {i}"})
+        for i in range(3)
+    ]
+    log_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # Cap at 1 line so the scan truncates before reading all entries.
+    scanner = LogScannerSource(log_root=log_root, repo_root=repo.clone, max_total_lines=1)
+    findings = await scanner.discover(lookback_minutes=15)
+    assert scanner.last_scan_truncated is True
+
+    mod = QaModule()
+    mod._config = QaConfig(log_lookback_minutes=15)
+    mod._repo_root = repo.clone
+    mod._sources = [scanner]
+    res = await mod._run_handoff_closure_phase(
+        db,
+        patrol_id=uuid.uuid4(),
+        patrol_started_at=now,
+        discovery_complete=True,
+        sources_polled=frozenset({"log_scanner"}),
+        observed_findings=findings,
+        clone_refresh_failed=False,
+    )
+    assert res is not None
+    assert res.verified == []
+    assert db.handoffs[hid]["state"] == "deployed"
+    assert db.handoffs[hid]["closure_cause"] == "incomplete_coverage"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_git_subprocess_timeout_returns_124_and_kills_proc(tmp_path: Path) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    from butlers.core.qa import handoff_git
+
+    killed = False
+
+    class _HangingProc:
+        returncode = None
+
+        async def communicate(self):
+            if not killed:
+                await asyncio.sleep(5.0)
+            return b"", b""
+
+        def kill(self):
+            nonlocal killed
+            killed = True
+
+    with patch(
+        "butlers.core.qa.handoff_git.asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=_HangingProc()),
+    ):
+        rc, stdout, stderr = await handoff_git._run_git(tmp_path, "status", timeout_s=0.05)
+
+    assert killed is True
+    assert rc == 124
+    assert stdout == ""
+    assert "timed out" in stderr
 
 
 # ---------------------------------------------------------------------------

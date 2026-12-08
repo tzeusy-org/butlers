@@ -53,13 +53,27 @@ from butlers.core.qa.handoff_store import (
     HANDOFF_COLUMNS,
     AsyncSession,
     HandoffRow,
+    clear_transient_closure_cause,
     evaluate_caps,
+    fetch_existing_handoff_ids,
+    fetch_open_handoffs,
     session_tx,
+    set_handoff_closure_cause,
 )
 from butlers.core.qa.journal import record_event
 from butlers.core.qa.models import QaFinding
 
 logger = logging.getLogger(__name__)
+
+_TRANSIENT_GIT_CAUSES: tuple[str, ...] = (
+    "clone_refresh_failed",
+    "repo_unavailable",
+    "git_log_failed",
+)
+_TRANSIENT_DEPLOY_CAUSES: tuple[str, ...] = (
+    "deploy_sha_unknown",
+    "deploy_ancestry_unavailable",
+)
 
 __all__ = [
     "GitCommitRecord",
@@ -83,6 +97,8 @@ class PatrolObservation:
     sources_polled: frozenset[str]
     observed_findings: Sequence[QaFinding] = ()
     observed_opportunities_by_butler: Mapping[str, int] = field(default_factory=dict)
+    observed_latest_activity_at_by_butler: Mapping[str, datetime] = field(default_factory=dict)
+    patrol_window_start: datetime | None = None
 
 
 @dataclass
@@ -107,53 +123,6 @@ class HandoffClosureResult:
             + len(self.deployed)
             + len(self.verified)
             + len(self.regressed)
-        )
-
-
-async def _fetch_open_handoffs(session: AsyncSession) -> list[HandoffRow]:
-    rows = await session.fetch(
-        f"""
-        SELECT {HANDOFF_COLUMNS}
-        FROM public.qa_handoffs
-        WHERE state IN ('offered', 'merged_seen', 'deployed')
-        ORDER BY created_at ASC, id ASC
-        """
-    )
-    return [dict(r) for r in rows]
-
-
-async def _fetch_existing_ids(session: AsyncSession, candidates: set[uuid.UUID]) -> set[uuid.UUID]:
-    if not candidates:
-        return set()
-    rows = await session.fetch(
-        "SELECT id FROM public.qa_handoffs WHERE id = ANY($1::uuid[])",
-        list(candidates),
-    )
-    return {r["id"] for r in rows}
-
-
-async def _set_closure_cause(
-    session: AsyncSession,
-    handoff_id: uuid.UUID,
-    expected_state: str,
-    expected_generation: int,
-    cause: str,
-) -> None:
-    async with session_tx(session) as conn:
-        await conn.execute(ADMIT_LOCK_SQL)
-        await conn.execute(
-            """
-            UPDATE public.qa_handoffs
-            SET closure_cause = $4, updated_at = now()
-            WHERE id = $1
-              AND state = $2
-              AND generation = $3
-              AND closure_cause IS DISTINCT FROM $4
-            """,
-            handoff_id,
-            expected_state,
-            expected_generation,
-            cause,
         )
 
 
@@ -261,7 +230,7 @@ async def _advance_deployments(
     repo_root: Path,
     result: HandoffClosureResult,
 ) -> None:
-    merged_rows = [r for r in await _fetch_open_handoffs(session) if r["state"] == "merged_seen"]
+    merged_rows = [r for r in await fetch_open_handoffs(session) if r["state"] == "merged_seen"]
     if not merged_rows:
         return
 
@@ -280,7 +249,7 @@ async def _advance_deployments(
     deploy_sha = str(deploy_row["git_sha"] or "").strip().lower()
     if deploy_sha == "unknown" or not HEX_SHA_RE.fullmatch(deploy_sha):
         for row in merged_rows:
-            await _set_closure_cause(
+            await set_handoff_closure_cause(
                 session, row["id"], "merged_seen", int(row["generation"]), "deploy_sha_unknown"
             )
         return
@@ -320,8 +289,16 @@ async def _advance_deployments(
                 )
                 if updated is not None:
                     result.deployed.append(dict(updated))
+        elif rc == 1:
+            await clear_transient_closure_cause(
+                session,
+                row["id"],
+                "merged_seen",
+                int(row["generation"]),
+                _TRANSIENT_DEPLOY_CAUSES,
+            )
         elif rc > 1:
-            await _set_closure_cause(
+            await set_handoff_closure_cause(
                 session,
                 row["id"],
                 "merged_seen",
@@ -351,7 +328,7 @@ async def _evaluate_deployed_handoffs(
     admission_config: HandoffAdmissionConfig,
     result: HandoffClosureResult,
 ) -> None:
-    deployed_rows = [r for r in await _fetch_open_handoffs(session) if r["state"] == "deployed"]
+    deployed_rows = [r for r in await fetch_open_handoffs(session) if r["state"] == "deployed"]
     if not deployed_rows:
         return
 
@@ -378,15 +355,23 @@ async def _evaluate_deployed_handoffs(
             and required_sources <= observation.sources_polled
         )
         if not coverage_complete:
-            await _set_closure_cause(session, hid, "deployed", gen, "incomplete_coverage")
+            await set_handoff_closure_cause(session, hid, "deployed", gen, "incomplete_coverage")
             continue
 
         if deployed_at is not None and observation.patrol_started_at < deployed_at:
             continue
 
-        opportunity = int(observation.observed_opportunities_by_butler.get(row["source_butler"], 0))
-        if opportunity < 1:
-            await _set_closure_cause(session, hid, "deployed", gen, "no_opportunity")
+        butler = row["source_butler"]
+        opportunity = int(observation.observed_opportunities_by_butler.get(butler, 0))
+        latest_ts = observation.observed_latest_activity_at_by_butler.get(butler)
+        post_deploy_activity = opportunity >= 1
+        if post_deploy_activity and deployed_at is not None:
+            if latest_ts is not None:
+                post_deploy_activity = latest_ts >= deployed_at
+            elif observation.patrol_window_start is not None:
+                post_deploy_activity = observation.patrol_window_start >= deployed_at
+        if not post_deploy_activity:
+            await set_handoff_closure_cause(session, hid, "deployed", gen, "no_opportunity")
             continue
 
         async with session_tx(session) as conn:
@@ -521,7 +506,7 @@ async def run_handoff_closure(
     """Execute one idempotent QA handoff closure pass (git -> deploy -> recovery/regression)."""
     result = HandoffClosureResult()
     cfg = admission_config or HandoffAdmissionConfig()
-    open_rows = await _fetch_open_handoffs(session)
+    open_rows = await fetch_open_handoffs(session)
     if not open_rows:
         return result
 
@@ -530,7 +515,7 @@ async def run_handoff_closure(
         result.skipped_reason = cause
         for row in open_rows:
             if row["state"] in {"offered", "merged_seen"}:
-                await _set_closure_cause(
+                await set_handoff_closure_cause(
                     session, row["id"], row["state"], int(row["generation"]), cause
                 )
     else:
@@ -540,7 +525,7 @@ async def run_handoff_closure(
             result.skipped_reason = "git_log_failed"
             for row in open_rows:
                 if row["state"] in {"offered", "merged_seen"}:
-                    await _set_closure_cause(
+                    await set_handoff_closure_cause(
                         session, row["id"], row["state"], int(row["generation"]), "git_log_failed"
                     )
         else:
@@ -551,7 +536,7 @@ async def run_handoff_closure(
                         candidate_uuids.add(uuid.UUID(tok))
                     except ValueError:
                         pass
-            known_ids = await _fetch_existing_ids(session, candidate_uuids)
+            known_ids = await fetch_existing_handoff_ids(session, candidate_uuids)
             existing_fix_shas: dict[str, set[uuid.UUID]] = {}
             for r in open_rows:
                 fix_sha = r.get("fix_commit_sha")
@@ -563,6 +548,15 @@ async def run_handoff_closure(
             )
             result.ignored_forged_ids.extend(forged)
             await _apply_git_events(session, open_rows, events, result)
+            for row in open_rows:
+                if row["state"] in {"offered", "merged_seen"} and row["id"] not in events:
+                    await clear_transient_closure_cause(
+                        session,
+                        row["id"],
+                        row["state"],
+                        int(row["generation"]),
+                        _TRANSIENT_GIT_CAUSES,
+                    )
             await _advance_deployments(session, repo_root, result)
 
     if observation is not None:

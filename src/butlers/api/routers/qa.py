@@ -1937,7 +1937,10 @@ async def _fetch_handoff_funnel(pool: asyncpg.Pool) -> QaHandoffFunnel | None:
             """
         )
     except asyncpg.UndefinedTableError:
-        return QaHandoffFunnel()
+        return None
+    except asyncpg.PostgresError:
+        logger.warning("get_qa_summary: handoff funnel query failed (non-fatal)", exc_info=True)
+        return None
     except Exception:
         return None
     if row is None or "admitted" not in row:
@@ -1971,6 +1974,15 @@ async def _fetch_case_handoff(pool: asyncpg.Pool, case_id: uuid.UUID) -> QaHando
             """,
             case_id,
         )
+    except asyncpg.UndefinedTableError:
+        return None
+    except asyncpg.PostgresError:
+        logger.warning(
+            "get_case_dossier: linked handoff lookup failed for case %s (non-fatal)",
+            case_id,
+            exc_info=True,
+        )
+        return None
     except Exception:
         return None
     if row is None or "incident_key" not in row:

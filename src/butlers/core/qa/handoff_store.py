@@ -241,3 +241,81 @@ async def list_handoffs(
     )
     pending_count = await count_pending_handoffs(session)
     return [dict(r) for r in rows], pending_count
+
+
+async def fetch_open_handoffs(session: AsyncSession) -> list[HandoffRow]:
+    """Fetch handoffs eligible for loop-closure transitions in creation order."""
+    rows = await session.fetch(
+        f"""
+        SELECT {HANDOFF_COLUMNS}
+        FROM public.qa_handoffs
+        WHERE state IN ('offered', 'merged_seen', 'deployed')
+        ORDER BY created_at ASC, id ASC
+        """
+    )
+    return [dict(r) for r in rows]
+
+
+async def fetch_existing_handoff_ids(
+    session: AsyncSession, candidates: set[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Return the subset of *candidates* that exist in ``public.qa_handoffs``."""
+    if not candidates:
+        return set()
+    rows = await session.fetch(
+        "SELECT id FROM public.qa_handoffs WHERE id = ANY($1::uuid[])",
+        list(candidates),
+    )
+    return {r["id"] for r in rows}
+
+
+async def set_handoff_closure_cause(
+    session: AsyncSession,
+    handoff_id: uuid.UUID,
+    expected_state: str,
+    expected_generation: int,
+    cause: str,
+) -> None:
+    """Record a closure diagnostic cause on a handoff row under CAS."""
+    async with session_tx(session) as conn:
+        await conn.execute(ADMIT_LOCK_SQL)
+        await conn.execute(
+            """
+            UPDATE public.qa_handoffs
+            SET closure_cause = $4, updated_at = now()
+            WHERE id = $1
+              AND state = $2
+              AND generation = $3
+              AND closure_cause IS DISTINCT FROM $4
+            """,
+            handoff_id,
+            expected_state,
+            expected_generation,
+            cause,
+        )
+
+
+async def clear_transient_closure_cause(
+    session: AsyncSession,
+    handoff_id: uuid.UUID,
+    expected_state: str,
+    expected_generation: int,
+    transient_causes: tuple[str, ...],
+) -> None:
+    """Clear a previously recorded transient closure cause once the blocker resolves."""
+    async with session_tx(session) as conn:
+        await conn.execute(ADMIT_LOCK_SQL)
+        await conn.execute(
+            """
+            UPDATE public.qa_handoffs
+            SET closure_cause = NULL, updated_at = now()
+            WHERE id = $1
+              AND state = $2
+              AND generation = $3
+              AND closure_cause = ANY($4::text[])
+            """,
+            handoff_id,
+            expected_state,
+            expected_generation,
+            list(transient_causes),
+        )

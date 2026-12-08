@@ -644,7 +644,9 @@ class LogScannerSource:
         # Truncation telemetry — updated each time a cap is hit during discover()
         self.last_truncated: datetime | None = None
         self.last_truncated_reason: str | None = None
+        self.last_scan_truncated: bool = False
         self.last_observed_activity_by_butler: dict[str, int] = {}
+        self.last_observed_latest_ts_by_butler: dict[str, datetime] = {}
 
     @property
     def name(self) -> str:
@@ -671,7 +673,9 @@ class LogScannerSource:
 
         # fingerprint -> aggregation state
         aggregated: dict[str, _FindingAccumulator] = {}
+        self.last_scan_truncated = False
         self.last_observed_activity_by_butler = {}
+        self.last_observed_latest_ts_by_butler = {}
 
         total_lines_parsed = 0
         entries_processed = 0
@@ -731,9 +735,13 @@ class LogScannerSource:
                     if entry.timestamp < cutoff:
                         continue
 
-                    self.last_observed_activity_by_butler[butler_name] = (
-                        self.last_observed_activity_by_butler.get(butler_name, 0) + 1
+                    observed_butler = entry.butler_name
+                    self.last_observed_activity_by_butler[observed_butler] = (
+                        self.last_observed_activity_by_butler.get(observed_butler, 0) + 1
                     )
+                    prev_ts = self.last_observed_latest_ts_by_butler.get(observed_butler)
+                    if prev_ts is None or entry.timestamp > prev_ts:
+                        self.last_observed_latest_ts_by_butler[observed_butler] = entry.timestamp
 
                     # Budget only covers candidate error/warning entries;
                     # benign entries are skipped without consuming quota.
@@ -804,6 +812,7 @@ class LogScannerSource:
         if malformed_count > 0:
             logger.debug("LogScannerSource: skipped %d malformed JSON lines", malformed_count)
         if truncated_time:
+            self.last_scan_truncated = True
             logger.warning(
                 "LogScannerSource: scan wall-clock limit reached after %.1fs"
                 " (max_scan_seconds=%.1f); %d lines parsed, %d candidate entries,"
@@ -816,6 +825,7 @@ class LogScannerSource:
             self.last_truncated = now
             self.last_truncated_reason = "max_scan_seconds"
         elif truncated_total_lines:
+            self.last_scan_truncated = True
             logger.warning(
                 "LogScannerSource: total-lines cap reached (%d lines;"
                 " max_total_lines=%d); returning partial results",
@@ -825,6 +835,7 @@ class LogScannerSource:
             self.last_truncated = now
             self.last_truncated_reason = "max_total_lines"
         elif truncated_entries:
+            self.last_scan_truncated = True
             logger.warning(
                 "LogScannerSource: truncated at %d candidate entries (max_entries_per_scan=%d)",
                 entries_processed,
@@ -833,6 +844,7 @@ class LogScannerSource:
             self.last_truncated = now
             self.last_truncated_reason = "max_entries_per_scan"
         elif truncated_findings:
+            self.last_scan_truncated = True
             logger.warning(
                 "LogScannerSource: finding cap reached (%d); some findings may be missed",
                 self._max_findings,

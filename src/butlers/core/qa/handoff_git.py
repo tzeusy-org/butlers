@@ -14,11 +14,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 from butlers.core.git_env import isolated_git_env
 
 logger = logging.getLogger(__name__)
+
+GIT_SUBPROCESS_TIMEOUT_S: Final[float] = 30.0
 
 TRAILER_RE = re.compile(r"^\s*QA-Handoff(?:-Id)?:\s*(\S+)\s*$", re.MULTILINE | re.IGNORECASE)
 _REVERT_SUBJECT_RE = re.compile(r"^\s*revert\b", re.IGNORECASE)
@@ -45,8 +47,10 @@ class GitHandoffEvent:
     reverted_sha: str | None = None
 
 
-async def _run_git(repo_root: Path, *args: str) -> tuple[int, str, str]:
-    """Run a local read-only git command with isolated environment."""
+async def _run_git(
+    repo_root: Path, *args: str, timeout_s: float = GIT_SUBPROCESS_TIMEOUT_S
+) -> tuple[int, str, str]:
+    """Run a local read-only git command with isolated environment and bounded timeout."""
     proc = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -55,7 +59,17 @@ async def _run_git(repo_root: Path, *args: str) -> tuple[int, str, str]:
         stderr=asyncio.subprocess.PIPE,
         env=isolated_git_env(),
     )
-    stdout_b, stderr_b = await proc.communicate()
+    try:
+        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+    except TimeoutError:
+        proc.kill()
+        await proc.communicate()
+        logger.warning(
+            "QA handoff closure: git %s timed out after %.1fs",
+            args[0] if args else "<empty>",
+            timeout_s,
+        )
+        return 124, "", "git command timed out"
     return (
         proc.returncode if proc.returncode is not None else 1,
         stdout_b.decode("utf-8", errors="replace"),

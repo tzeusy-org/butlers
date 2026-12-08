@@ -168,10 +168,13 @@ class ManagedRepoClone:
         async with self._lock:
             clone = await self._ensure_cloned_unlocked()
 
-            # Unshallow if needed so worktree branches can be created
-            rc, _stdout, stderr = await _run_git(
-                "fetch", *FETCH_COMMAND_ARGS, "origin", "main", cwd=clone
-            )
+            # Unshallow shallow clones so git log trailer scans and merge-base ancestry
+            # checks see full history on origin/main (bu-ejow5p.10 Component [4]).
+            fetch_args = ["fetch", *FETCH_COMMAND_ARGS]
+            if (clone / ".git" / "shallow").is_file():
+                fetch_args.append("--unshallow")
+            fetch_args.extend(["origin", "main"])
+            rc, _stdout, stderr = await _run_git(*fetch_args, cwd=clone)
             if rc != 0:
                 error_msg = f"git fetch failed (rc={rc}): {stderr}"
                 logger.warning("Repo refresh fetch failed: %s", error_msg)

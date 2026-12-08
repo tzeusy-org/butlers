@@ -2070,19 +2070,36 @@ class QaModule(Module):
         if not self._config.handoff_closure_enabled:
             return None
         opportunities: dict[str, int] = {}
+        latest_activity_at: dict[str, datetime] = {}
+        truncated_sources: set[str] = set()
         for source in self._sources:
+            if getattr(source, "last_scan_truncated", False) is True:
+                truncated_sources.add(source.name)
             activity = getattr(source, "last_observed_activity_by_butler", None)
             if isinstance(activity, dict):
                 for butler_name, count in activity.items():
                     if isinstance(butler_name, str) and isinstance(count, int) and count > 0:
                         opportunities[butler_name] = opportunities.get(butler_name, 0) + count
+            latest_map = getattr(source, "last_observed_latest_ts_by_butler", None)
+            if isinstance(latest_map, dict):
+                for butler_name, ts in latest_map.items():
+                    if isinstance(butler_name, str) and isinstance(ts, datetime):
+                        prev = latest_activity_at.get(butler_name)
+                        if prev is None or ts > prev:
+                            latest_activity_at[butler_name] = ts
+        effective_sources_polled = sources_polled - truncated_sources
+        effective_discovery_complete = discovery_complete and not truncated_sources
         observation = PatrolObservation(
             patrol_id=patrol_id,
             patrol_started_at=patrol_started_at,
-            discovery_complete=discovery_complete,
-            sources_polled=sources_polled,
+            discovery_complete=effective_discovery_complete,
+            sources_polled=effective_sources_polled,
             observed_findings=observed_findings,
             observed_opportunities_by_butler=opportunities,
+            observed_latest_activity_at_by_butler=latest_activity_at,
+            patrol_window_start=(
+                patrol_started_at - timedelta(minutes=self._config.log_lookback_minutes)
+            ),
         )
         try:
             return await run_handoff_closure(
