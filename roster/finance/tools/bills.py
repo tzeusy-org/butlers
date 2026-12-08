@@ -261,7 +261,9 @@ async def track_bill(
         The account number, IBAN or payment handle exactly as the bill shows it.
         It is normalized, classified (iban, account, handle) and reduced to a keyed
         HMAC fingerprint; Finance keeps the raw value out of its own tables, the SPO mirror,
-        logs and the result (session tool-call records are outside its control, bu-4mfhdq). The
+        logs and the result. Session tool-call records persist only the capture-allowlist
+        view of a call's input, which excludes this parameter; rows written before that
+        capture view may still hold raw arguments (bu-4mfhdq, bu-ts1qoj). The
         bill is stamped with ``destination_verdict``: ``known`` (seen before for
         this payee), ``new_for_counterparty`` (a payee with history now shows a
         different destination) or ``unverifiable`` (first destination for the
