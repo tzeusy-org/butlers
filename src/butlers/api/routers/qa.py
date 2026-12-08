@@ -2690,7 +2690,18 @@ async def get_qa_summary(
         pool,
         publication_active=(publication.state == "active"),
     )
-    if autonomy is not None and autonomy.status != "healthy" and staffer_status == "healthy":
+    if (
+        autonomy is not None
+        and staffer_status == "healthy"
+        and (
+            autonomy.status == "unknown"
+            or autonomy.fleet_capped
+            or any(
+                cls_item.breaker_open or cls_item.effective_rung < cls_item.target_rung
+                for cls_item in autonomy.classes
+            )
+        )
+    ):
         staffer_status = "degraded"
 
     # Runtime-CLI credential health — the watcher-death signal (bu-hmdqz.9).

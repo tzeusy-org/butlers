@@ -144,6 +144,22 @@ async def test_summary_never_reports_healthy_while_effective_rung_is_below_targe
     assert cls_entry["cause"] is not None
     assert cls_entry["pending_suggestion_to_rung"] == int(AutonomyRung.L3)
 
+    # Empty autonomy table without loop conditions keeps staffer_status healthy while
+    # surfacing autonomy.status='capped' and capability_rung=2 honestly.
+    app_empty, _ = _build_summary_app(last_patrol=_make_patrol_row(status="clean"))
+    with (
+        patch("butlers.api.routers.qa.active_loop_conditions", new=AsyncMock(return_value=[])),
+        patch("butlers.api.routers.qa.list_autonomy_classes", new=AsyncMock(return_value=[])),
+        patch("butlers.api.routers.qa.count_recent_demoted_classes", new=AsyncMock(return_value=0)),
+        patch("butlers.api.routers.qa.list_pending_suggestions", new=AsyncMock(return_value=[])),
+    ):
+        resp_empty = await _call(app_empty, "get", "/api/qa/summary")
+    assert resp_empty.status_code == 200
+    empty_data = resp_empty.json()["data"]
+    assert empty_data["staffer_status"] == "healthy"
+    assert empty_data["autonomy"]["status"] == "capped"
+    assert empty_data["autonomy"]["capability_rung"] == int(AutonomyRung.L2)
+
 
 async def test_autonomy_classes_endpoint_reports_class_rungs_and_causes() -> None:
     app, _ = _mock_db_app()

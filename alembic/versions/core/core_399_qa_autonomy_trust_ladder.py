@@ -315,14 +315,16 @@ def upgrade() -> None:
     op.execute(_CREATE_EVENTS)
     for index_sql in _INDEXES:
         op.execute(index_sql)
-    for table in (_CLASSES, _SUGGESTIONS, _EVENTS):
-        op.execute(_align_owner_sql(table))
     op.execute(_converge_acl_sql(_CLASSES, "SELECT, INSERT, UPDATE"))
     op.execute(_converge_acl_sql(_SUGGESTIONS, "SELECT, INSERT, UPDATE"))
     op.execute(_converge_acl_sql(_EVENTS, "SELECT, INSERT"))
     _apply_rls(_CLASSES, "qa_autonomy_classes", allow_update=True)
     _apply_rls(_SUGGESTIONS, "qa_autonomy_suggestions", allow_update=True)
     _apply_rls(_EVENTS, "qa_autonomy_events", allow_update=False)
+    # Transfer ownership LAST (core_378 pattern) so a non-superuser maintenance role
+    # retains table ownership while converging ACLs and enabling RLS policies above.
+    for table in (_CLASSES, _SUGGESTIONS, _EVENTS):
+        op.execute(_align_owner_sql(table))
 
 
 def downgrade() -> None:
