@@ -192,9 +192,61 @@ async def test_a_moved_event_is_put_back_and_the_receipt_applied_after_the_push(
     assert outcome == "updated"
     assert len(provider.updates) == 1
     assert provider.updates[0].start_at == START and provider.updates[0].end_at == END
-    assert provider.updates[0].status is None
+    assert provider.updates[0].status == "confirmed"
     assert pool.statuses() == ["applied"]
     assert announced.await_count == 1
+
+
+def _failed_record() -> dict[str, Any]:
+    """The row after one failed push: terms unchanged since the last push that landed."""
+    return {
+        **_record(),
+        "mirror_state": "failed",
+        "mirror_attempts": 1,
+        "mirror_attempted_at": NOW,
+    }
+
+
+async def test_a_failed_restore_does_not_switch_drift_detection_off(announced: AsyncMock) -> None:
+    pool = _Pool()
+    mod = _module(pool)
+    provider = _Provider(_event())
+    provider.google_delete()
+    provider.update_error = CalendarRequestError(status_code=500, message="boom")
+    assert await _pass(mod, provider, pool) is None  # the restore push fails
+    assert pool.statuses() == ["pending"]
+
+    provider.update_error = None
+    outcome = await mod._mirror_one_task(provider, pool, "cal", _failed_record(), LATER)
+    assert outcome == "updated"
+    assert provider.cancelled is False
+    assert pool.statuses() == ["applied"], "one receipt, settled once the restore lands"
+    assert announced.await_count == 1
+
+
+async def test_an_edit_made_while_the_push_is_failing_gets_its_own_receipt(
+    announced: AsyncMock,
+) -> None:
+    pool = _Pool()
+    mod = _module(pool)
+    provider = _Provider(_event(title="First edit", etag='"rev2"'))
+    provider.update_error = CalendarRequestError(status_code=500, message="boom")
+    await _pass(mod, provider, pool)
+    provider.remote = provider.remote.model_copy(update={"title": "Second edit", "etag": '"rev3"'})
+    provider.update_error = None
+
+    outcome = await mod._mirror_one_task(provider, pool, "cal", _failed_record(), LATER)
+
+    assert outcome == "updated"
+    assert pool.statuses() == ["applied", "applied"]
+    assert announced.await_count == 2
+    assert provider.remote.title == "Synthetic block"
+
+
+async def test_a_mirror_patch_always_confirms_the_event() -> None:
+    pool, provider = _Pool(), _Provider(_event(title="Edited", etag='"rev2"'))
+    await _pass(_module(pool), provider, pool)
+    assert provider.updates[0].status == "confirmed"
 
 
 async def test_a_retitled_event_is_put_back() -> None:

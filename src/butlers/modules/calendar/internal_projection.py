@@ -36,6 +36,8 @@ from .models import (
 )
 from .time_helpers import _cron_next_occurrence, _cron_occurrences_in_window
 
+#: Where a native reminder's last landed push is remembered (``calendar_events.metadata``).
+_REMINDER_FINGERPRINT_KEY = "mirror_fingerprint"
 _MIRROR_BACKOFF_BASE_S = 60
 _MIRROR_BACKOFF_CAP_S = 3600
 _MIRROR_PARK_AFTER_ATTEMPTS = 8
@@ -246,6 +248,18 @@ class InternalProjectionMixin:
         await mirror_drift.announce_pending(pool, self._mirror_origin_butler())
         return pushed, updated, deleted
 
+    @staticmethod
+    async def _store_reminder_fingerprint(pool: Any, reminder_id: Any, fingerprint: str) -> None:
+        """Record what the last landed push of a reminder sent (best effort: a miss re-sends)."""
+        with contextlib.suppress(Exception):
+            await pool.execute(
+                "UPDATE calendar_events SET metadata = jsonb_set(metadata, ARRAY[$1]::text[], "
+                "to_jsonb($2::text), true) WHERE id = $3",
+                _REMINDER_FINGERPRINT_KEY,
+                fingerprint,
+                reminder_id,
+            )
+
     def _mirror_origin_butler(self) -> str:
         resolver = getattr(self, "_resolve_effective_butler_name", None)
         return str(resolver()) if callable(resolver) else "general"
@@ -405,11 +419,13 @@ class InternalProjectionMixin:
         revert: dict[str, Any] | None = None
         if (
             google_event_id is not None
-            and record.get("mirror_state") == "mirrored"
+            and record.get("mirror_state") in ("mirrored", "failed")
             and record.get("mirror_fingerprint") == fingerprint
         ):
-            # Our terms are unchanged, so the push would send nothing. An edit made on Google is
-            # still noticed here, receipted and put back by falling through to the push.
+            # Our terms are unchanged since the last push that landed, so a mirrored row would
+            # send nothing. An edit made on Google is still noticed here, receipted and put back
+            # by falling through to the push. A row whose last push failed is read back too: a
+            # transient failure must not switch the owner's edits to silent overwrites.
             revert = await self._mirror_drift_found(
                 provider,
                 pool,
@@ -422,7 +438,7 @@ class InternalProjectionMixin:
                 occ_end=occ_end,
                 now=now,
             )
-            if revert is None:
+            if revert is None and record.get("mirror_state") == "mirrored":
                 return None
         if not self._mirror_attempt_allowed(record, now, attempt_fingerprint):
             return None
@@ -434,9 +450,10 @@ class InternalProjectionMixin:
             timezone=timezone,
             description=event_description,
             location=task_location,
-            # An event the owner deleted on Google keeps its id as a cancelled tombstone: only an
-            # explicit status brings it back (a create under that id is a 409).
-            status=EventStatus.confirmed if revert and "deleted" in revert["reasons"] else None,
+            # A mirrored task always wants its event to exist. An event the owner deleted on
+            # Google keeps its id as a cancelled tombstone: only an explicit status brings it
+            # back (a create under that id is a 409), including one deleted during a backoff.
+            status=EventStatus.confirmed,
         )
         outcome = "updated"
         if google_event_id is not None:
@@ -657,6 +674,20 @@ class InternalProjectionMixin:
                             reminder_id,
                         )
                         pushed += 1
+                        await self._store_reminder_fingerprint(
+                            pool,
+                            reminder_id,
+                            _mirror_fingerprint(
+                                title,
+                                starts_at,
+                                ends_at,
+                                timezone,
+                                description,
+                                body,
+                                location,
+                                recurrence_rule,
+                            ),
+                        )
                     except Exception as exc:
                         logger.warning(
                             "Failed to push native reminder %s to provider calendar: %s",
@@ -665,21 +696,36 @@ class InternalProjectionMixin:
                         )
                     continue
 
-                # This push sends every pass, so an edit made on Google is overwritten here; it is
-                # read back first so the owner gets a receipt instead of a silent snap-back.
-                pass_now = datetime.now(UTC)
-                revert = await self._mirror_drift_found(
-                    provider,
-                    pool,
-                    cal_id,
-                    subject_id=reminder_id,
-                    kind="reminder",
-                    provider_event_id=str(provider_event_id),
-                    title=title,
-                    occ_start=starts_at,
-                    occ_end=ends_at,
-                    now=pass_now,
+                # What this row sends. While it is unchanged since the last push that landed, the
+                # provider copy is only read back (at most once per interval): sending it again
+                # every pass would overwrite an owner's edit on Google before any read saw it.
+                fingerprint = _mirror_fingerprint(
+                    title,
+                    starts_at,
+                    ends_at,
+                    timezone,
+                    description,
+                    body,
+                    location,
+                    recurrence_rule,
                 )
+                pass_now = datetime.now(UTC)
+                revert = None
+                if metadata.get(_REMINDER_FINGERPRINT_KEY) == fingerprint:
+                    revert = await self._mirror_drift_found(
+                        provider,
+                        pool,
+                        cal_id,
+                        subject_id=reminder_id,
+                        kind="reminder",
+                        provider_event_id=str(provider_event_id),
+                        title=title,
+                        occ_start=starts_at,
+                        occ_end=ends_at,
+                        now=pass_now,
+                    )
+                    if revert is None:
+                        continue  # the provider copy already matches; nothing to send
                 try:
                     await provider.update_event(
                         calendar_id=cal_id,
@@ -694,14 +740,13 @@ class InternalProjectionMixin:
                             location=location,
                             recurrence_rule=recurrence_rule,
                             private_metadata=create_payload.private_metadata,
-                            status=(
-                                EventStatus.confirmed
-                                if revert and "deleted" in revert["reasons"]
-                                else None
-                            ),
+                            # A mirrored reminder always wants its event to exist (a deleted
+                            # event keeps its id as a cancelled tombstone).
+                            status=EventStatus.confirmed,
                         ),
                     )
                     updated += 1
+                    await self._store_reminder_fingerprint(pool, reminder_id, fingerprint)
                     await self._settle_mirror_reverts(pool, reminder_id, pass_now)
                 except CalendarRequestError as exc:
                     if exc.status_code != 404:
@@ -733,6 +778,7 @@ class InternalProjectionMixin:
                             reminder_id,
                         )
                         pushed += 1
+                        await self._store_reminder_fingerprint(pool, reminder_id, fingerprint)
                         await self._settle_mirror_reverts(pool, reminder_id, pass_now)
                     except Exception as create_exc:
                         logger.warning(

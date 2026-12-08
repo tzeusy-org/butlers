@@ -870,3 +870,28 @@ async def test_a_receipt_is_announced_only_after_the_restoring_push_lands(db_poo
     assert [r["action_status"] for r in await _receipts(db_pool)] == ["applied"]
     assert len(taken) == 1
     assert provider.events[event_id].title != "Edited"
+
+
+async def test_a_failed_restore_is_read_back_again_and_lands_with_one_receipt(db_pool):
+    task_id = await _task(db_pool)
+    provider = _Provider()
+    mod = _module(db_pool, provider)
+    await mod._push_internal_events_to_provider()
+    event_id = (await _row(db_pool, task_id))["calendar_event_id"]
+    provider.google_delete(event_id)
+    provider.fail_update = CalendarRequestError(status_code=500, message="boom")
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert (await _row(db_pool, task_id))["mirror_state"] == "failed"
+    assert [r["action_status"] for r in await _receipts(db_pool)] == ["pending"]
+
+    # Edited again while the push keeps failing: detection is still on, one new receipt.
+    provider.fail_update = None
+    await _age(db_pool, task_id)
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert event_id in provider.events and event_id not in provider.cancelled
+    assert (await _row(db_pool, task_id))["mirror_state"] == "mirrored"
+    assert [r["action_status"] for r in await _receipts(db_pool)] == ["applied"]

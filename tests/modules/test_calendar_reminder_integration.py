@@ -875,3 +875,55 @@ async def test_a_native_reminder_deleted_on_google_is_restored_each_time(db_pool
         )
         == event_id
     )
+
+
+async def test_an_edit_between_read_backs_survives_until_the_next_one_finds_it(
+    db_pool, monkeypatch
+):
+    from butlers.modules.calendar import mirror_drift
+
+    async def _broker(pool, receipt_id, payload, origin, now):
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _broker)
+    provider = _ReminderProviderDouble()
+    mod, _reminder_id, event_id, starts_at = await _mirrored_reminder(db_pool, provider)
+    _forget_checks()
+    await mod._push_internal_events_to_provider()  # a clean read-back: the check is stamped
+    updates = len(provider.update_calls)
+
+    provider.events[event_id] = provider.events[event_id].model_copy(update={"title": "By hand"})
+    await mod._push_internal_events_to_provider()  # inside the interval: nothing is sent
+    assert provider.events[event_id].title == "By hand", "the edit is not overwritten unseen"
+    assert len(provider.update_calls) == updates
+    assert await _receipt_statuses(db_pool) == []
+
+    _forget_checks()  # the interval has passed
+    await mod._push_internal_events_to_provider()
+    assert provider.events[event_id].title == "Synthetic reminder"
+    assert await _receipt_statuses(db_pool) == ["applied"]
+
+
+async def test_an_unchanged_reminder_sends_nothing_and_a_change_sends_one_update(db_pool):
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, _event_id, _starts_at = await _mirrored_reminder(db_pool, provider)
+    for _ in range(3):
+        _forget_checks()
+        await mod._push_internal_events_to_provider()
+    assert provider.update_calls == []
+
+    await mod._update_native_reminder_event(
+        reminder_id=reminder_id,
+        title="Renamed",
+        body=None,
+        start_at=None,
+        end_at=None,
+        timezone=None,
+        until_at=None,
+        recurrence_rule=None,
+        enabled=None,
+    )
+    await mod._push_internal_events_to_provider()
+    assert len(provider.update_calls) == 1
+    await mod._push_internal_events_to_provider()
+    assert len(provider.update_calls) == 1
