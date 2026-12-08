@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from butlers.core.qa.models import QaFinding
 
@@ -77,7 +77,8 @@ MAX_EXCEPTION_TYPE_LEN: Final[int] = 200
 
 #: Strict app-frame call site: ``src/.../*.py:function`` or ``roster/.../*.py:function``.
 CALL_SITE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:src|roster)/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.py:[A-Za-z_][A-Za-z0-9_.]*$"
+    r"^(?:src|roster)/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.py:"
+    r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$"
 )
 MAX_CALL_SITE_LEN: Final[int] = 300
 
@@ -155,7 +156,8 @@ def validate_call_site(value: Any) -> str:
     ):
         raise HandoffPacketValidationError("invalid_call_site")
     path_part = value.split(":", 1)[0]
-    if ".." in path_part.split("/"):
+    segments = path_part.split("/")
+    if any(not seg or seg.startswith(".") or set(seg) <= {"."} for seg in segments):
         raise HandoffPacketValidationError("invalid_call_site")
     return value
 
@@ -274,6 +276,13 @@ class HandoffPacket(BaseModel):
         return self
 
 
+def _require_int(row: Mapping[str, Any], key: str, *, minimum: int, reason: str) -> int:
+    value = row.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise HandoffPacketValidationError(reason)
+    return value
+
+
 def project_handoff_packet(row: Mapping[str, Any]) -> HandoffPacket:
     """Project a ``public.qa_handoffs`` row onto the structure-only allowlist packet."""
     source_butler = validate_source_butler(row.get("source_butler"))
@@ -308,25 +317,36 @@ def project_handoff_packet(row: Mapping[str, Any]) -> HandoffPacket:
     if not isinstance(handoff_id, uuid.UUID):
         raise HandoffPacketValidationError("invalid_handoff_id")
 
-    return HandoffPacket(
-        schema_version=HANDOFF_PACKET_SCHEMA_VERSION,
-        handoff_id=handoff_id,
-        incident_key=expected_key,
-        source_butler=source_butler,
-        exception_type=exception_type,
-        call_site=call_site,
-        fingerprints=fingerprints,
-        source_types=source_types,  # type: ignore[arg-type]
-        severity_min=severity_min,
-        occurrence_total=int(row["occurrence_total"]),
-        patrols_seen=int(row["patrols_seen"]),
-        first_seen=row["first_seen"],
-        last_seen=row["last_seen"],
-        state=state,
-        generation=int(row["generation"]),
-        regression_of=row.get("regression_of"),
-        dossier_case_id=row.get("dossier_case_id"),
+    occurrence_total = _require_int(
+        row, "occurrence_total", minimum=0, reason="invalid_occurrence_total"
     )
+    patrols_seen = _require_int(row, "patrols_seen", minimum=1, reason="invalid_patrols_seen")
+    generation = _require_int(row, "generation", minimum=1, reason="invalid_generation")
+
+    try:
+        return HandoffPacket(
+            schema_version=HANDOFF_PACKET_SCHEMA_VERSION,
+            handoff_id=handoff_id,
+            incident_key=expected_key,
+            source_butler=source_butler,
+            exception_type=exception_type,
+            call_site=call_site,
+            fingerprints=fingerprints,
+            source_types=source_types,  # type: ignore[arg-type]
+            severity_min=severity_min,
+            occurrence_total=occurrence_total,
+            patrols_seen=patrols_seen,
+            first_seen=row["first_seen"],
+            last_seen=row["last_seen"],
+            state=state,
+            generation=generation,
+            regression_of=row.get("regression_of"),
+            dossier_case_id=row.get("dossier_case_id"),
+        )
+    except HandoffPacketValidationError:
+        raise
+    except (KeyError, TypeError, ValueError, ValidationError) as exc:
+        raise HandoffPacketValidationError("invalid_packet_fields") from exc
 
 
 def build_handoff_packet_from_finding(
@@ -378,5 +398,6 @@ def build_handoff_packet_from_finding(
 def serialize_handoff_packet(packet: HandoffPacket) -> dict[str, Any]:
     """Serialize a validated ``HandoffPacket`` to a JSON-ready allowlist dict."""
     payload = packet.model_dump(mode="json")
-    assert set(payload.keys()) == ALLOWED_PACKET_KEYS
+    if set(payload.keys()) != ALLOWED_PACKET_KEYS:
+        raise HandoffPacketValidationError("unexpected_packet_keys")
     return payload

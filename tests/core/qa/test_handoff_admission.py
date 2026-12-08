@@ -109,6 +109,7 @@ def _handoff_row(
         "dossier_case_id": None,
         "healing_attempt_id": None,
         "dismissed_until": None,
+        "offered_at": ts if state != "pending" else None,
         "created_at": ts - timedelta(hours=1),
         "updated_at": ts,
     }
@@ -211,6 +212,41 @@ async def test_admit_finding_recurrence_dismissal_and_cap_journal_events() -> No
     assert "INSERT INTO public.qa_investigation_events" in journal_sql
     assert journal_args[4] == "cap_deferred"
     assert journal_args[7]["cap_reason"] == "max_open"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_admit_finding_locks_open_row_and_refreshes_patrols_seen_and_dismiss_locks() -> None:
+    # Existing open row with patrols_seen=None: locks FOR UPDATE, refreshes patrols_seen via
+    # lookup_recurrence, and UPDATEs the locked row directly (never INSERTs a fresh offered row).
+    open_row = _handoff_row(state="pending")
+    updated_row = {**open_row, "patrols_seen": 4, "occurrence_total": 8}
+    conn = AsyncMock()
+    conn.execute = AsyncMock()
+    conn.fetchval = AsyncMock(side_effect=[False, False])
+    conn.fetchrow = AsyncMock(
+        side_effect=[
+            {"id": open_row["id"], "state": "pending"},  # SELECT ... FOR UPDATE
+            {"patrols_seen": 4, "occurrence_total": 8},  # lookup_recurrence
+            updated_row,  # direct UPDATE ... WHERE id = $1
+        ]
+    )
+    merged = await admit_finding(_mock_tx_pool(conn), _finding(occurrence_count=3))
+    assert merged.outcome == "merged" and merged.created is False
+    assert merged.handoff is not None and merged.handoff["patrols_seen"] == 4
+    select_sql = conn.fetchrow.await_args_list[0].args[0]
+    update_sql = conn.fetchrow.await_args_list[2].args[0]
+    assert "FOR UPDATE" in select_sql
+    assert "UPDATE public.qa_handoffs" in update_sql
+    assert "INSERT INTO public.qa_handoffs" not in update_sql
+
+    # dismiss_handoff must acquire the same advisory lock inside a transaction.
+    d_conn = AsyncMock()
+    d_conn.execute = AsyncMock()
+    d_conn.fetchrow = AsyncMock(return_value={**open_row, "state": "dismissed"})
+    dismissed = await dismiss_handoff(_mock_tx_pool(d_conn), open_row["id"])
+    assert dismissed is not None and dismissed["state"] == "dismissed"
+    assert "pg_advisory_xact_lock" in d_conn.execute.await_args_list[0].args[0]
 
 
 # ---------------------------------------------------------------------------
@@ -489,6 +525,59 @@ async def test_per_butler_and_daily_caps_defer_and_promote(db_pool: asyncpg.Pool
 
 @pytest.mark.integration
 @pytest.mark.asyncio(loop_scope="session")
+async def test_promoted_stale_pending_rows_count_toward_daily_cap(
+    db_pool: asyncpg.Pool,
+) -> None:
+    # Seed 3 pending rows (daily cap = 2) and backdate their created_at >24h ago so only
+    # offered_at tracks when they entered 'offered'.
+    seed_cfg = HandoffAdmissionConfig(max_open=0, max_new_per_day=2, max_per_butler=5)
+    pending_ids: list[uuid.UUID] = []
+    for idx in range(3):
+        res = await admit_finding(
+            db_pool,
+            _finding(
+                fp=_fp(f"stale-pending-{idx}"),
+                source_butler="chronicler",
+                call_site=f"roster/chronicler/stale_{idx}.py:run",
+            ),
+            patrols_seen=2,
+            config=seed_cfg,
+        )
+        assert res.outcome == "pending" and res.handoff is not None
+        assert res.handoff["offered_at"] is None
+        pending_ids.append(res.handoff["id"])
+
+    await db_pool.execute(
+        "UPDATE public.qa_handoffs SET created_at = now() - interval '48 hours' "
+        "WHERE id = ANY($1::uuid[])",
+        pending_ids,
+    )
+
+    daily_cfg = HandoffAdmissionConfig(max_open=10, max_new_per_day=2, max_per_butler=10)
+    first_batch = await promote_pending_handoffs(db_pool, config=daily_cfg)
+    assert len(first_batch) == 2
+    assert all(row["offered_at"] is not None for row in first_batch)
+
+    # Second promotion pass immediately after must promote 0 rows (daily cap already filled).
+    second_batch = await promote_pending_handoffs(db_pool, config=daily_cfg)
+    assert second_batch == []
+
+    # A brand-new admission must also see the 2 promoted rows against max_new_per_day=2.
+    fresh = await admit_finding(
+        db_pool,
+        _finding(
+            fp=_fp("stale-pending-fresh"),
+            source_butler="finance",
+            call_site="roster/finance/after_promote.py:run",
+        ),
+        patrols_seen=2,
+        config=daily_cfg,
+    )
+    assert fresh.outcome == "pending" and fresh.cap_reason == "max_new_per_day"
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio(loop_scope="session")
 async def test_unrelated_butler_role_denied_insert_while_qa_role_can_admit(
     db_pool: asyncpg.Pool,
 ) -> None:
@@ -527,11 +616,53 @@ async def test_unrelated_butler_role_denied_insert_while_qa_role_can_admit(
                 patrols_seen=2,
             )
             assert qa_res.outcome == "offered" and qa_res.handoff is not None
+            qa_handoff_id = qa_res.handoff["id"]
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
                 async with conn.transaction():
                     await conn.execute(
-                        "DELETE FROM public.qa_handoffs WHERE id = $1", qa_res.handoff["id"]
+                        "DELETE FROM public.qa_handoffs WHERE id = $1", qa_handoff_id
                     )
+
+        # Simulate scripts/init-db.sql replaying blanket DML on public tables: RLS alone must
+        # still fence unrelated roles and block butler_qa_rw DELETE while table owner reads all.
+        await conn.execute(
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.qa_handoffs "
+            "TO butler_general_rw, butler_qa_rw"
+        )
+        async with conn.transaction():
+            await conn.execute('SET LOCAL ROLE "butler_general_rw"')
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                async with conn.transaction():
+                    await conn.execute(
+                        """
+                        INSERT INTO public.qa_handoffs (
+                            incident_key, source_butler, exception_type, call_site,
+                            fingerprints, source_types, severity_min, occurrence_total,
+                            patrols_seen, first_seen, last_seen, state
+                        )
+                        VALUES ($1, 'chronicler', 'RuntimeError', $2, ARRAY[$3::text],
+                                ARRAY['log_scanner'], 1, 2, 2, now(), now(), 'pending')
+                        """,
+                        compute_incident_key(
+                            "chronicler", "RuntimeError", "src/butlers/core/qa/rls_replay.py:probe"
+                        ),
+                        "src/butlers/core/qa/rls_replay.py:probe",
+                        _fp("denied-after-replay"),
+                    )
+            assert await conn.fetchval("SELECT COUNT(*) FROM public.qa_handoffs") == 0
+
+        async with conn.transaction():
+            await conn.execute('SET LOCAL ROLE "butler_qa_rw"')
+            deleted = await conn.fetchval(
+                "DELETE FROM public.qa_handoffs WHERE id = $1 RETURNING id", qa_handoff_id
+            )
+            assert deleted is None
+
+        # Table owner (dashboard / pg_dump) bypasses RLS via NO FORCE ROW LEVEL SECURITY.
+        owner_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM public.qa_handoffs WHERE id = $1", qa_handoff_id
+        )
+        assert owner_count == 1
 
 
 @pytest.mark.integration

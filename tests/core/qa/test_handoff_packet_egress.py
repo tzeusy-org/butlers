@@ -29,6 +29,7 @@ from butlers.core.qa.handoff import (
     build_handoff_packet_from_finding,
     compute_incident_key,
     is_operational_exception,
+    project_handoff_packet,
     serialize_handoff_packet,
 )
 from butlers.core.qa.models import QaFinding
@@ -149,6 +150,8 @@ def test_invalid_exception_type_is_refused_without_echoing_input(bad_exception_t
         "/etc/passwd:read",
         "tests/core/qa/test_triage.py:test_foo",
         "src/../etc/secrets.py:leak",
+        "src/./foo.py:bar",
+        "src/.hidden/foo.py:bar",
         "roster/qa/../../secrets.py:leak",
         "module:1",
         "unknown",
@@ -156,6 +159,8 @@ def test_invalid_exception_type_is_refused_without_echoing_input(bad_exception_t
         "src/butlers/core/qa/triage.py:foo; rm -rf /",
         "src/butlers/core/qa/triage.py:<module>",
         "src/butlers/core/qa/triage.py:",
+        "src/foo.py:a..b",
+        "src/foo.py:a.",
         "",
     ],
 )
@@ -195,3 +200,42 @@ def test_operational_exception_classification() -> None:
     assert is_operational_exception("anthropic.AuthenticationError") is True
     assert is_operational_exception("ValueError") is False
     assert is_operational_exception("butlers.core.qa.handoff.CustomDefectError") is False
+
+
+def test_project_handoff_packet_rejects_booleans_and_missing_fields_and_accepts_qualnames() -> None:
+    call_site = "src/butlers/api/routers/qa.py:QaRouter.get_handoffs"
+    base_row = {
+        "id": uuid.uuid4(),
+        "incident_key": compute_incident_key("chronicler", "ValueError", call_site),
+        "source_butler": "chronicler",
+        "exception_type": "ValueError",
+        "call_site": call_site,
+        "fingerprints": ["a" * 64],
+        "source_types": ["log_scanner"],
+        "severity_min": 1,
+        "occurrence_total": 5,
+        "patrols_seen": 2,
+        "first_seen": _NOW,
+        "last_seen": _NOW,
+        "state": "offered",
+        "generation": 1,
+    }
+    packet = project_handoff_packet(base_row)
+    assert packet.call_site == call_site
+
+    for field, bad_val, expected_reason in (
+        ("occurrence_total", True, "invalid_occurrence_total"),
+        ("patrols_seen", True, "invalid_patrols_seen"),
+        ("generation", False, "invalid_generation"),
+        ("occurrence_total", None, "invalid_occurrence_total"),
+        ("first_seen", "not-a-timestamp", "invalid_packet_fields"),
+    ):
+        broken = {**base_row, field: bad_val}
+        with pytest.raises(HandoffPacketValidationError) as caught:
+            project_handoff_packet(broken)
+        assert caught.value.reason == expected_reason
+
+    missing_ts = {k: v for k, v in base_row.items() if k != "last_seen"}
+    with pytest.raises(HandoffPacketValidationError) as caught_missing:
+        project_handoff_packet(missing_ts)
+    assert caught_missing.value.reason == "invalid_packet_fields"

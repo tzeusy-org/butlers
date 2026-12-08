@@ -36152,6 +36152,8 @@ export interface components {
             last_seen: string;
             /** Occurrence Total */
             occurrence_total: number;
+            /** Offered At */
+            offered_at?: string | null;
             /** Patrols Seen */
             patrols_seen: number;
             /** Regression Of */

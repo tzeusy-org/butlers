@@ -581,6 +581,7 @@ class QaHandoffItem(BaseModel):
     dossier_case_id: uuid.UUID | None = None
     healing_attempt_id: uuid.UUID | None = None
     dismissed_until: datetime | None = None
+    offered_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -4191,6 +4192,7 @@ async def get_qa_handoffs(
             dossier_case_id=r.get("dossier_case_id"),
             healing_attempt_id=r.get("healing_attempt_id"),
             dismissed_until=r.get("dismissed_until"),
+            offered_at=r.get("offered_at"),
             created_at=r["created_at"],
             updated_at=r["updated_at"],
         )

@@ -2502,7 +2502,7 @@ SCHEMA QaDismissal 087ba4ff726a
 SCHEMA QaFindingRecord 95c578be2648
 SCHEMA QaGitAuthorStatus 11ca80ec0825
 SCHEMA QaGitAuthorUpdate ad009dd109f0
-SCHEMA QaHandoffItem c0b44050ac73
+SCHEMA QaHandoffItem f25747e59d85
 SCHEMA QaHandoffPage 71766c4efc17
 SCHEMA QaInvestigation 371ef9cc455e
 SCHEMA QaJournalEvent dfab38c8e20c

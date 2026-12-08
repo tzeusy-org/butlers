@@ -1,17 +1,20 @@
-"""qa_handoffs: durable QA-to-fleet handoff outbox, finding linkage, and journal steps (bu-ejow5p.10).
+"""qa_handoffs: durable QA-to-fleet handoff outbox, finding linkage, and journal steps.
 
 Revision ID: core_396
 Revises: core_395
 Create Date: 2026-12-08 00:00:00.000000
 
-Creates ``public.qa_handoffs`` as the QA-owned, structure-only handoff outbox with:
+bu-ejow5p.10 Component [1]. Creates ``public.qa_handoffs`` as the QA-owned, structure-only
+handoff outbox with:
 
 * A unique partial index on ``incident_key`` across open states
   (``pending``, ``offered``, ``merged_seen``, ``deployed``) so concurrent patrols racing on
   the same incident coalesce into one open row.
 * Least-privilege ACLs (``SELECT, INSERT, UPDATE`` for ``butler_qa_rw`` only; nothing for
-  ``PUBLIC`` or any other runtime role) paired with ``FORCE ROW LEVEL SECURITY`` policies so
-  unrelated runtime roles remain fenced even if ``scripts/init-db.sql`` replays blanket DML.
+  ``PUBLIC`` or any other runtime role) paired with ``ENABLE ROW LEVEL SECURITY`` +
+  ``NO FORCE ROW LEVEL SECURITY`` policies so unrelated runtime roles remain fenced even if
+  ``scripts/init-db.sql`` replays blanket DML, while the table owner (including ``pg_dump``
+  running with ``row_security = off`` and the dashboard API) reads rows cleanly.
 * A nullable ``handoff_id`` foreign key on ``public.qa_findings``.
 * Widened ``public.qa_investigation_events.step`` CHECK constraint accepting ``'handed_off'``
   and ``'cap_deferred'``.
@@ -78,9 +81,15 @@ CREATE TABLE IF NOT EXISTS {_TABLE} (
                        REFERENCES public.healing_attempts(id)
                        ON DELETE SET NULL,
     dismissed_until    TIMESTAMPTZ,
+    offered_at         TIMESTAMPTZ,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 )
+"""
+
+_ENSURE_OFFERED_AT = f"""
+ALTER TABLE {_TABLE}
+    ADD COLUMN IF NOT EXISTS offered_at TIMESTAMPTZ
 """
 
 _INDEXES = (
@@ -88,6 +97,10 @@ _INDEXES = (
     CREATE UNIQUE INDEX IF NOT EXISTS uq_qa_handoffs_open_incident_key
         ON {_TABLE} (incident_key)
         WHERE state IN ('pending', 'offered', 'merged_seen', 'deployed')
+    """,
+    f"""
+    CREATE INDEX IF NOT EXISTS idx_qa_handoffs_updated_at
+        ON {_TABLE} (updated_at DESC, id DESC)
     """,
     f"""
     CREATE INDEX IF NOT EXISTS idx_qa_handoffs_state_updated
@@ -98,8 +111,9 @@ _INDEXES = (
         ON {_TABLE} (source_butler, state)
     """,
     f"""
-    CREATE INDEX IF NOT EXISTS idx_qa_handoffs_created_at
-        ON {_TABLE} (created_at DESC, id DESC)
+    CREATE INDEX IF NOT EXISTS idx_qa_handoffs_offered_at
+        ON {_TABLE} (offered_at)
+        WHERE offered_at IS NOT NULL
     """,
 )
 
@@ -241,27 +255,6 @@ END $$
 
 _RLS_POLICIES = (
     (
-        "qa_handoffs_owner_all",
-        f"""
-        CREATE POLICY qa_handoffs_owner_all ON {_TABLE}
-            FOR ALL
-            USING (
-                current_user = (
-                    SELECT pg_catalog.pg_get_userbyid(c.relowner)
-                    FROM pg_catalog.pg_class c
-                    WHERE c.oid = '{_TABLE}'::regclass
-                )
-            )
-            WITH CHECK (
-                current_user = (
-                    SELECT pg_catalog.pg_get_userbyid(c.relowner)
-                    FROM pg_catalog.pg_class c
-                    WHERE c.oid = '{_TABLE}'::regclass
-                )
-            )
-        """,
-    ),
-    (
         "qa_handoffs_qa_select",
         f"""
         CREATE POLICY qa_handoffs_qa_select ON {_TABLE}
@@ -323,6 +316,7 @@ def _installation_count() -> int:
 def upgrade() -> None:
     op.execute(_LOCK)
     op.execute(_CREATE_TABLE)
+    op.execute(_ENSURE_OFFERED_AT)
     for index_sql in _INDEXES:
         op.execute(index_sql)
     op.execute(_FINDINGS_ADD_COLUMN)
@@ -330,7 +324,8 @@ def upgrade() -> None:
     op.execute(_WIDEN_JOURNAL_STEPS)
     op.execute(_CONVERGE_ACL)
     op.execute(f"ALTER TABLE {_TABLE} ENABLE ROW LEVEL SECURITY")
-    op.execute(f"ALTER TABLE {_TABLE} FORCE ROW LEVEL SECURITY")
+    op.execute(f"ALTER TABLE {_TABLE} NO FORCE ROW LEVEL SECURITY")
+    op.execute(f"DROP POLICY IF EXISTS qa_handoffs_owner_all ON {_TABLE}")
     for policy_name, policy_sql in _RLS_POLICIES:
         op.execute(f"DROP POLICY IF EXISTS {policy_name} ON {_TABLE}")
         op.execute(policy_sql)

@@ -328,7 +328,7 @@ _REPLAY_WIDENED: dict[str, RelationGrant] = {
         _NONE,
         {"butler_qa_rw": frozenset({"SELECT", "INSERT", "UPDATE"})},
         "core_396: QA handoff outbox; QA butler writes (dashboard reads as owner); "
-        "FORCE RLS fences a replay",
+        "RLS fences a replay",
     ),
     "qa_known_issue_links": _replay_widened(
         _NONE,
