@@ -155,11 +155,17 @@ change the existing QA source-type vocabulary.
 ### Requirement: Expected-infinite dashboard loops are supervised
 
 The dashboard lifespan SHALL supervise exactly one named expected-infinite
-task for each current loop: `secrets_lifecycle`, `model_verify`,
-`fleet_events_bridge`, `settings_console_delta`, `secrets_staleness`,
-`migration_drift`, `calendar_sync_deadman`, `calendar_overcommitment`,
-`external_deadman`, and `restore_drill`. `external_deadman` SHALL be registered only when its target
-URL is configured. An unconfigured `EXTERNAL_DEADMAN_URL` SHALL start no
+task for each current loop. The unconditional loops are `fleet_shadow_observer`,
+`fleet_readiness`, `secrets_lifecycle`, `model_verify`, `fleet_events_bridge`,
+`settings_console_delta`, `secrets_staleness`, `migration_drift`,
+`calendar_sync_deadman`, `calendar_overcommitment`, `calendar_agreement_drift`,
+`calendar_time_asks`, `day_sheet_push`, and `backup_facts_snapshot`. The
+conditional loops are `capability_health`, registered only when its dedicated
+writer DSN is configured; `calendar_rsvp_docket`, registered only when the
+calendar RSVP docket switch is on; and `external_deadman`, registered only
+when its target URL is configured. The restore drill is not a dashboard loop:
+the protected restore-drill executor service runs it, and the dashboard only
+reads its result ledger. An unconfigured `EXTERNAL_DEADMAN_URL` SHALL start no
 external-deadman loop and produce no `external-deadman-stale` QA finding, but
 the `infra_state` producer SHALL retain one durable, content-blind
 `ExternalDeadmanUnconfigured` condition so missing independent assurance is

@@ -19,6 +19,8 @@ pricing dependencies mocked out -- to prove:
 from __future__ import annotations
 
 import asyncio
+import re
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -332,3 +334,28 @@ async def test_capability_health_without_a_dsn_is_reported_disabled(monkeypatch)
     _install_common_mocks(monkeypatch, call_counts={})
     async with api_app.lifespan(FastAPI()):
         assert "capability_health" in disabled
+
+
+_SPEC_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "openspec"
+    / "specs"
+    / "infrastructure-reliability"
+    / "spec.md"
+)
+
+
+async def test_supervised_loop_list_in_spec_matches_registered_loops():
+    """REQ-infrastructure-reliability-001 names exactly the loops the lifespan registers."""
+    text = " ".join(_SPEC_PATH.read_text().split())
+    start = text.index("The unconditional loops are")
+    split = text.index("The conditional loops are", start)
+    end = text.index("The restore drill", split)
+
+    def names(segment: str) -> set[str]:
+        return set(re.findall(r"`([a-z]+(?:_[a-z]+)*)`", segment))
+
+    unconditional = names(text[start:split])
+    conditional = names(text[split:end])
+    assert unconditional == _ALWAYS_ON_LOOP_NAMES
+    assert conditional == {"capability_health", "calendar_rsvp_docket", _EXTERNAL_DEADMAN_LOOP_NAME}
