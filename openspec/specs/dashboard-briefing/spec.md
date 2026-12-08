@@ -29,13 +29,17 @@ The endpoint `GET /api/dashboard/briefing` SHALL return a JSON object with exact
 
 ### Requirement: Attention Item Sources
 
-The endpoint SHALL populate `state.attention_items` from five sources before classification:
+The endpoint SHALL populate `state.attention_items` from six sources before classification:
 butler liveness, grouped error entries from the `dashboard_audit_log` table, pending
-approvals, failed notifications, and QA state. An attention item SHALL represent either a
+approvals, failed notifications, QA state, and ambient projection liveness. An attention item SHALL represent either a
 live state or a time-bounded recent failure; historical aggregates SHALL remain outside
 `state.attention_items` and SHALL NOT affect briefing classification, headline, or
 elaboration. Each source is fetched independently and concurrently; a failure in one
 source MUST NOT prevent the others from contributing.
+
+ID: REQ-dashboard-briefing-001
+Source: openspec/specs/dashboard-briefing/spec.md; bu-q7vx1q.95 (REQ-ambient-projections-004)
+Scope: v1-mandatory
 
 #### Scenario: Unknown recent QA patrol status is attention, not calm
 
@@ -132,9 +136,19 @@ totals remain available on the Notifications page and SHALL NOT affect briefing 
   signal already fetched still contributes normally -- one query's failure does not
   discard another query's successful result
 
+#### Scenario: Projection-liveness attention item
+
+- **WHEN** an active ambient projection grant last fetched, or was created and never
+  fetched, longer ago than twice its expected fetch interval
+- **THEN** a single attention item per such grant is added with `severity = "low"` naming
+  the grant's label and the time since its last fetch
+- **AND** `source` is `"projection"`
+- **AND** the item is derived from `public.ambient_projections` when the state is read, so
+  it disappears on that surface's next successful fetch (REQ-ambient-projections-004)
+
 #### Scenario: Attention item source fetch failure
 
-- **WHEN** any of the five source fetches (board, audit, approvals, notifications, QA) fails with an exception, or a source explicitly reports itself unreachable (e.g. `NotificationStats.source_available = false`)
+- **WHEN** any of the six source fetches (board, audit, approvals, notifications, QA, projections) fails with an exception, or a source explicitly reports itself unreachable (e.g. `NotificationStats.source_available = false`)
 - **THEN** that source's items are omitted from `state.attention_items`
 - **AND** the endpoint logs a WARNING and continues with the remaining sources
 - **AND** the source's name is recorded in `state.degraded_sources`

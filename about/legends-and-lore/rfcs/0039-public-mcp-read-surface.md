@@ -2421,7 +2421,7 @@ amendment (2026-11-04) records that on k3s the localhost binding rule is met
 by default-deny NetworkPolicy, and that this RFC's server is the only
 internet-reachable workload.
 
-**Ambient projection grants** (`add-ambient-projection-grants`,
+**Ambient projection grants** (`openspec/specs/ambient-projections`,
 REQ-ambient-projections-001/002) are precedent for digest-only secrets,
 constant-time comparison and non-disclosing refusals. They are not the token
 model: they have no expiry, they verify against the live database, and they

@@ -7,7 +7,7 @@
  * page. Verbs: rotate the token in one step, or revoke the grant.
  *
  * Minting stays on the API; this page lists, rotates and revokes
- * (add-ambient-projection-grants tasks 2.2). Tokens are returned once by
+ * (openspec/specs/ambient-projections). Tokens are returned once by
  * rotate and are never listed, so the new token is shown once, in place.
  *
  * Design language: Dispatch. Hairline rows, no card chrome, state is a dot and
