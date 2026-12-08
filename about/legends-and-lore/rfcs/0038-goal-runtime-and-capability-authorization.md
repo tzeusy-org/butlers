@@ -263,7 +263,9 @@ is an environment variable the runtime adapter sets whose value is only the path
 of a file or directory staged inside that invocation's own domain, such as
 Gemini's `GEMINI_SYSTEM_MD` and `GEMINI_CLI_SYSTEM_SETTINGS_PATH`. A pointer's
 value is never secret, and the files it names hold no secret other than the
-staged model credential and the invocation's own MCP config. One invocation cannot
+staged model credential and the invocation's own MCP config. Each adapter still
+proves D3 eligibility per runtime and model tuple, and runtime activation stays a
+separate authorization. One invocation cannot
 read another's token or files, and the whole descendant domain is terminated
 before results are accepted.
 
@@ -1659,9 +1661,10 @@ The supersession headers and the disposition table above are interim markers,
 not the end state. The rewrite folds each superseded-in-part RFC's surviving
 contract into a successor, moves the replaced text to the decision history,
 splits RFC 0038's lasting contracts from its cutover plan, and rebuilds the RFC
-index around the new organization. The proposed organization is by subsystem
-(control plane, capability services, owner surface, connectors, data); the
-owner confirms it before the rewrite starts. The rewrite changes no behavior:
+index around the new organization. The organization is by subsystem
+(control plane, capability services, owner surface, connectors, data), and the
+rewrite merges through the normal agent-reviewed route with no further owner
+gate. The rewrite changes no behavior:
 any contract change it uncovers goes through its own spec delta. It runs after
 this change is archived, so it is tracked as its own work item rather than as
 a task of this change.
@@ -1714,10 +1717,6 @@ stated as a rule in the section named in the last column.
   per region (state, config, service-side failures, health; no call console).
   Direction 5 is reversed; Direction 4's per-butler tab layout is dropped and
   its operator-versus-resident split kept.
-- **RFC organization after the switch.** The post-switch RFC rewrite is
-  organized by subsystem (control plane, capability services, owner surface,
-  connectors, data) and merges through the normal agent-reviewed route with no
-  further owner gate.
 
 Every answer excludes enabling `transact` and production changes. These
 confirmations do not release the hard-cutover gates or alter the private-custody
