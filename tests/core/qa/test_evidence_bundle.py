@@ -355,3 +355,161 @@ async def test_an_unavailable_section_hands_its_byte_share_to_later_sections(mon
         return len(next(s for s in bundle.sections if s.name == "recent_outcomes").items)
 
     assert kept(unreadable) == kept(empty) > 1
+
+
+# --- governing specs (bu-ejow5p.22) --------------------------------------------------------
+
+
+def _seed_spec_repo(root: Path, capability: str, spec_body: str, *rel_files: str) -> None:
+    spec_path = root / "openspec" / "specs" / capability / "spec.md"
+    spec_path.parent.mkdir(parents=True, exist_ok=True)
+    spec_path.write_text(spec_body, encoding="utf-8")
+    for rel in rel_files:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# stub\n", encoding="utf-8")
+
+
+async def test_governing_specs_section_emits_deterministic_ids_digests_and_excerpts(
+    tmp_path: Path,
+) -> None:
+    req_id = f"REQ-{'connector-spotify'}-001"
+    _seed_spec_repo(
+        tmp_path,
+        "connector-spotify",
+        f"""# Spotify Connector
+
+## Requirements
+
+### Requirement: OAuth Refresh Scope Parity
+The connector SHALL keep refresh scopes aligned with the provider contract.
+
+ID: {req_id}
+Source: bu-test
+Scope: v1-mandatory
+""",
+        "src/butlers/connectors/spotify.py",
+    )
+    finding = _finding(call_site="src/butlers/connectors/spotify.py:42")
+    pool = _pool(sessions=[_session_row()])
+
+    first = await build_evidence_bundle(
+        pool, finding, attempt_id=uuid.uuid4(), repo_root=tmp_path, git_history=_no_history
+    )
+    second = await build_evidence_bundle(
+        pool, finding, attempt_id=uuid.uuid4(), repo_root=tmp_path, git_history=_no_history
+    )
+
+    assert eb.SECTION_ORDER[-1] == "governing_specs"
+    assert first.digest == second.digest
+    assert [item.id for item in first.items] == ["E1", "E2"]
+    assert [item.kind for item in first.items] == ["session", "governing_spec"]
+    spec_section = next(s for s in first.sections if s.name == "governing_specs")
+    assert spec_section.status == "available"
+    assert req_id in spec_section.items[0].text
+    assert "openspec/specs/connector-spotify/spec.md" in spec_section.items[0].text
+    manifest_section = next(
+        s for s in first.manifest()["sections"] if s["name"] == "governing_specs"
+    )
+    assert manifest_section["items"] == [
+        {
+            "id": "E2",
+            "kind": "governing_spec",
+            "digest": spec_section.items[0].digest,
+        }
+    ]
+    assert "text" not in json.dumps(manifest_section)
+
+
+async def test_governing_specs_marks_unmapped_or_traversal_empty_and_missing_dir_unavailable(
+    tmp_path: Path, caplog
+) -> None:
+    with_specs = tmp_path / "with_specs"
+    _seed_spec_repo(
+        with_specs,
+        "connector-spotify",
+        "## Requirements\n\n### Requirement: R1\nRule text.\n",
+        "src/butlers/unmapped_helper.py",
+    )
+    for bad_site in ("src/butlers/unmapped_helper.py:5", "../etc/passwd:1", "<unknown>:<unknown>"):
+        bundle = await build_evidence_bundle(
+            _pool(),
+            _finding(call_site=bad_site),
+            attempt_id=uuid.uuid4(),
+            repo_root=with_specs,
+            git_history=_no_history,
+        )
+        section = next(s for s in bundle.sections if s.name == "governing_specs")
+        assert section.status == "empty" and section.items == (), bad_site
+
+    without_specs = tmp_path / "without_specs"
+    without_specs.mkdir()
+    bundle = await build_evidence_bundle(
+        _pool(),
+        _finding(call_site="src/butlers/connectors/spotify.py:10"),
+        attempt_id=uuid.uuid4(),
+        repo_root=without_specs,
+        git_history=_no_history,
+    )
+    section = next(s for s in bundle.sections if s.name == "governing_specs")
+    assert section.status == "unavailable" and section.items == ()
+    assert "SpecIndexUnavailableError" in caplog.text
+
+
+async def test_governing_specs_enforces_caps_truncation_and_anonymizer_withholding(
+    tmp_path: Path, monkeypatch
+) -> None:
+    blocks = "\n".join(
+        f"### Requirement: Rule {i}\n"
+        f"Owner owner{i}@example.com must see bounded rule {i} " + ("detail " * 40) + "\n\n"
+        f"ID: REQ-connector-spotify-{i:03d}\nScope: v1-mandatory\n"
+        for i in range(1, 15)
+    )
+    _seed_spec_repo(
+        tmp_path,
+        "connector-spotify",
+        f"## Requirements\n\n{blocks}",
+        "src/butlers/connectors/spotify.py",
+    )
+    finding = _finding(call_site="src/butlers/connectors/spotify.py:1")
+
+    # Respects MAX_GOVERNING_SPECS and anonymizes PII in spec text.
+    monkeypatch.setattr(eb, "MAX_GOVERNING_SPECS", 4)
+    bundle = await build_evidence_bundle(
+        _pool(), finding, attempt_id=uuid.uuid4(), repo_root=tmp_path, git_history=_no_history
+    )
+    section = next(s for s in bundle.sections if s.name == "governing_specs")
+    assert section.status == "available" and len(section.items) == 4
+    assert "example.com" not in json.dumps(bundle.to_dict())
+
+    # Respects MAX_BUNDLE_BYTES with explicit truncated status and MAX_ITEM_CHARS marker.
+    monkeypatch.setattr(eb, "MAX_ITEM_CHARS", 180)
+    monkeypatch.setattr(eb, "MAX_BUNDLE_BYTES", 6 * 80)
+    capped = await build_evidence_bundle(
+        _pool(), finding, attempt_id=uuid.uuid4(), repo_root=tmp_path, git_history=_no_history
+    )
+    capped_section = next(s for s in capped.sections if s.name == "governing_specs")
+    assert capped_section.status == "truncated"
+    assert 0 < len(capped_section.items) < 4
+    assert all(
+        len(item.text) <= 180 and item.text.endswith(" ...[truncated]")
+        for item in capped_section.items
+    )
+
+    # An unclean spec item withholds the whole bundle (EvidenceWithheld).
+    monkeypatch.setattr(eb, "MAX_ITEM_CHARS", 1_500)
+    monkeypatch.setattr(eb, "MAX_BUNDLE_BYTES", 64 * 1024)
+    monkeypatch.setattr(eb, "anonymize", lambda text, _root: text)
+
+    async def leaky_specs(_root, _finding):
+        return ["spec=spotify secret sk-ant-api03-" + "a" * 40]
+
+    with pytest.raises(EvidenceWithheld):
+        await build_evidence_bundle(
+            _pool(),
+            finding,
+            attempt_id=uuid.uuid4(),
+            repo_root=tmp_path,
+            git_history=_no_history,
+            governing_specs=leaky_specs,
+        )

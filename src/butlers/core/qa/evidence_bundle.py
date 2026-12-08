@@ -43,6 +43,13 @@ from butlers.core.git_env import isolated_git_env
 from butlers.core.healing.anonymizer import anonymize, validate_anonymized
 from butlers.core.qa.models import QaFinding
 from butlers.core.qa.sources import log_scanner
+from butlers.core.qa.spec_trace_index import (
+    MAX_GOVERNING_SPECS as _INDEX_MAX_GOVERNING_SPECS,
+)
+from butlers.core.qa.spec_trace_index import (
+    format_governing_spec,
+    lookup_governing_specs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +61,7 @@ MAX_TOOL_FAILURES: Final[int] = 10
 MAX_LOG_LINES: Final[int] = 20
 MAX_GIT_COMMITS: Final[int] = 10
 MAX_OUTCOMES: Final[int] = 5
+MAX_GOVERNING_SPECS: Final[int] = _INDEX_MAX_GOVERNING_SPECS
 MAX_ITEM_CHARS: Final[int] = 1_500
 #: Whole-bundle byte cap. A section that does not fit is cut and marked truncated.
 MAX_BUNDLE_BYTES: Final[int] = 64 * 1024
@@ -66,6 +74,7 @@ SECTION_ORDER: Final[tuple[str, ...]] = (
     "log_lines",
     "call_site_history",
     "recent_outcomes",
+    "governing_specs",
 )
 _TRUNCATION_MARKER = " ...[truncated]"
 #: A repository-relative file path with a line number or none: ``src/butlers/x.py:123``.
@@ -343,12 +352,24 @@ async def _outcomes(
     ]
 
 
+async def _governing_specs(repo_root: Path, finding: QaFinding) -> list[str]:
+    """Governing REQ-IDs and bounded spec excerpts mapped from the finding's call-site path."""
+    excerpts = await asyncio.to_thread(
+        lookup_governing_specs,
+        repo_root,
+        finding.call_site,
+        max_items=MAX_GOVERNING_SPECS,
+    )
+    return [format_governing_spec(entry) for entry in excerpts]
+
+
 _KINDS: Final[dict[str, str]] = {
     "sessions": "session",
     "tool_failures": "tool_failure",
     "log_lines": "log_line",
     "call_site_history": "git_commit",
     "recent_outcomes": "dispatch_outcome",
+    "governing_specs": "governing_spec",
 }
 
 
@@ -360,6 +381,7 @@ async def build_evidence_bundle(
     repo_root: Path,
     log_root: Path | None = None,
     git_history: Callable[[Path, QaFinding], Awaitable[list[str]]] = _git_history,
+    governing_specs: Callable[[Path, QaFinding], Awaitable[list[str]]] = _governing_specs,
 ) -> EvidenceBundle:
     """Assemble, anonymize and digest the bundle for one investigation.
 
@@ -372,6 +394,7 @@ async def build_evidence_bundle(
         "log_lines": lambda: _log_lines(finding, repo_root, log_root),
         "call_site_history": lambda: _anonymized(git_history(repo_root, finding), repo_root),
         "recent_outcomes": lambda: _outcomes(pool, finding, attempt_id, repo_root),
+        "governing_specs": lambda: _anonymized(governing_specs(repo_root, finding), repo_root),
     }
     sections: list[EvidenceSection] = []
     counter = 0
