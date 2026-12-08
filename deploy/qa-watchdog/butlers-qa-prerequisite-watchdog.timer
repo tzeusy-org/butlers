@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily schedule for Butlers QA prerequisite stall watchdog (dev host)
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=15m
+Persistent=true
+Unit=butlers-qa-prerequisite-watchdog.service
+
+[Install]
+WantedBy=timers.target

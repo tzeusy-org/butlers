@@ -1,0 +1,16 @@
+[Unit]
+Description=Butlers QA prerequisite stall watchdog (dev host, outside runtime)
+# Runbook: docs/operations/qa-remediation-liveness.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=BUTLERS_REPO_ROOT=%h/GitHub/butlers
+Environment=QA_WATCHDOG_DAYS=7
+Environment=QA_WATCHDOG_ACTOR=qa-prerequisite-watchdog
+EnvironmentFile=-%h/.config/butlers/qa-prerequisite-watchdog.env
+WorkingDirectory=%h/GitHub/butlers
+ExecStart=/usr/bin/env uv run --no-sync python scripts/qa_prerequisite_watchdog.py --export-from-bd --apply --actor ${QA_WATCHDOG_ACTOR} --repo-root ${BUTLERS_REPO_ROOT} --days ${QA_WATCHDOG_DAYS}
+# Exit 0 = all ok, 1 = stalled items reported and noted; exit 2 (unknown/unreadable export)
+# and exit 3 (bd write/verification failed) mark the unit failed so operators notice.
+SuccessExitStatus=0 1

@@ -12,6 +12,8 @@
 ## 3. Engineering-side watchdog
 
 - [x] 3.1 `scripts/qa_prerequisite_watchdog.py` dry run against a `bd export`
+- [x] 3.2 `scripts/qa_prerequisite_watchdog.py` explicit `--apply` write path (`bd note --actor`, idempotent) and dev systemd timer/service (`bu-ejow5p.19`)
+- [x] 3.3 Model `executor_unavailable` and `executor_env_unfit` as capability causes in `remediation_liveness` (`bu-ejow5p.19`)
 
 ## 4. Follow-ups (not in this change)
 

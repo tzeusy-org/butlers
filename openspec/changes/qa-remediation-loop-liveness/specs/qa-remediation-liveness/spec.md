@@ -8,8 +8,8 @@ Source: owner gate bu-l34qcx (approved 2026-11-22); RFC0015 D3; RFC0029; dossier
 Scope: v1-mandatory
 
 #### Scenario: Capability below target
-- **WHEN** the most recent launched QA investigation closed on a structural cause, such as `publication_unavailable` (a publisher is not configured)
-- **THEN** exactly one active `qa_loop_capability` condition exists, identified by that cause (`publisher_unconfigured`), and a later scan creates no second episode
+- **WHEN** the most recent capability-relevant QA investigation closed on a structural cause, such as `publication_unavailable` (`publisher_unconfigured`), `publication_unretained` (`proposal_retention_unavailable`), `executor_unavailable` / `no_model_available` / `executor_profile_unavailable` (`executor_unavailable`), or `executor_env_unfit` (`executor_env_unfit`)
+- **THEN** exactly one active `qa_loop_capability` condition exists, identified by that cause, and a later scan creates no second episode
 - **AND** it resolves only after a later launched investigation closes without a structural cause
 
 #### Scenario: Breaker open too long
@@ -64,16 +64,17 @@ Scope: v1-mandatory
 - **THEN** a reset with that reference is refused with `structural_cause_unchanged:<cause>`
 
 ### Requirement: Engineering-side prerequisite stall watchdog
-A watchdog outside the runtime SHALL report QA prerequisite work items that are blocked or unowned for more than 7 days, from a tracker export, and SHALL report `unknown` when it cannot read the evidence. It SHALL NOT write to the tracker.
+A watchdog outside the runtime SHALL report QA prerequisite work items that are blocked or unowned for more than 7 days, from a tracker export, and SHALL report `unknown` when it cannot read the evidence. By default (dry run) it SHALL NOT write to the tracker; only an explicit `--apply` flag SHALL file or refresh idempotent stall notes via the sanctioned `bd` CLI with `--actor`, and never for `ok` or `unknown` items or an unreadable export.
 
 ID: REQ-qa-remediation-liveness-004
-Source: owner gate bu-l34qcx (approved 2026-11-22); runtime-to-tracker deny (bu-g2zuv2)
+Source: owner gate bu-l34qcx (approved 2026-11-22); runtime-to-tracker deny (bu-g2zuv2); bu-ejow5p.19
 Scope: v1-mandatory
 
 #### Scenario: Stalled prerequisite
 - **WHEN** a watched item is blocked, or unassigned, with no update for more than 7 days
-- **THEN** the dry run reports it `stalled` and exits 1
+- **THEN** the dry run reports it `stalled` and exits 1 without writing to the tracker
+- **AND** an explicit `--apply` run files one idempotent stall note via `bd note --actor` and skips re-filing when the same stall window is already noted
 
 #### Scenario: Unreadable evidence
 - **WHEN** the export is unreadable or a watched item has no row
-- **THEN** that item is reported `unknown` and nothing is claimed
+- **THEN** that item is reported `unknown` and nothing is claimed or written to the tracker
