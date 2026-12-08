@@ -939,6 +939,53 @@ BEGIN
         END LOOP;
     END IF;
 
+    -- public.qa_autonomy_* tables hold the QA per-failure-class trust ladder
+    -- (core_399, bu-ejow5p.15). Keep them fenced to butler_qa_rw and table owner
+    -- after the broad public grant above so a bootstrap replay never widens them
+    -- to non-QA runtime roles.
+    IF to_regclass('public.qa_autonomy_classes') IS NOT NULL THEN
+        REVOKE ALL PRIVILEGES ON TABLE public.qa_autonomy_classes FROM PUBLIC;
+        FOREACH _role IN ARRAY _all_runtime_roles || ARRAY[_connector_role, _optional_calendar_role] LOOP
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = _role) THEN
+                EXECUTE format(
+                    'REVOKE ALL PRIVILEGES ON TABLE public.qa_autonomy_classes FROM %I',
+                    _role
+                );
+            END IF;
+        END LOOP;
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'butler_qa_rw') THEN
+            GRANT SELECT, INSERT, UPDATE ON TABLE public.qa_autonomy_classes TO butler_qa_rw;
+        END IF;
+    END IF;
+    IF to_regclass('public.qa_autonomy_suggestions') IS NOT NULL THEN
+        REVOKE ALL PRIVILEGES ON TABLE public.qa_autonomy_suggestions FROM PUBLIC;
+        FOREACH _role IN ARRAY _all_runtime_roles || ARRAY[_connector_role, _optional_calendar_role] LOOP
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = _role) THEN
+                EXECUTE format(
+                    'REVOKE ALL PRIVILEGES ON TABLE public.qa_autonomy_suggestions FROM %I',
+                    _role
+                );
+            END IF;
+        END LOOP;
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'butler_qa_rw') THEN
+            GRANT SELECT, INSERT, UPDATE ON TABLE public.qa_autonomy_suggestions TO butler_qa_rw;
+        END IF;
+    END IF;
+    IF to_regclass('public.qa_autonomy_events') IS NOT NULL THEN
+        REVOKE ALL PRIVILEGES ON TABLE public.qa_autonomy_events FROM PUBLIC;
+        FOREACH _role IN ARRAY _all_runtime_roles || ARRAY[_connector_role, _optional_calendar_role] LOOP
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = _role) THEN
+                EXECUTE format(
+                    'REVOKE ALL PRIVILEGES ON TABLE public.qa_autonomy_events FROM %I',
+                    _role
+                );
+            END IF;
+        END LOOP;
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'butler_qa_rw') THEN
+            GRANT SELECT, INSERT ON TABLE public.qa_autonomy_events TO butler_qa_rw;
+        END IF;
+    END IF;
+
     -- CNPG's metrics exporter (a pg_monitor member CNPG creates; declared as
     -- CNPG_METRICS_EXPORTER in butlers.db_authority.grants) lost CONNECT when
     -- core_001 revoked it from PUBLIC, so every exporter query here was denied,

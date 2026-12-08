@@ -329,6 +329,7 @@ OP GET /api/permissions 09f11c49a328
 OP GET /api/preferences bcf14d3c8bc0
 OP GET /api/projections 694326a0694d
 OP GET /api/projections/{projection_id}/glance 31798c257069
+OP GET /api/qa/autonomy/classes d05fc1c1cc14
 OP GET /api/qa/cases bb730e8fbf73
 OP GET /api/qa/cases/{case_id} 9bdab5836e89
 OP GET /api/qa/cases/{case_id}/journal d03323a3ee23
@@ -623,6 +624,7 @@ OP POST /api/owner-policy/terms/{term_id}/loosen a97524d5ed92
 OP POST /api/owner-policy/terms/{term_id}/tighten c79d9a805a95
 OP POST /api/projections 58c43352cca6
 OP POST /api/projections/{projection_id}/rotate 3a12d90d65bb
+OP POST /api/qa/autonomy/promote 327f174fe583
 OP POST /api/qa/circuit-breaker/reset 570b282a22db
 OP POST /api/qa/dev/synthetic-findings 7c3867151090
 OP POST /api/qa/force-patrol e061d785d64e
@@ -1058,6 +1060,7 @@ ROUTE APIRoute GET '/api/permissions' name=get_permissions_matrix op=get_permiss
 ROUTE APIRoute GET '/api/preferences' name=get_preferences op=get_preferences_api_preferences_get tags=preferences schema=True
 ROUTE APIRoute GET '/api/projections' name=list_projections op=list_projections_api_projections_get tags=projections schema=True
 ROUTE APIRoute GET '/api/projections/{projection_id}/glance' name=get_glance op=get_glance_api_projections__projection_id__glance_get tags=projections schema=True
+ROUTE APIRoute GET '/api/qa/autonomy/classes' name=get_qa_autonomy_classes op=get_qa_autonomy_classes_api_qa_autonomy_classes_get tags=qa schema=True
 ROUTE APIRoute GET '/api/qa/cases' name=list_cases op=list_cases_api_qa_cases_get tags=qa schema=True
 ROUTE APIRoute GET '/api/qa/cases/{case_id}' name=get_case op=get_case_api_qa_cases__case_id__get tags=qa schema=True
 ROUTE APIRoute GET '/api/qa/cases/{case_id}/journal' name=get_case_journal op=get_case_journal_api_qa_cases__case_id__journal_get tags=qa schema=True
@@ -1350,6 +1353,7 @@ ROUTE APIRoute POST '/api/owner-policy/terms/{term_id}/loosen' name=loosen_owner
 ROUTE APIRoute POST '/api/owner-policy/terms/{term_id}/tighten' name=tighten_owner_policy_term op=tighten_owner_policy_term_api_owner_policy_terms__term_id__tighten_post tags=owner-policy schema=True
 ROUTE APIRoute POST '/api/projections' name=mint_projection op=mint_projection_api_projections_post tags=projections schema=True
 ROUTE APIRoute POST '/api/projections/{projection_id}/rotate' name=rotate_projection op=rotate_projection_api_projections__projection_id__rotate_post tags=projections schema=True
+ROUTE APIRoute POST '/api/qa/autonomy/promote' name=promote_qa_autonomy_class op=promote_qa_autonomy_class_api_qa_autonomy_promote_post tags=qa schema=True
 ROUTE APIRoute POST '/api/qa/circuit-breaker/reset' name=reset_circuit_breaker op=reset_circuit_breaker_api_qa_circuit_breaker_reset_post tags=qa schema=True
 ROUTE APIRoute POST '/api/qa/dev/synthetic-findings' name=create_synthetic_finding op=create_synthetic_finding_api_qa_dev_synthetic_findings_post tags=qa schema=True
 ROUTE APIRoute POST '/api/qa/force-patrol' name=force_patrol op=force_patrol_api_qa_force_patrol_post tags=qa schema=True
@@ -1649,6 +1653,8 @@ SCHEMA ApiResponse_ProviderConfig_ 66befccd4e00
 SCHEMA ApiResponse_PublicMcpControl_ 4af904ea5ed5
 SCHEMA ApiResponse_PublicMcpControls_ 867c50184737
 SCHEMA ApiResponse_PublicMcpSummary_ d1f9d23801c4
+SCHEMA ApiResponse_QaAutonomyPromoteResponse_ 98994cd7f54f
+SCHEMA ApiResponse_QaAutonomySummary_ 9aa6a3c4c7bc
 SCHEMA ApiResponse_QaCaseDossier_ b5096100962b
 SCHEMA ApiResponse_QaDismissal_ fac40485167b
 SCHEMA ApiResponse_QaFindingRecord_ dc4b99284e9b
@@ -2495,6 +2501,10 @@ SCHEMA PytestRunReceipt 7d9fb8694000
 SCHEMA QaActiveBreakdown d40c17eb9585
 SCHEMA QaActiveDismissal 3ff14391ba8c
 SCHEMA QaAllTimeStats 8289d813f2fd
+SCHEMA QaAutonomyClassSummary a12776a2edb7
+SCHEMA QaAutonomyPromoteRequest 12d94bcbc9d2
+SCHEMA QaAutonomyPromoteResponse e590dcebb2ad
+SCHEMA QaAutonomySummary f461f0d6b7ca
 SCHEMA QaCaseDossier daa5df2fa4e5
 SCHEMA QaCaseSummary 0ea7d983c5d7
 SCHEMA QaCircuitBreaker f37bdf9d847f
@@ -2522,7 +2532,7 @@ SCHEMA QaRepoConfigUpdate 200637e918ed
 SCHEMA QaRepoSyncResponse 926bbbab295c
 SCHEMA QaSourceBreakdown ec54c124482b
 SCHEMA QaStats24h 5c8a9f790694
-SCHEMA QaSummary 996d0e7a8d97
+SCHEMA QaSummary 8ac3b1bc9da1
 SCHEMA QaTrends d7f92c83ca00
 SCHEMA QaTrendsDay fc8506ba0cc5
 SCHEMA QueueEntry 3c18fee920db

@@ -373,6 +373,30 @@ _BOUNDARIES: dict[str, RelationGrant] = {
     "owner_modes": RelationGrant(_NONE, reason=_PERCEPTION_OWNER),
     "perception_conditions": RelationGrant(_NONE, reason=_PERCEPTION_OWNER),
     "perception_suppressions": RelationGrant(_NONE, reason=_PERCEPTION_OWNER),
+    "qa_autonomy_classes": RelationGrant(
+        _NONE,
+        {"butler_qa_rw": frozenset({"SELECT", "INSERT", "UPDATE"})},
+        reason=(
+            "core_399: QA per-failure-class trust ladder; butler_qa_rw and owner only, "
+            "re-converged on init-db replay"
+        ),
+    ),
+    "qa_autonomy_events": RelationGrant(
+        _NONE,
+        {"butler_qa_rw": frozenset({"SELECT", "INSERT"})},
+        reason=(
+            "core_399: QA autonomy immutable event ledger; butler_qa_rw appends only, "
+            "re-converged on init-db replay"
+        ),
+    ),
+    "qa_autonomy_suggestions": RelationGrant(
+        _NONE,
+        {"butler_qa_rw": frozenset({"SELECT", "INSERT", "UPDATE"})},
+        reason=(
+            "core_399: QA autonomy promotion suggestions; butler_qa_rw and owner only, "
+            "re-converged on init-db replay"
+        ),
+    ),
     "situation_slots": RelationGrant(_NONE, reason=_PERCEPTION_OWNER),
     "timeline": RelationGrant(_NONE, reason=_PERCEPTION_OWNER),
     "runtime_attention_condition_control": RelationGrant(_NONE, reason=_OWNER_ONLY),

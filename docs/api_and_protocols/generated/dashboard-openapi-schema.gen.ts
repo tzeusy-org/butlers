@@ -10976,6 +10976,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/qa/autonomy/classes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Qa Autonomy Classes
+         * @description Return per-failure-class trust-ladder state, effective rungs, and causes.
+         */
+        get: operations["get_qa_autonomy_classes_api_qa_autonomy_classes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/qa/autonomy/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote Qa Autonomy Class
+         * @description Promote a failure class to a higher rung after D13 owner step-up verification.
+         */
+        post: operations["promote_qa_autonomy_class_api_qa_autonomy_promote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/qa/cases": {
         parameters: {
             query?: never;
@@ -18838,6 +18878,16 @@ export interface components {
         /** ApiResponse[PublicMcpSummary] */
         ApiResponse_PublicMcpSummary_: {
             data: components["schemas"]["PublicMcpSummary"];
+            meta?: components["schemas"]["ApiMeta"];
+        };
+        /** ApiResponse[QaAutonomyPromoteResponse] */
+        ApiResponse_QaAutonomyPromoteResponse_: {
+            data: components["schemas"]["QaAutonomyPromoteResponse"];
+            meta?: components["schemas"]["ApiMeta"];
+        };
+        /** ApiResponse[QaAutonomySummary] */
+        ApiResponse_QaAutonomySummary_: {
+            data: components["schemas"]["QaAutonomySummary"];
             meta?: components["schemas"]["ApiMeta"];
         };
         /** ApiResponse[QaCaseDossier] */
@@ -35941,6 +35991,134 @@ export interface components {
             total_patrols: number;
         };
         /**
+         * QaAutonomyClassSummary
+         * @description Per-failure-class autonomy rung, effective rung, and limiting cause.
+         */
+        QaAutonomyClassSummary: {
+            /** Breaker Cause */
+            breaker_cause?: string | null;
+            /**
+             * Breaker Open
+             * @default false
+             */
+            breaker_open?: boolean;
+            /** Call Site Package */
+            call_site_package: string;
+            /** Cause */
+            cause?: string | null;
+            /** Class Key */
+            class_key: string;
+            /** Current Rung */
+            current_rung: number;
+            /** Current Rung Label */
+            current_rung_label: string;
+            /** Effective Rung */
+            effective_rung: number;
+            /** Effective Rung Label */
+            effective_rung_label: string;
+            /** Evidence Digest */
+            evidence_digest?: string | null;
+            /** Exception Type */
+            exception_type: string;
+            /**
+             * Execution Failure Streak
+             * @default 0
+             */
+            execution_failure_streak?: number;
+            /** Last Demoted At */
+            last_demoted_at?: string | null;
+            /** Last Demotion Cause */
+            last_demotion_cause?: string | null;
+            /** Last Revert Sha */
+            last_revert_sha?: string | null;
+            /** Max Rung */
+            max_rung: number;
+            /** Pending Suggestion To Rung */
+            pending_suggestion_to_rung?: number | null;
+            /** Source Type */
+            source_type: string;
+            /** Target Rung */
+            target_rung: number;
+            /** Version */
+            version: number;
+        };
+        /**
+         * QaAutonomyPromoteRequest
+         * @description Owner-confirmed D13 step-up promotion request for a failure class.
+         */
+        QaAutonomyPromoteRequest: {
+            /** Class Key */
+            class_key: string;
+            /** Expected Version */
+            expected_version: number;
+            /**
+             * Step Up Nonce
+             * @description D13 owner step-up nonce bound to (class_key, to_rung, expected_version). May also be supplied via the X-Dashboard-Step-Up request header.
+             */
+            step_up_nonce?: string | null;
+            /** To Rung */
+            to_rung: number;
+        };
+        /**
+         * QaAutonomyPromoteResponse
+         * @description Outcome of a D13 step-up promotion (or idempotent nonce replay).
+         */
+        QaAutonomyPromoteResponse: {
+            /** Class Key */
+            class_key: string;
+            /** Current Rung */
+            current_rung: number;
+            /** Evidence Digest */
+            evidence_digest?: string | null;
+            /** Previous Rung */
+            previous_rung: number;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed?: boolean;
+            /** Version */
+            version: number;
+        };
+        /**
+         * QaAutonomySummary
+         * @description Aggregate per-failure-class trust-ladder summary for the QA dashboard.
+         *
+         *     ``status`` is NEVER ``"healthy"`` when ``capability_rung < target_rung``,
+         *     ``fleet_capped`` is true, or any class has ``effective_rung < target_rung``
+         *     or an open execution breaker.
+         */
+        QaAutonomySummary: {
+            /** Capability Rung */
+            capability_rung: number;
+            /** Capability Rung Label */
+            capability_rung_label: string;
+            /** Cause */
+            cause?: string | null;
+            /** Classes */
+            classes?: components["schemas"]["QaAutonomyClassSummary"][];
+            /**
+             * Fleet Cap Rung
+             * @default 6
+             */
+            fleet_cap_rung?: number;
+            /**
+             * Fleet Capped
+             * @default false
+             */
+            fleet_capped?: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "healthy" | "capped" | "degraded" | "unknown";
+            /**
+             * Target Rung
+             * @default 3
+             */
+            target_rung?: number;
+        };
+        /**
          * QaCaseDossier
          * @description Full case payload for the QA dossier renderer.
          */
@@ -36866,6 +37044,8 @@ export interface components {
             active_breakdown: components["schemas"]["QaActiveBreakdown"];
             /** Active Sources */
             active_sources?: string[];
+            /** @description Per-failure-class trust-ladder summary showing capability rung, fleet cap, per-class rungs, and limiting cause. Never reports 'healthy' while any effective rung is below target. */
+            autonomy?: components["schemas"]["QaAutonomySummary"] | null;
             circuit_breaker?: components["schemas"]["QaCircuitBreaker"];
             /** @description GH token and credential availability for QA investigations. */
             credentials_status?: components["schemas"]["QaCredentialsStatus"];
@@ -58989,6 +59169,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiResponse_MintedProjection_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_qa_autonomy_classes_api_qa_autonomy_classes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_QaAutonomySummary_"];
+                };
+            };
+        };
+    };
+    promote_qa_autonomy_class_api_qa_autonomy_promote_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QaAutonomyPromoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse_QaAutonomyPromoteResponse_"];
                 };
             };
             /** @description Validation Error */

@@ -84,6 +84,19 @@ from butlers.core.healing.fingerprint import compute_fingerprint_from_report
 from butlers.core.logging import redact_text
 from butlers.core.model_routing import get_breaker_states
 from butlers.core.qa import publisher_wiring
+from butlers.core.qa.autonomy import (
+    DEFAULT_TARGET_RUNG,
+    FLEET_DEMOTION_CLASS_THRESHOLD,
+    FLEET_DEMOTION_WINDOW_DAYS,
+    AutonomyRung,
+    StepUpNonceVerifier,
+    StepUpVerificationError,
+    compute_effective_rung,
+    count_recent_demoted_classes,
+    list_autonomy_classes,
+    list_pending_suggestions,
+    promote_class,
+)
 from butlers.core.qa.breaker_state import EXTRA_ROWS_FOR_BACKOFF, derive_breaker_state
 from butlers.core.qa.github_pr import GithubPrClient, get_pr_client, parse_pr_url
 from butlers.core.qa.handoff import HandoffState, list_handoffs
@@ -796,6 +809,75 @@ class QaHandoffFunnel(BaseModel):
     expired: int = 0
 
 
+class QaAutonomyClassSummary(BaseModel):
+    """Per-failure-class autonomy rung, effective rung, and limiting cause."""
+
+    class_key: str
+    source_type: str
+    exception_type: str
+    call_site_package: str
+    current_rung: int
+    current_rung_label: str
+    effective_rung: int
+    effective_rung_label: str
+    max_rung: int
+    target_rung: int
+    version: int
+    breaker_open: bool = False
+    breaker_cause: str | None = None
+    execution_failure_streak: int = 0
+    last_demoted_at: datetime | None = None
+    last_demotion_cause: str | None = None
+    last_revert_sha: str | None = None
+    evidence_digest: str | None = None
+    cause: str | None = None
+    pending_suggestion_to_rung: int | None = None
+
+
+class QaAutonomySummary(BaseModel):
+    """Aggregate per-failure-class trust-ladder summary for the QA dashboard.
+
+    ``status`` is NEVER ``"healthy"`` when ``capability_rung < target_rung``,
+    ``fleet_capped`` is true, or any class has ``effective_rung < target_rung``
+    or an open execution breaker.
+    """
+
+    status: Literal["healthy", "capped", "degraded", "unknown"]
+    cause: str | None = None
+    capability_rung: int
+    capability_rung_label: str
+    target_rung: int = int(DEFAULT_TARGET_RUNG)
+    fleet_capped: bool = False
+    fleet_cap_rung: int = int(AutonomyRung.L6)
+    classes: list[QaAutonomyClassSummary] = Field(default_factory=list)
+
+
+class QaAutonomyPromoteRequest(BaseModel):
+    """Owner-confirmed D13 step-up promotion request for a failure class."""
+
+    class_key: str = Field(..., min_length=1)
+    to_rung: int = Field(..., ge=1, le=6)
+    expected_version: int = Field(..., ge=1)
+    step_up_nonce: str | None = Field(
+        default=None,
+        description=(
+            "D13 owner step-up nonce bound to (class_key, to_rung, expected_version). "
+            "May also be supplied via the X-Dashboard-Step-Up request header."
+        ),
+    )
+
+
+class QaAutonomyPromoteResponse(BaseModel):
+    """Outcome of a D13 step-up promotion (or idempotent nonce replay)."""
+
+    class_key: str
+    previous_rung: int
+    current_rung: int
+    version: int
+    replayed: bool = False
+    evidence_digest: str | None = None
+
+
 class QaSummary(BaseModel):
     """QA staffer status summary for the dashboard."""
 
@@ -830,6 +912,14 @@ class QaSummary(BaseModel):
         description=(
             "Durable QA-to-fleet handoff funnel counts from public.qa_handoffs, exposing "
             "'unknown' for tracker-held stages between offered and merged_seen."
+        ),
+    )
+    autonomy: QaAutonomySummary | None = Field(
+        default=None,
+        description=(
+            "Per-failure-class trust-ladder summary showing capability rung, fleet cap, "
+            "per-class rungs, and limiting cause. Never reports 'healthy' while any "
+            "effective rung is below target."
         ),
     )
     last_pr_opened_at: datetime | None = Field(
@@ -1918,6 +2008,111 @@ async def _fetch_funnel_snapshot(
     )
 
 
+def _get_autonomy_step_up_verifier() -> StepUpNonceVerifier | None:
+    """DI hook for D13 step-up nonce verification (defaults to live dashboard_stepup store)."""
+    return None
+
+
+async def _fetch_autonomy_summary(
+    pool: asyncpg.Pool,
+    *,
+    publication_active: bool,
+    target_rung: AutonomyRung = DEFAULT_TARGET_RUNG,
+) -> QaAutonomySummary | None:
+    """Build the per-failure-class trust-ladder summary from ``public.qa_autonomy_*``."""
+    try:
+        classes = await list_autonomy_classes(pool)
+        recent_demotions = await count_recent_demoted_classes(
+            pool, window_days=FLEET_DEMOTION_WINDOW_DAYS
+        )
+        pending_suggestions = await list_pending_suggestions(pool)
+    except asyncpg.UndefinedTableError:
+        return None
+    except asyncpg.PostgresError:
+        logger.warning("QA autonomy summary query failed (non-fatal)", exc_info=True)
+        return None
+    except Exception:
+        return None
+
+    pending_by_class: dict[str, int] = {}
+    for suggestion in pending_suggestions:
+        if suggestion.class_key not in pending_by_class:
+            pending_by_class[suggestion.class_key] = int(suggestion.to_rung)
+
+    capability_rung = AutonomyRung.L3 if publication_active else AutonomyRung.L2
+    fleet_capped = recent_demotions >= FLEET_DEMOTION_CLASS_THRESHOLD
+    fleet_cap_rung = AutonomyRung.L2 if fleet_capped else AutonomyRung.L6
+
+    class_items: list[QaAutonomyClassSummary] = []
+    breaker_cause: str | None = None
+    below_target_cause: str | None = None
+
+    for record in classes:
+        decision = compute_effective_rung(
+            record,
+            capability_rung=capability_rung,
+            fleet_demoted_classes=recent_demotions,
+            target_rung=target_rung,
+        )
+        if decision.breaker_open and breaker_cause is None:
+            breaker_cause = decision.cause or "class_breaker_open"
+        if decision.effective_rung < target_rung and below_target_cause is None:
+            below_target_cause = decision.cause or "class_rung_below_target"
+        class_items.append(
+            QaAutonomyClassSummary(
+                class_key=record.class_key,
+                source_type=record.source_type,
+                exception_type=record.exception_type,
+                call_site_package=record.call_site_package,
+                current_rung=int(record.current_rung),
+                current_rung_label=record.current_rung.label,
+                effective_rung=int(decision.effective_rung),
+                effective_rung_label=decision.effective_rung.label,
+                max_rung=int(record.max_rung),
+                target_rung=int(target_rung),
+                version=record.version,
+                breaker_open=record.breaker_open,
+                breaker_cause=record.breaker_cause,
+                execution_failure_streak=record.execution_failure_streak,
+                last_demoted_at=record.last_demoted_at,
+                last_demotion_cause=record.last_demotion_cause,
+                last_revert_sha=record.last_revert_sha,
+                evidence_digest=record.evidence_digest,
+                cause=decision.cause,
+                pending_suggestion_to_rung=pending_by_class.get(record.class_key),
+            )
+        )
+
+    status: Literal["healthy", "capped", "degraded", "unknown"]
+    cause: str | None
+    if breaker_cause is not None:
+        status = "degraded"
+        cause = breaker_cause
+    elif fleet_capped:
+        status = "capped"
+        cause = "fleet_demotion_cap"
+    elif capability_rung < target_rung:
+        status = "capped"
+        cause = "publisher_unavailable"
+    elif below_target_cause is not None:
+        status = "degraded"
+        cause = below_target_cause
+    else:
+        status = "healthy"
+        cause = None
+
+    return QaAutonomySummary(
+        status=status,
+        cause=cause,
+        capability_rung=int(capability_rung),
+        capability_rung_label=capability_rung.label,
+        target_rung=int(target_rung),
+        fleet_capped=fleet_capped,
+        fleet_cap_rung=int(fleet_cap_rung),
+        classes=class_items,
+    )
+
+
 async def _fetch_handoff_funnel(pool: asyncpg.Pool) -> QaHandoffFunnel | None:
     """Aggregate durable handoff funnel counts from ``public.qa_handoffs``."""
     try:
@@ -2476,6 +2671,12 @@ async def get_qa_summary(
     )
     funnel = await _fetch_funnel_snapshot(pool, since)
     handoff_funnel = await _fetch_handoff_funnel(pool)
+    autonomy = await _fetch_autonomy_summary(
+        pool,
+        publication_active=(publication.state == "active"),
+    )
+    if autonomy is not None and autonomy.status != "healthy" and staffer_status == "healthy":
+        staffer_status = "degraded"
 
     # Runtime-CLI credential health — the watcher-death signal (bu-hmdqz.9).
     # staffer_status only ever looks at patrol-run status and the healing
@@ -2494,6 +2695,7 @@ async def get_qa_summary(
         publication=publication,
         funnel=funnel,
         handoff_funnel=handoff_funnel,
+        autonomy=autonomy,
         last_pr_opened_at=last_pr_opened_at,
         last_pr_merged_at=last_pr_merged_at,
         last_pr_merged_number=last_pr_merged_number,
@@ -4718,4 +4920,71 @@ async def get_qa_handoffs(
         next_cursor=next_cursor,
         limit=limit,
         pending_beyond_cap=pending_beyond_cap,
+    )
+
+
+# ---------------------------------------------------------------------------
+# GET /api/qa/autonomy/classes & POST /api/qa/autonomy/promote (bu-ejow5p.15)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/autonomy/classes", response_model=ApiResponse[QaAutonomySummary])
+async def get_qa_autonomy_classes(*, db: Db) -> ApiResponse[QaAutonomySummary]:
+    """Return per-failure-class trust-ladder state, effective rungs, and causes."""
+    pool = _shared_pool(db)
+    publication = await _build_publication_status(pool, held_proposals=0, held_oldest_at=None)
+    autonomy = await _fetch_autonomy_summary(
+        pool,
+        publication_active=(publication.state == "active"),
+    )
+    if autonomy is None:
+        capability_rung = AutonomyRung.L3 if publication.state == "active" else AutonomyRung.L2
+        autonomy = QaAutonomySummary(
+            status="unknown",
+            cause="autonomy_store_unavailable",
+            capability_rung=int(capability_rung),
+            capability_rung_label=capability_rung.label,
+            target_rung=int(DEFAULT_TARGET_RUNG),
+            fleet_capped=False,
+            fleet_cap_rung=int(AutonomyRung.L6),
+            classes=[],
+        )
+    return ApiResponse(data=autonomy)
+
+
+@router.post("/autonomy/promote", response_model=ApiResponse[QaAutonomyPromoteResponse])
+async def promote_qa_autonomy_class(
+    body: QaAutonomyPromoteRequest,
+    *,
+    db: Db,
+    step_up_verifier: StepUpNonceVerifier | None = Depends(_get_autonomy_step_up_verifier),
+) -> ApiResponse[QaAutonomyPromoteResponse]:
+    """Promote a failure class to a higher rung after D13 owner step-up verification."""
+    pool = _shared_pool(db)
+    try:
+        outcome = await promote_class(
+            pool,
+            class_key=body.class_key,
+            to_rung=AutonomyRung(body.to_rung),
+            expected_version=body.expected_version,
+            step_up_nonce=body.step_up_nonce,
+            step_up_verifier=step_up_verifier,
+        )
+    except StepUpVerificationError as exc:
+        if exc.code in {"step_up_required", "step_up_invalid", "step_up_nonce_reused"}:
+            raise HTTPException(status_code=403, detail={"error": exc.code}) from exc
+        if exc.code == "version_conflict":
+            raise HTTPException(status_code=409, detail={"error": exc.code}) from exc
+        if exc.code == "unknown_class":
+            raise HTTPException(status_code=404, detail={"error": exc.code}) from exc
+        raise HTTPException(status_code=400, detail={"error": exc.code}) from exc
+    return ApiResponse(
+        data=QaAutonomyPromoteResponse(
+            class_key=outcome.class_key,
+            previous_rung=int(outcome.previous_rung),
+            current_rung=int(outcome.current_rung),
+            version=outcome.version,
+            replayed=outcome.replayed,
+            evidence_digest=outcome.evidence_digest,
+        )
     )

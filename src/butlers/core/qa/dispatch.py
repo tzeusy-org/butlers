@@ -99,6 +99,13 @@ from butlers.core.healing.worktree import (
 from butlers.core.infra_conditions import get_active_condition
 from butlers.core.metrics import ButlerMetrics
 from butlers.core.model_routing import Complexity, resolve_model_with_effective_tier
+from butlers.core.qa.autonomy import (
+    AutonomyRung,
+    build_failure_class_key,
+    demote_class,
+    ensure_autonomy_class,
+    evaluate_class_admission,
+)
 from butlers.core.qa.breaker_state import EXTRA_ROWS_FOR_BACKOFF, derive_breaker_state
 from butlers.core.qa.diff import parse_unified_diff
 from butlers.core.qa.evidence_bundle import (
@@ -431,6 +438,10 @@ class QaDispatchConfig:
     """Optional Python interpreter path for the verifier (defaults to prebuilt venv)."""
     verify_ephemeral_pg_dsn: str | None = None
     """Optional loopback-only ephemeral scratch Postgres DSN for DB-backed reproducers."""
+    use_autonomy_ladder: bool = False
+    """Enable per-failure-class trust-ladder admission and per-class execution breakers
+    (bu-ejow5p.15).  ``False`` (default / rollback flag) preserves legacy global-breaker
+    semantics while retaining durable ``qa_autonomy_classes`` rows."""
 
 
 # ---------------------------------------------------------------------------
@@ -2531,6 +2542,49 @@ async def check_open_pr_statuses(
                     error_detail="pr_closed_without_merge",
                 )
                 await _sync_pr_link(pool, fingerprint, pr_url, "closed")
+                if config is not None and config.use_autonomy_ladder:
+                    try:
+                        finding_meta = await pool.fetchrow(
+                            """
+                            SELECT source_type, exception_type, call_site
+                            FROM public.qa_findings
+                            WHERE healing_attempt_id = $1
+                            ORDER BY created_at DESC
+                            LIMIT 1
+                            """,
+                            attempt_id,
+                        )
+                        if finding_meta is None:
+                            finding_meta = await pool.fetchrow(
+                                """
+                                SELECT 'qa_attempt' AS source_type, exception_type, call_site
+                                FROM public.healing_attempts
+                                WHERE id = $1
+                                """,
+                                attempt_id,
+                            )
+                        if finding_meta is not None:
+                            class_key = build_failure_class_key(
+                                finding_meta["source_type"],
+                                finding_meta["exception_type"],
+                                finding_meta["call_site"],
+                            )
+                            await ensure_autonomy_class(pool, class_key)
+                            await demote_class(
+                                pool,
+                                class_key.canonical_key,
+                                cause="pr_closed_without_merge",
+                                event_type="owner_rejected",
+                                idempotency_key=f"pr_closed:{attempt_id}",
+                                pr_number=pr_number,
+                                attempt_id=attempt_id,
+                            )
+                    except Exception as _demote_exc:
+                        logger.warning(
+                            "check_open_pr_statuses: autonomy demotion failed for attempt=%s: %s",
+                            attempt_id,
+                            _demote_exc,
+                        )
                 counts["closed"] += 1
                 logger.info(
                     "QA PR closed without merge: attempt=%s pr_number=%s",
@@ -4053,28 +4107,77 @@ async def dispatch_novel_findings(
     held: list[TriagedFinding] = []
 
     for index, triaged in enumerate(novel_findings):
-        # An open breaker is a property of the patrol, not of each finding, and it outranks the
-        # per-finding gates. Read it before every launch, so one that trips mid-patrol holds
-        # the rest as one decision instead of dropping them. Once the cap has been reached
-        # nothing more launches, so the remainder stays a cap hold.
         probing = False
-        halt_state = (
-            await _breaker_halt_state(pool, config.circuit_breaker_threshold)
-            if cap_skipped == 0 and config.circuit_breaker_threshold > 0
-            else None
-        )
-        if halt_state is not None:
-            # Open. Once its backoff has elapsed this finding may go through as the one probe;
-            # otherwise the rest of the patrol is held. An unreadable breaker never probes.
-            blocker = "unreadable" if halt_state == "unreadable" else None
-            if blocker is None:
-                blocker = await _breaker_probe_blocker(pool, config)
-            if blocker is not None:
-                results.extend(
-                    await _halt_batch(pool, novel_findings[index:], config, metrics, why=blocker)
+        if config.use_autonomy_ladder:
+            # Per-failure-class trust-ladder admission (bu-ejow5p.15): one open class
+            # execution breaker holds only that class while unrelated classes continue.
+            try:
+                class_key = build_failure_class_key(
+                    triaged.finding.source_type,
+                    triaged.finding.exception_type,
+                    triaged.finding.call_site,
                 )
-                break
-            probing = True
+                decision = await evaluate_class_admission(
+                    pool,
+                    class_key,
+                    publisher_available=(config.publisher is not None),
+                )
+            except Exception as ladder_exc:
+                logger.warning(
+                    "QA dispatch: autonomy ladder unreadable for fingerprint=%s, holding: %s",
+                    triaged.finding.fingerprint[:12],
+                    ladder_exc,
+                )
+                results.append(
+                    QaDispatchResult(
+                        accepted=False,
+                        fingerprint=triaged.finding.fingerprint,
+                        reason="autonomy_ladder_unreadable",
+                        gate="circuit_breaker",
+                    )
+                )
+                continue
+            if decision.breaker_open:
+                results.append(
+                    QaDispatchResult(
+                        accepted=False,
+                        fingerprint=triaged.finding.fingerprint,
+                        reason="class_circuit_breaker_tripped",
+                        gate="circuit_breaker",
+                    )
+                )
+                continue
+            if decision.effective_rung == AutonomyRung.L0:
+                results.append(
+                    QaDispatchResult(
+                        accepted=False,
+                        fingerprint=triaged.finding.fingerprint,
+                        reason="class_observe_only",
+                        gate="circuit_breaker",
+                    )
+                )
+                continue
+        else:
+            # Legacy global breaker (also the rollback path when use_autonomy_ladder=False).
+            halt_state = (
+                await _breaker_halt_state(pool, config.circuit_breaker_threshold)
+                if cap_skipped == 0 and config.circuit_breaker_threshold > 0
+                else None
+            )
+            if halt_state is not None:
+                # Open. Once its backoff has elapsed this finding may go through as the one probe;
+                # otherwise the rest of the patrol is held. An unreadable breaker never probes.
+                blocker = "unreadable" if halt_state == "unreadable" else None
+                if blocker is None:
+                    blocker = await _breaker_probe_blocker(pool, config)
+                if blocker is not None:
+                    results.extend(
+                        await _halt_batch(
+                            pool, novel_findings[index:], config, metrics, why=blocker
+                        )
+                    )
+                    break
+                probing = True
 
         # Once the cap is reached, stop calling dispatch for the remaining findings.
         # Continuing would insert a claim row per finding before rejecting it, and those
