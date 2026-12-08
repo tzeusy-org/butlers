@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from butlers.modules.approvals.execution_context import get_approval_execution_context
@@ -45,7 +45,8 @@ UNDO_DECLINED_TEXT = {
 }
 
 _RECEIPT_SQL = (
-    "SELECT id, action_status, action_payload, action_result FROM calendar_action_log "
+    "SELECT id, action_status, action_payload, action_result, "
+    "COALESCE(applied_at, created_at) AS adopted_at FROM calendar_action_log "
     "WHERE id = $1 AND action_type = 'owner_edit_adopted'"
 )
 
@@ -88,6 +89,13 @@ async def undo_owner_edit(module: CalendarModule, butler_name: str, *, receipt_i
     if receipt["action_status"] != "applied":
         return {"status": "refused", "reason": "not_adopted", "receipt_id": receipt_id}
 
+    if _object(receipt["action_result"]).get("undone"):
+        return {"status": "already_undone", "receipt_id": receipt_id}
+    adopted_at = receipt["adopted_at"]
+    if adopted_at is not None and datetime.now(UTC) - adopted_at > owner_edit.UNDO_CARD_TTL:
+        # A hard bound: no card is parked, re-parked or run past the window.
+        return {"status": "undo_window_closed", "receipt_id": receipt_id}
+
     approval = get_approval_execution_context(
         tool_name=owner_edit.UNDO_TOOL, tool_args={"receipt_id": str(receipt_id)}
     )
@@ -99,9 +107,6 @@ async def undo_owner_edit(module: CalendarModule, butler_name: str, *, receipt_i
         return {"status": "pending", "action_id": str(action_id), "receipt_id": receipt_id}
 
     payload = _object(receipt["action_payload"])
-    result = _object(receipt["action_result"])
-    if result.get("undone"):
-        return {"status": "already_undone", "receipt_id": receipt_id}
     pre, post = _object(payload.get("pre_state")), _object(payload.get("post_state"))
     try:
         reminder_id = uuid.UUID(str(payload["subject_id"]))

@@ -1519,3 +1519,60 @@ async def test_a_reminder_move_is_caught_with_a_fingerprint_but_no_stored_view(
 
     assert provider.events[event_id].start_at == starts_at
     assert await _receipt_statuses(db_pool) == ["applied"]
+
+
+async def test_an_undone_receipt_parks_no_new_card_and_a_late_one_is_closed(
+    approvals_pool, monkeypatch
+):
+    from butlers.modules.calendar.owner_edit_undo import undo_owner_edit
+
+    _p, mod, _r, _e, _s, _m, receipt = await _adopted(approvals_pool, monkeypatch)
+    assert (await _approved_undo(mod, receipt["id"]))["status"] == "undone"
+    cards = "SELECT count(*) FROM pending_actions WHERE tool_name = 'calendar_undo_owner_edit'"
+    before = await approvals_pool.fetchval(cards)
+
+    again = await undo_owner_edit(mod, "finance", receipt_id=str(receipt["id"]))
+
+    assert again["status"] == "already_undone"
+    assert await approvals_pool.fetchval(cards) == before, "no card re-parked for an undone receipt"
+
+
+async def test_a_receipt_older_than_the_undo_window_parks_nothing_and_runs_nothing(
+    approvals_pool, monkeypatch
+):
+    from butlers.modules.calendar.owner_edit_undo import undo_owner_edit
+
+    _p, mod, reminder_id, _e, _s, moved, receipt = await _adopted(approvals_pool, monkeypatch)
+    await approvals_pool.execute(
+        "UPDATE calendar_action_log SET applied_at = now() - interval '8 days' WHERE id = $1",
+        receipt["id"],
+    )
+    await approvals_pool.execute("DELETE FROM pending_actions")
+
+    parked = await undo_owner_edit(mod, "finance", receipt_id=str(receipt["id"]))
+    approved = await _approved_undo(mod, receipt["id"])
+
+    assert parked["status"] == approved["status"] == "undo_window_closed"
+    assert await approvals_pool.fetchval("SELECT count(*) FROM pending_actions") == 0
+    assert (
+        await approvals_pool.fetchval(
+            "SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id
+        )
+        == moved
+    )
+
+
+async def test_without_an_approvals_queue_a_sole_writer_drag_is_reverted_with_a_receipt(
+    db_pool, monkeypatch
+):
+    await _broker_ok(monkeypatch)
+    await _butlers_source(db_pool)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, starts_at, _moved = await _drag(db_pool, provider)
+    assert not await db_pool.fetchval("SELECT to_regclass('pending_actions') IS NOT NULL")
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert await _kinds(db_pool) == [("mirror_revert", "applied")]
+    assert provider.events[event_id].start_at == starts_at
