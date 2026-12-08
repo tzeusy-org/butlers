@@ -117,6 +117,17 @@ def _validate_ephemeral_pg(pg: EphemeralPostgresSidecar) -> None:
 
 def _build_ephemeral_pg_sidecar(pg: EphemeralPostgresSidecar) -> dict[str, Any]:
     _validate_ephemeral_pg(pg)
+    pg_isready_cmd = [
+        "pg_isready",
+        "-h",
+        "127.0.0.1",
+        "-p",
+        str(pg.port),
+        "-U",
+        EPHEMERAL_PG_DEFAULT_USER,
+        "-d",
+        EPHEMERAL_PG_DEFAULT_DB,
+    ]
     return {
         "name": EPHEMERAL_PG_CONTAINER_NAME,
         "image": pg.image,
@@ -141,20 +152,15 @@ def _build_ephemeral_pg_sidecar(pg: EphemeralPostgresSidecar) -> dict[str, Any]:
             {"name": "POSTGRES_DB", "value": EPHEMERAL_PG_DEFAULT_DB},
             {"name": "PGDATA", "value": "/var/lib/postgresql/data/pgdata"},
         ],
+        # KEP-753 native sidecars gate main-container startup on startupProbe (not readinessProbe).
+        "startupProbe": {
+            "exec": {"command": list(pg_isready_cmd)},
+            "periodSeconds": 1,
+            "timeoutSeconds": 2,
+            "failureThreshold": 30,
+        },
         "readinessProbe": {
-            "exec": {
-                "command": [
-                    "pg_isready",
-                    "-h",
-                    "127.0.0.1",
-                    "-p",
-                    str(pg.port),
-                    "-U",
-                    EPHEMERAL_PG_DEFAULT_USER,
-                    "-d",
-                    EPHEMERAL_PG_DEFAULT_DB,
-                ]
-            },
+            "exec": {"command": list(pg_isready_cmd)},
             "periodSeconds": 5,
             "timeoutSeconds": 2,
         },

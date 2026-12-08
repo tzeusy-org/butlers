@@ -137,6 +137,17 @@ def test_ephemeral_postgres_sidecar_attaches_native_sidecar_and_dsn():
     assert sidecar["restartPolicy"] == "Always"
     assert sidecar["image"] == ij.EPHEMERAL_PG_DEFAULT_IMAGE
     assert sidecar["args"][:4] == ["-c", "listen_addresses=127.0.0.1", "-c", f"port={pg.port}"]
+    assert sidecar["startupProbe"]["exec"]["command"][:5] == [
+        "pg_isready",
+        "-h",
+        "127.0.0.1",
+        "-p",
+        str(pg.port),
+    ]
+    assert sidecar["startupProbe"]["failureThreshold"] >= 10
+    assert (
+        sidecar["readinessProbe"]["exec"]["command"] == sidecar["startupProbe"]["exec"]["command"]
+    )
     sc = sidecar["securityContext"]
     assert sc["runAsNonRoot"] is True
     assert sc["runAsUser"] == pg.uid

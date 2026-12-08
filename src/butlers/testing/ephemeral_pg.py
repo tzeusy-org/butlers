@@ -31,9 +31,6 @@ EPHEMERAL_PG_DSN_ENV_VARS: Final[tuple[str, ...]] = (
 )
 
 _LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"127.0.0.1", "localhost", "::1"})
-_FORBIDDEN_QUERY_KEYS: Final[frozenset[str]] = frozenset(
-    {"host", "hostaddr", "service", "passfile"}
-)
 _POSTGRES_PORT: Final[int] = 5432
 
 
@@ -84,17 +81,22 @@ class EphemeralPostgresServer:
 def parse_ephemeral_pg_dsn(raw: str) -> EphemeralPostgresServer:
     """Parse and strictly validate a loopback-only PostgreSQL DSN.
 
-    Raises ``ValueError`` with a credential-free message for non-loopback hosts,
-    unsupported schemes, invalid ports, missing usernames, or libpq host-override
-    query parameters.
+    Raises ``ValueError`` with a credential-free message for control characters,
+    URI fragments (``#``, which libpq parses differently from RFC 3986
+    ``urlsplit``), non-loopback hosts, unsupported schemes, invalid ports,
+    missing usernames, or any query parameter other than ``sslmode=disable``.
     """
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
         raise ValueError("Ephemeral Postgres DSN must not contain control characters")
     cleaned = raw.strip()
     if not cleaned:
         raise ValueError("Ephemeral Postgres DSN must be non-empty printable text")
+    if "#" in cleaned:
+        raise ValueError("Ephemeral Postgres DSN must not contain a URI fragment")
 
     parsed = urlsplit(cleaned)
+    if parsed.fragment:
+        raise ValueError("Ephemeral Postgres DSN must not contain a URI fragment")
     if parsed.scheme.lower() not in {"postgresql", "postgres"}:
         raise ValueError("Ephemeral Postgres DSN must use postgresql:// or postgres://")
 
@@ -114,11 +116,21 @@ def parse_ephemeral_pg_dsn(raw: str) -> EphemeralPostgresServer:
     if not parsed.username:
         raise ValueError("Ephemeral Postgres DSN must include a username")
 
-    for key, _ in parse_qsl(parsed.query, keep_blank_values=True):
-        if key.lower() in _FORBIDDEN_QUERY_KEYS:
-            raise ValueError(f"Ephemeral Postgres DSN forbids query parameter {key!r}")
+    if "?" in cleaned or parsed.query:
+        params = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=False)
+        if not params:
+            raise ValueError("Ephemeral Postgres DSN has an empty or malformed query string")
+        for key, value in params:
+            if key.lower() != "sslmode" or value.lower() != "disable":
+                raise ValueError(
+                    f"Ephemeral Postgres DSN forbids query parameter {key!r} "
+                    "(only sslmode=disable is permitted)"
+                )
 
-    dbname = unquote(parsed.path.lstrip("/")) or "postgres"
+    raw_db = parsed.path.lstrip("/")
+    if "/" in raw_db:
+        raise ValueError("Ephemeral Postgres DSN database path must be a single segment")
+    dbname = unquote(raw_db) or "postgres"
     return EphemeralPostgresServer(
         host=hostname,
         port=port,

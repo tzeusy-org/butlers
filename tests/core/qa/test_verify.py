@@ -848,6 +848,10 @@ def test_resolve_verifier_python_precedence(tmp_path: Path) -> None:
         "postgresql://user:pass@127.0.0.1:5439/postgres?host=prod.db.internal",
         "postgresql://user:pass@127.0.0.1:5439/postgres?hostaddr=10.0.0.5",
         "postgresql://user:pass@127.0.0.1:5439/postgres?service=prod",
+        "postgresql://user:pass@127.0.0.1:5439/postgres?servicefile=/etc/pg_service.conf",
+        "postgresql://user:pass@127.0.0.1:5439/postgres#?host=prod.db.internal&port=5432&dbname=butlers",
+        "postgresql://user:pass@127.0.0.1:5439/postgres?sslmode=disable#&host=prod.db.internal",
+        "postgresql://user:pass@127.0.0.1:5439/postgres\n",
         "http://user:pass@127.0.0.1:5439/postgres",
         "postgresql://127.0.0.1:5439/postgres",
         "postgresql://user:pass@127.0.0.1:99999/postgres",
@@ -857,7 +861,23 @@ def test_build_verifier_env_rejects_non_loopback_ephemeral_dsn_and_strips_ambien
     tmp_path: Path, bad_dsn: str
 ) -> None:
     """Ambient QA_EPHEMERAL_PG_DSN is stripped; explicit DSN must be loopback-only."""
-    from butlers.core.qa.verify import QA_EPHEMERAL_PG_DSN_ENV, build_verifier_env
+    import psycopg2.extensions
+
+    from butlers.core.qa.verify import (
+        QA_EPHEMERAL_PG_DSN_ENV,
+        build_verifier_env,
+        validate_ephemeral_pg_dsn,
+    )
+
+    # Valid loopback DSN is canonically reconstructed and agrees with libpq parse_dsn.
+    canonical = validate_ephemeral_pg_dsn(
+        "postgres://qa_ephemeral:scratch@127.0.0.1:5439/postgres?sslmode=disable"
+    )
+    assert canonical == "postgresql://qa_ephemeral:scratch@127.0.0.1:5439/postgres?sslmode=disable"
+    libpq = psycopg2.extensions.parse_dsn(canonical)
+    assert libpq["host"] == "127.0.0.1"
+    assert libpq["port"] == "5439"
+    assert libpq["dbname"] == "postgres"
 
     # Ambient DSN in base_env must never sneak through when ephemeral_pg_dsn is None.
     sanitized = build_verifier_env(

@@ -693,7 +693,8 @@ def test_ephemeral_postgres_sidecar_on_butlers_up_is_loopback_data_free_and_hard
         (("qaEphemeralPostgres.port=41101",), "qaEphemeralPostgres.port"),
         (("qaEphemeralPostgres.port=80",), "qaEphemeralPostgres.port"),
         (("qaEphemeralPostgres.dataSizeLimit=",), "bounded emptyDir"),
-        (("trackerEgress.deniedCidrs=null",), "trackerEgress.deniedCidrs"),
+        (("qaEphemeralPostgres.resources.limits.cpu=",), "resources.limits"),
+        (("qaEphemeralPostgres.enabled=maybe",), "must be true or false"),
     ],
 )
 def test_ephemeral_postgres_unsafe_values_refuse_to_render(override, message):
@@ -730,6 +731,94 @@ _BAD_EPHEMERAL_PG = [
             (*_INIT0, "args"),
             ["-c", "listen_addresses=127.0.0.1", "-c", "port=5439", "-c", "listen_addresses=*"],
         ),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-short-flag-listen",
+        _mutate(
+            (*_INIT0, "args"),
+            [
+                "-c",
+                "listen_addresses=127.0.0.1",
+                "-c",
+                "port=5439",
+                "-h",
+                "*",
+            ],
+        ),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-uppercase-listen-override",
+        _mutate(
+            (*_INIT0, "args"),
+            [
+                "-c",
+                "listen_addresses=127.0.0.1",
+                "-c",
+                "port=5439",
+                "-c",
+                "LISTEN_ADDRESSES=*",
+            ],
+        ),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-port-override",
+        _mutate(
+            (*_INIT0, "args"),
+            [
+                "-c",
+                "listen_addresses=127.0.0.1",
+                "-c",
+                "port=5439",
+                "-c",
+                "dynamic_shared_memory_type=mmap",
+                "-c",
+                "fsync=off",
+                "-c",
+                "synchronous_commit=off",
+                "-c",
+                "full_page_writes=off",
+                "-c",
+                "port=5432",
+            ],
+        ),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-archive-command",
+        _mutate(
+            (*_INIT0, "args"),
+            [
+                "-c",
+                "listen_addresses=127.0.0.1",
+                "-c",
+                "port=5439",
+                "-c",
+                "archive_command=id",
+            ],
+        ),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-config-file",
+        _mutate(
+            (*_INIT0, "args"),
+            [
+                "-c",
+                "listen_addresses=127.0.0.1",
+                "-c",
+                "port=5439",
+                "-c",
+                "config_file=/tmp/evil.conf",
+            ],
+        ),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-tampered-env-value",
+        _mutate((*_INIT0, "env", 0, "value"), "evil_user"),
         "ephemeral postgres sidecar",
     ),
     (

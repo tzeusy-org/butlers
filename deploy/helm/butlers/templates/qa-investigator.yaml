@@ -188,10 +188,8 @@ spec:
           has(c.restartPolicy) && c.restartPolicy == 'Always' &&
           c.image == '{{ $pgImage }}' &&
           !has(c.command) &&
-          has(c.args) && c.args.size() >= 4 &&
-          c.args[0] == '-c' && c.args[1] == 'listen_addresses=127.0.0.1' &&
-          c.args[2] == '-c' && c.args[3] == 'port={{ $pgPort }}' &&
-          c.args.filter(a, a.contains('listen_addresses')).size() == 1 &&
+          has(c.args) &&
+          c.args == ['-c', 'listen_addresses=127.0.0.1', '-c', 'port={{ $pgPort }}', '-c', 'dynamic_shared_memory_type=mmap', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off'] &&
           has(c.securityContext) &&
           has(c.securityContext.runAsNonRoot) && c.securityContext.runAsNonRoot == true &&
           has(c.securityContext.runAsUser) && c.securityContext.runAsUser == {{ $pgUid }} &&
@@ -210,9 +208,12 @@ spec:
           !has(c.securityContext.capabilities.add) &&
           (!has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0)) &&
           (!has(c.envFrom) || c.envFrom.size() == 0) &&
-          (!has(c.env) || c.env.all(e,
-            e.name in ['POSTGRES_USER', 'POSTGRES_PASSWORD', 'POSTGRES_DB', 'PGDATA'] &&
-            !has(e.valueFrom))) &&
+          has(c.env) && c.env.all(e,
+            !has(e.valueFrom) && has(e.value) && (
+              (e.name == 'POSTGRES_USER' && e.value == 'qa_ephemeral') ||
+              (e.name == 'POSTGRES_PASSWORD' && e.value == 'scratch') ||
+              (e.name == 'POSTGRES_DB' && e.value == 'postgres') ||
+              (e.name == 'PGDATA' && e.value == '/var/lib/postgresql/data/pgdata'))) &&
           (!has(c.volumeMounts) || c.volumeMounts.all(m,
             !variables.spec.volumes.exists(v, v.name == m.name && has(v.persistentVolumeClaim)))))
     {{- else }}

@@ -398,8 +398,8 @@ hostAliases:
 {{- fail "qaEphemeralPostgres.dataSizeLimit and tmpSizeLimit must be set for bounded emptyDir storage" -}}
 {{- end -}}
 {{- $limits := ($pg.resources | default dict).limits | default dict -}}
-{{- if not (and (hasKey $limits "cpu") (hasKey $limits "memory") (hasKey $limits "ephemeral-storage")) -}}
-{{- fail "qaEphemeralPostgres.resources.limits must set cpu, memory, and ephemeral-storage" -}}
+{{- if not (and (index $limits "cpu") (index $limits "memory") (index $limits "ephemeral-storage")) -}}
+{{- fail "qaEphemeralPostgres.resources.limits must set non-empty cpu, memory, and ephemeral-storage" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

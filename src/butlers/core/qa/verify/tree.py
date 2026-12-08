@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from butlers.core.git_env import isolated_git_env
 from butlers.core.qa.notes import is_test_module_path
@@ -101,24 +101,28 @@ def is_infra_file(path: str) -> bool:
 QA_EPHEMERAL_PG_DSN_ENV: Final[str] = "QA_EPHEMERAL_PG_DSN"
 
 _LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"127.0.0.1", "localhost", "::1"})
-_FORBIDDEN_DSN_QUERY_KEYS: Final[frozenset[str]] = frozenset(
-    {"host", "hostaddr", "service", "passfile"}
-)
+_DEFAULT_POSTGRES_PORT: Final[int] = 5432
 
 
 def validate_ephemeral_pg_dsn(raw: str) -> str:
-    """Validate that *raw* is a loopback-only PostgreSQL DSN without host overrides.
+    """Validate and canonically reconstruct a loopback-only PostgreSQL DSN.
 
-    Raises ``ValueError`` with a credential-free message if *raw* targets a
-    non-loopback host, uses an unsupported scheme, has an invalid port, omits a
-    username, or passes libpq host-override query parameters.
+    Rejects control characters (before stripping), URI fragments (``#``, which
+    libpq parses differently from RFC 3986 ``urlsplit``), non-loopback hosts,
+    invalid ports, missing usernames, and any query parameter other than
+    ``sslmode=disable``. Returns a canonical URL rebuilt strictly from the
+    validated components so no unparsed suffix can reach libpq.
     """
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
         raise ValueError("ephemeral Postgres DSN must not contain control characters")
     cleaned = raw.strip()
     if not cleaned:
         raise ValueError("ephemeral Postgres DSN must be non-empty printable text")
+    if "#" in cleaned:
+        raise ValueError("ephemeral Postgres DSN must not contain a URI fragment")
     parsed = urlsplit(cleaned)
+    if parsed.fragment:
+        raise ValueError("ephemeral Postgres DSN must not contain a URI fragment")
     if parsed.scheme.lower() not in {"postgresql", "postgres"}:
         raise ValueError("ephemeral Postgres DSN must use postgresql:// or postgres://")
     host = (parsed.hostname or "").lower()
@@ -127,17 +131,38 @@ def validate_ephemeral_pg_dsn(raw: str) -> str:
             "ephemeral Postgres DSN must target a loopback host (127.0.0.1, localhost, or ::1)"
         )
     try:
-        port = parsed.port
+        port = parsed.port if parsed.port is not None else _DEFAULT_POSTGRES_PORT
     except ValueError as exc:
         raise ValueError("ephemeral Postgres DSN has an invalid port") from exc
-    if port is not None and not (1 <= port <= 65535):
+    if not (1 <= port <= 65535):
         raise ValueError("ephemeral Postgres DSN port must be between 1 and 65535")
     if not parsed.username:
         raise ValueError("ephemeral Postgres DSN must include a username")
-    for key, _ in parse_qsl(parsed.query, keep_blank_values=True):
-        if key.lower() in _FORBIDDEN_DSN_QUERY_KEYS:
-            raise ValueError(f"ephemeral Postgres DSN forbids query parameter {key!r}")
-    return cleaned
+
+    sslmode_disable = False
+    if "?" in cleaned or parsed.query:
+        params = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=False)
+        if not params:
+            raise ValueError("ephemeral Postgres DSN has an empty or malformed query string")
+        for key, value in params:
+            if key.lower() != "sslmode" or value.lower() != "disable":
+                raise ValueError(
+                    f"ephemeral Postgres DSN forbids query parameter {key!r} "
+                    "(only sslmode=disable is permitted)"
+                )
+        sslmode_disable = True
+
+    raw_db = parsed.path.lstrip("/")
+    if "/" in raw_db:
+        raise ValueError("ephemeral Postgres DSN database path must be a single segment")
+    dbname = unquote(raw_db) or "postgres"
+
+    formatted_host = f"[{host}]" if ":" in host else host
+    user_enc = quote(unquote(parsed.username), safe="")
+    pw_enc = quote(unquote(parsed.password), safe="") if parsed.password is not None else ""
+    db_enc = quote(dbname, safe="")
+    canonical = f"postgresql://{user_enc}:{pw_enc}@{formatted_host}:{port}/{db_enc}"
+    return f"{canonical}?sslmode=disable" if sslmode_disable else canonical
 
 
 def build_verifier_env(
