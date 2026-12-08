@@ -1,32 +1,14 @@
 # RFC 0039: Public MCP Read Surface
 
-**Status:** Accepted (2026-11-04) on the owner decisions recorded in
-[Owner decisions](#owner-decisions) (OD1 to OD22). Under the owner's standing
-rule, text that conforms to those decisions is adopted once the PR's independent
-conformance review passes; the owner does not sign off exact wording. Text that
-goes beyond OD1 to OD22 returns to the owner. The conformance review returned
-four items beyond OD1 to OD9, and the owner answered all four on 2026-11-04:
-the projection is a second database on the existing cluster (OD10, D3), alerts
-reach the owner through the existing Uptime Kuma (OD11, D16), live data in
-`dev` from the first connection is accepted (OD12, owner act 8), and the upkeep
-of the source-owned materializations in D2 is accepted (OD13). After homelab
-PR Tzeusy/homelab#40 applied the CNPG owner acts to `postgres-dev`, the owner
-also adopted a publisher with no credential, whose slot and subscription work
-is one owner step (OD14, D3, D9), and kept `mcp_subscription_owner` as created
-(OD15, D9). Later the same day the owner widened finance and health to
-everything those domains hold except credentials, on the assumption that only
-the owner can reach the surface (OD17, D4, D15), and deferred prod rollout for
-the foreseeable future (OD18, [Rollout](#rollout-and-owner-acts)). The owner
-then accepted the two records tools and the JSON-field materialization that
-OD17 needed (OD19, D2, D10), had the dev deploy run the owner step
-automatically (OD20, D3), and published facts about people other than the
-owner, excluding only contact- and identity-kind predicates and credentials
-(OD21, D4). The
+**Status:** Accepted, on the owner decisions recorded in
+[Owner decisions](#owner-decisions) (OD1 to OD23). Text that conforms to those
+decisions is adopted once the PR's independent conformance review passes; the
+owner does not sign off exact wording. Text that goes beyond them returns to
+the owner. The
 [decision record](../decisions/2026-11-04-doctrine-public-mcp-read-surface.md)
 records them. Implementation has not started.
 **Author:** Claude (th-projects project-feature-request run), for the owner (tze)
 **Date:** 2026-11-04
-**Number:** provisional; `bu-bda935` (post-switch corpus rewrite) may renumber it.
 **Doctrine exception:** a third named exception to vision.md Rule 3 and to the
 architecture.md exception mechanism. It covers one deterministic, internet-reachable,
 read-only MCP server for the owner's own AI clients. The server reads only a
@@ -105,8 +87,8 @@ written as Obsidian prose would never reach the registry.
 **Why now.** [Observed] The gateway already has OAuth 2.1 with PKCE, a
 GitHub-id allowlist, per-server audiences and Worker-set identity headers,
 and dev Postgres (CNPG `postgres-dev`, PG 17.8) already runs with
-`wal_level=logical`. Homelab PR Tzeusy/homelab#40 has applied the CNPG side of
-the owner acts to `postgres-dev` [Observed: homelab report, 2026-11-04]. What
+`wal_level=logical`. The CNPG side of the owner acts is applied to
+`postgres-dev` [Observed: homelab report]. What
 remains is Butlers-side work plus a short list of owner acts
 ([Rollout](#rollout-and-owner-acts)).
 
@@ -166,29 +148,29 @@ importer pulls on Butlers' own schedule.
 
 ## Doctrine relationship
 
-### Lines this RFC amends
+### Doctrine lines this RFC relies on
 
-The doctrine sweep edits these lines in place and keeps rule numbers stable.
-The conditions under the table are part of the exception. If any condition
-stops holding, the exception lapses.
+The doctrine files below state the exception and its boundaries; this RFC
+holds the contract. The conditions under the table are part of the exception.
+If any condition stops holding, the exception lapses.
 
-| File and line | Current text (abridged) | Amendment |
-|---|---|---|
-| `vision.md:76-84` Rule 3 | "Cross-domain capability access is MCP-only through the control plane. Switchboard remains the broker…" | Remove the sentence "These two named carve-outs do not create a general class of on-demand exceptions" from the RFC 0030 paragraph. Add a third named exception paragraph after the identity-projection paragraph. It names this surface, points to RFC 0039 and the decision record, restates the four conditions and the lapse clause, and ends "These three named carve-outs do not create a general class of on-demand exceptions." |
-| `vision.md:65-68` Rule 1 | "There is no shared infrastructure." | Clarify that owner-operated edge infrastructure in the auth path (the owner's Cloudflare account and the GitHub identity used as an allowlist key) is not tenancy or shared infrastructure. Nothing in it is multi-user. |
-| `vision.md:52-54` | "not a platform for third-party developers" | Unchanged. The RFC states that the surface is not a developer API: one owner, two named client families, no public registration. |
-| `architecture.md:39-40` | "Client-to-butler: … through their MCP endpoints." | Note that the public server is a client of the projection database, not of butler endpoints. |
-| `architecture.md:58-67` exception mechanism | "…read-only at the database level, batch-oriented… Write operations and interactive queries must always go through the Switchboard." | Add the RFC 0039 departure. Reads are interactive, but they hit a replicated copy, not the live store. The single write is an inbox INSERT that only the owner can turn into an effect. Same shape as RFC 0030's "Departure from RFC 0010's Batch criterion". |
-| `architecture.md:419-420` anti-pattern | "Running multiple PostgreSQL instances for isolation that schema separation already provides" | Add the boundary: schema separation does not isolate against a compromise of an internet-facing process; a separate database behind `pg_hba` does (D3). |
-| `security.md:30-46` partially trusted | Covers LLM API providers and sessions only. | Add "Owner-operated edge and the owner's external AI clients". Cloudflare terminates TLS and sees response payloads. ChatGPT and claude.ai are models: they get only published projection data, and anything they send back is third-party content. |
-| `security.md:47-54` untrusted senders | "…never becomes steering memory… requires owner authority… or explicit owner endorsement." | Unchanged. An applied proposal is owner-endorsed but keeps `content_authority=third_party`, and it never becomes a rule or an owner-profile fact (D13). |
-| `security.md:162` | "Cross-butler data access goes through MCP and the Switchboard, not direct SQL." | Name the replication role and the projection as the one guarded exception (D2, D9). State that a `REPLICATION` role can decode every change in the database regardless of grants, so the publisher is primary-read-all. It has no credential (OD14): it logs in only by local peer authentication inside the instance pods, and no role is a member of it. The permissions that reach primary-read-all (exec, attach and debug on the instance pods, pod creation, Secret read and `Cluster` writes in `postgres-<env>`, node access) are superuser-equivalent already, and the publisher adds none (D9). |
-| `security.md:184-198` approval gates | The exact stored call executes; timeouts deny. | Unchanged, and applied to proposals (D13). |
-| `security.md:404-410` deployment principles | "Bind to localhost… Tailscale serve handles external HTTPS exposure." | Add a Kubernetes principle: every Butlers namespace default-denies ingress; the only internet-reachable Butlers workload is the public server, reached only through the gateway. |
-| `v1.md:3-4` | "If a capability is not named here, it waits." | Name the public read surface and `propose_fact` in the v1 capabilities list. Name the auto-approval batch as not v1. |
-| RFC 0008 `:149`, `:178` | "no service needs to bind to anything other than localhost" | Add a Kubernetes-ingress amendment: on k3s the binding rule is met by default-deny NetworkPolicy, and the only internet-reachable workload is this RFC's server, through the gateway. |
-| RFC 0010 `:137` MUST NOT item 3 | "two named on-demand carve-outs exist … both are recorded in vision.md non-negotiable 3" | "three named on-demand carve-outs (the QA-specific amendment, RFC 0030's system-plane views, and RFC 0039's public read surface)". |
-| `security.md` Public Read Surface (new) | (none) | Add the guarantees, the layers past Cloudflare, and the residual risk that a client model steered by content it reads can read any enabled domain and leak it through its own tools (D15). |
+| File | What it states |
+|---|---|
+| `vision.md` Rule 3 | A third named exception, for this surface, with the four conditions and the lapse clause. "These three named carve-outs do not create a general class of on-demand exceptions." |
+| `vision.md` Rule 1 | Owner-operated edge infrastructure in the auth path (the owner's Cloudflare account and the GitHub identity used as an allowlist key) is not tenancy or shared infrastructure. Nothing in it is multi-user. |
+| `vision.md` scope line | "not a platform for third-party developers" holds. The surface is not a developer API: one owner, two named client families, no public registration. |
+| `architecture.md` client-to-butler line | The public server is a client of the projection database, not of butler endpoints. |
+| `architecture.md` exception mechanism | The RFC 0039 departure: reads are interactive, but they hit a replicated copy, not the live store. The single write is an inbox INSERT that only the owner can turn into an effect. Same shape as RFC 0030's "Departure from RFC 0010's Batch criterion". |
+| `architecture.md` anti-pattern | Schema separation does not isolate against a compromise of an internet-facing process; a separate database behind `pg_hba` does (D3). |
+| `security.md` partially trusted | "Owner-operated edge and the owner's external AI clients". Cloudflare terminates TLS and sees response payloads. ChatGPT and claude.ai are models: they get only published projection data, and anything they send back is third-party content. |
+| `security.md` untrusted senders | An applied proposal is owner-endorsed but keeps `content_authority=third_party`, and it never becomes a rule or an owner-profile fact (D13). |
+| `security.md` cross-butler data access | The replication role and the projection are the one guarded exception (D2, D9). A `REPLICATION` role can decode every change in the database regardless of grants, so the publisher is primary-read-all. It has no credential (OD14): it logs in only by local peer authentication inside the instance pods, and no role is a member of it. The permissions that reach primary-read-all (exec, attach and debug on the instance pods, pod creation, Secret read and `Cluster` writes in `postgres-<env>`, node access) are superuser-equivalent already, and the publisher adds none (D9). |
+| `security.md` approval gates | The exact stored call executes; timeouts deny. Applied to proposals (D13). |
+| `security.md` deployment principles | Every Butlers namespace default-denies ingress; the only internet-reachable Butlers workload is the public server, reached only through the gateway. |
+| `security.md` Public Read Surface | The guarantees, the layers past Cloudflare, and the residual risk that a client model steered by content it reads can read any enabled domain and leak it through its own tools (D15). |
+| `v1.md` capabilities | The public read surface and `propose_fact` are named v1 capabilities. The auto-approval batch is not v1. |
+| RFC 0008 | On k3s the binding rule is met by default-deny NetworkPolicy, and the only internet-reachable workload is this RFC's server, through the gateway. |
+| RFC 0010 MUST NOT item 3 | Three named on-demand carve-outs exist: the QA-specific amendment, RFC 0030's system-plane views, and RFC 0039's public read surface. |
 
 **The four conditions (OD2), which the exception depends on:**
 
@@ -200,11 +182,10 @@ stops holding, the exception lapses.
 4. **The owner holds kill switches.** There is one per domain, plus a
    whole-surface switch, and each takes effect without a deploy (D16).
 
-### Inbound versus outbound: the bu-mzvel0 rule
+### Inbound versus outbound MCP
 
-The recorded owner answer on `bu-mzvel0`, carried into `bu-krc9su`, says:
-"No outside server ever gets a write, send or spend effect." [Observed] That
-rule covers the **inbound** direction, where Butlers is the MCP *client* of
+The owner's rule is "No outside server ever gets a write, send or spend
+effect." [Observed] That rule covers the **inbound** direction, where Butlers is the MCP *client* of
 outside servers admitted as data sources. This RFC covers the **outbound**
 direction, where Butlers is the *server* and the owner's outside AI clients
 call it. The literal rule does not apply, but its principle does: no outside
@@ -230,12 +211,8 @@ tap. That is why it needs its own owner decision (D13).
 
 ## Owner decisions
 
-The owner recorded these on 2026-11-04. They are authoritative for this RFC.
-OD10 to OD13 answer the four items the conformance review returned to the
-owner. OD14 and OD15 followed the homelab apply of the CNPG owner acts to
-`postgres-dev` (homelab PR Tzeusy/homelab#40). OD16 answered open question 5.
-OD17 and OD18 answered open questions 1 to 3. OD19 to OD21 followed the OD17
-pass. OD23 added `health_metrics`.
+These decisions are authoritative for this RFC. Other documents cite them by
+label, so the labels are stable.
 
 | | Decision |
 |---|---|
@@ -248,7 +225,7 @@ pass. OD23 added `health_metrics`.
 | OD7 | Excel is deferred. Assume MCP is enabled in claude.ai and ChatGPT. |
 | OD8 | No LLM in the loop: no butler fronts a request, no recursive LLM-to-LLM call. |
 | OD9 | Dedupe the work; queue behind RFC 0038 only where a real dependency exists. |
-| OD10 | The projection is a second database on the existing cluster `postgres-<env>`, not a separate CNPG cluster. The owner weighed a separate cluster's stronger isolation against its upkeep and chose lower upkeep (D3). |
+| OD10 | The projection is a second database on the existing cluster `postgres-<env>`, not a separate CNPG cluster. It trades a separate cluster's stronger isolation for lower upkeep (D3). |
 | OD11 | Alerts reach the owner through the existing homelab Uptime Kuma, which polls flag series in Prometheus and notifies on its Telegram notification. No new Alertmanager receiver (D16). |
 | OD12 | Live `dev` data from the first client connection is accepted. Kill switches remain the incident control (D16, owner act 8). |
 | OD13 | The upkeep of the trigger-maintained source-owned materializations is accepted, with the parity tests and CI drift checks as its mitigation (D2). |
@@ -261,7 +238,7 @@ pass. OD23 added `health_metrics`.
 | OD20 | On dev the deploy runs the owner step automatically. `make deploy-dev` already runs `init-db.sql` as the superuser through `kubectl exec` (`bootstrap-dev`); it also runs `butlers public-mcp owner-sql` through the same path, after the migrations (where reconcile creates the publication) complete, so no manual step remains on dev. A failure is reported loudly, nothing rolls back, and the server stays fail-closed with `projection_apply_pending`. The step is idempotent and runs on every dev deploy. Prod (deferred, OD18) stays manual. The 24-hour narrowing-pending critical alert stays and on dev signals that the automatic step is failing (D3, D16, owner act 10). D3 implements it: the step runs whatever the release returned and its guard decides, the server is fail-closed whenever a manifest change or rebuild is pending, and the same deploy upgrades the public chart so no manual step remains. |
 | OD21 | Facts whose subject is someone other than the owner are published, on OD17's assumption that only the owner can reach the surface. Credentials stay excluded, and so do contact- and identity-kind predicates (other people's phone, email, address and similar). The line is predicate kind and credentials, not schema or subject (D4). |
 | OD22 | In finance and health, OD17 wins over OD21: those domains share everything except credentials, including other people's contact details held there. OD21's line applies only to knowledge and relationship facts (D4). |
-| OD23 | A twentieth tool, `health_metrics`, returns the published health metric names so a client need not guess them. It sits behind the normal health gates, DLP and budget; `describe` still does not list metrics, so `tools/list` stays static and pinned. `health_series.metric` stays free text that names one of them (D10; owner decision 2026-11-25). |
+| OD23 | A twentieth tool, `health_metrics`, returns the published health metric names so a client need not guess them. It sits behind the normal health gates, DLP and budget; `describe` still does not list metrics, so `tools/list` stays static and pinned. `health_series.metric` stays free text that names one of them (D10). |
 
 ## Decisions
 
@@ -405,7 +382,7 @@ same kind uses the same pattern:
     (`src/butlers/chronicler/adapters/calendar.py`) becomes a fixed label
     unless an override corrected it, because inviters write that text. So
     does an event summary unless the owner organised or was invited to the
-    event, whatever their response (owner decision 2026-11-08): a summary on
+    event, whatever their response: a summary on
     someone else's shared calendar is that person's text.
 - **Entity flags.** [Observed] The merge pointer, the soft-delete stamp and
   the unidentified-sender marker are all `public.entities.metadata` keys
@@ -446,7 +423,7 @@ same kind uses the same pattern:
   for this. Forget also retracts the entity's memory facts in every butler
   schema, with their edges. Each butler's facts sit behind its own pool and
   role, so that step runs after the tombstone commits. An unreachable schema
-  returns 503, and a retry completes the forget (bu-y66o00.16).
+  returns 503, and a retry completes the forget.
 - **Finance overlays.** [Observed] The merchant and category the finance
   tools show are overlays, read as
   `COALESCE(metadata->>'normalized_merchant', merchant)` and
@@ -491,7 +468,7 @@ same kind uses the same pattern:
   suffix (`api_keys`, `PINCode`), and an entry of five or more letters matches
   at the end of a concatenated segment (`apikey`, `accesstoken`), but never
   when other letters follow it (`secretary`, `tokenization`); D4 gives the
-  rule (bu-y66o00.71).
+  rule.
   It deletes a row's fields when the row stops qualifying. This publishes the
   JSONB content without publishing a JSONB column, and keeps the credential
   rule on keys as well as on columns. [Observed] The keys are unconstrained:
@@ -671,7 +648,7 @@ the two databases is the database layer, not the network:
    its catch-all. The user rules admit each projection login to
    `butlers_public` only, then reject it everywhere else, and reject every
    TCP login as the publisher. As applied on `postgres-dev` [Observed:
-   `pg_hba_file_rules`, homelab PR #40]:
+   `pg_hba_file_rules`]:
 
    ```text
    local   all            all                           peer map=local     (CNPG fixed)
@@ -761,8 +738,7 @@ slot, are therefore superuser work, and they form one owner step:
     reconcile this manifest, the publication differs from the rows the file
     embeds, the guard refuses, and that refusal is fail-closed (step 1).
   - *Where the file is generated.* In the deployer's checkout, from the
-    reviewed git tree of `<tag>`, never from a running pod (amended
-    2026-11-09 in review: `dashboard-api` is privileged with a writable
+    reviewed git tree of `<tag>`, never from a running pod (`dashboard-api` is privileged with a writable
     root filesystem, so code in it could replace the generator and have the
     next deploy run its SQL as the superuser). `<tag>` must be an exact
     prefix of a commit id in that checkout (not a branch). The script
@@ -911,7 +887,7 @@ slot, are therefore superuser work, and they form one owner step:
      (D9), so a manifest change needs no `init-db.sql` rerun. The initial
      copy runs `COPY (SELECT ...)` as the publisher, which needs `USAGE` on
      each source schema as well as `SELECT` on the table; [Observed:
-     `postgres-dev`, 2026-11-04] the publisher holds `USAGE` on no Butlers
+     `postgres-dev`] the publisher holds `USAGE` on no Butlers
      schema today.
   7. *Subscriber DDL, in `butlers_public`, under `SET ROLE
      mcp_projection_owner`.* Converge the subscriber side to the manifest,
@@ -975,7 +951,7 @@ storage volume, WAL, backups and restore drill.
   write into the same `pg_wal`, which also counts against `max_wal_size`.
   `streaming = on` would not help here: it moves the spill to the
   subscriber, which is the same instance and the same disk.
-- **Shared disk.** [Observed: homelab report, 2026-11-04] The data
+- **Shared disk.** [Observed: homelab report] The data
   directories of `postgres-dev` and `postgres-prod` share one 1.4T disk,
   which is 90 % full with 144G free. Dev holds 24G of data and 577M of WAL.
   The 80Gi and 350Gi PVC sizes are not enforced, so neither cluster is held
@@ -1113,8 +1089,8 @@ refuses.
    - *Credential tier, every domain:* `secret`, `token`, `password`,
      `credential`, `otp`, `cvv`, `card`, `api_key`, `private_key`,
      `access_key`, `client_key`, `signing_key`, `access_url`, `passcode`,
-     `passphrase`, `pin`, `bearer`, `cookie`, `auth`, and (bu-y66o00.71)
-     `authorization` and `authentication`. These name
+     `passphrase`, `pin`, `bearer`, `cookie`, `auth`, `authorization` and
+     `authentication`. These name
      authenticators or payment credentials (a full card number with its CVV
      can pay; SimpleFIN's own credential is an access URL with Basic userinfo,
      stored as `SIMPLEFIN_ACCESS_URL` [Observed:
@@ -1123,8 +1099,8 @@ refuses.
      would refuse published columns such as `payee_key`, `source_key` and
      `idempotency_key`. [Observed: grep of `roster/finance/migrations`,
      `roster/health/migrations`, `core_003_calendar.py` and the memory
-     migrations, 2026-11-04] No column the v1 manifest publishes matches an
-     entry added on 2026-11-04.
+     migrations] No column the v1 manifest publishes matches `authorization`
+     or `authentication`.
    - *Every domain, columns only:* no column whose name matches `embedding`,
      because no vectors are replicated (D11). It is not a credential-tier
      entry, so the JSON-field trigger does not apply it; no vectors live in
@@ -1221,7 +1197,7 @@ with them, so their exclusion is load-bearing. A predicate allowlist
 separates the two in every memory schema outside finance and health.
 
 **Finance and health under OD21 (OD22).** [Observed] In those two
-domains the text above does not hold, by owner decision OD22. OD17 publishes "everything those domains hold":
+domains the text above does not hold, by OD22. OD17 publishes "everything those domains hold":
 `finance.facts` and `health.facts` publish every predicate, auto-registered
 novel ones included (`src/butlers/modules/memory/storage.py:2229-2265`); the
 JSON-field trigger skips only credential-tier keys (D2); and the
@@ -1235,10 +1211,9 @@ leaves hold other people's email addresses
 `json_fields_public` rows. OD21's "not schema or subject" reads against
 this; OD17's "share all" and its explicit removal of the personal-contact
 DLP rules from finance and health read for it. The owner ruled that OD17
-wins in those two domains (OD22, 2026-11-05), so v1 publishes that contact
+wins in those two domains (OD22), so v1 publishes that contact
 data. Health's calendar tables hold every calendar its provider sync sees,
-the owner's personal and work calendars included (D4 health row); on
-2026-11-23 the owner confirmed, under OD17 and OD22, that this whole synced
+the owner's personal and work calendars included (D4 health row); under OD17 and OD22 this whole synced
 calendar is published. Should a later decision apply OD21 there, the change would be: a
 contact/identity tier for the JSON-field path skip (segments such as
 `email`, `phone`, `mobile`, `address`, `handle`, `attendees`, `organizer`,
@@ -1369,9 +1344,7 @@ exp    iat + 30
 - `sig` is Ed25519 over `b64u(header) "." b64u(payload)`. This is the
   compact three-segment form that `butlers.core.runtime_probe_control.capability`
   already parses. The verifier reuses that codec and its strict parser,
-  which rejects duplicate keys and JSON constants. That follows the
-  `bu-pkuny2` guidance to reuse one signed codec rather than write a second.
-  The repo already depends on `cryptography` and `rfc8785` [Observed:
+  which rejects duplicate keys and JSON constants. The repo already depends on `cryptography` and `rfc8785` [Observed:
   `pyproject.toml`].
 - **Per-protocol header sets.** [Observed] The codec's header check is an
   exact field set, `{alg, kid}` (`capability.py:63`). Reusing it means the
@@ -1481,7 +1454,7 @@ ingress in `butlers-<env>` today [Observed], so header trust is unsafe.
    only the instance pods and admits only the public server pod (by namespace
    and pod label) on 5432. If none does, ingress is already open and no policy
    is added, because a new one would cut off every other client of the
-   primary. [Observed: homelab report, 2026-11-04] No NetworkPolicy selects
+   primary. [Observed: homelab report] No NetworkPolicy selects
    the `postgres-dev` pods, and there is no cluster-wide or CNI policy, so on
    dev this resolves to "no policy added". The allow is added only if a policy
    later selects the instance pods, and the live check (item 6) watches for
@@ -1517,7 +1490,7 @@ ingress in `butlers-<env>` today [Observed], so header trust is unsafe.
 selects every pod (`podSelector: {}`) and allows egress to all namespaces and
 `0.0.0.0/0` (`deploy/helm/butlers/templates/tracker-egress.yaml:15-22`).
 NetworkPolicies are additive, so no narrower policy could hold the pod to the
-projection (the union trap noted in `bu-kiuh8v`). The unauthenticated daemons
+projection (the union trap). The unauthenticated daemons
 and dashboard-api would also sit one hop away. Separately, traefik-mcp's
 namespaced Role grants Secret read in every namespace it watches, which is
 why no Butlers namespace may ever join its watch list.
@@ -1534,7 +1507,7 @@ allow rule points into Butlers. The importer's connection is egress only.
 
 | Role | Attributes and grants | Notes |
 |---|---|---|
-| `butlers_projection_publisher` | `LOGIN REPLICATION NOINHERIT`, no password (a CNPG managed role [Observed: homelab PR #40]). `scripts/init-db.sql`, which the owner runs as the superuser, grants it `CONNECT` on `butlers` and syncs its `USAGE` to exactly the schemas and its `SELECT` to exactly the tables of `butlers_public_v1` as `pg_publication_tables` lists them, revoking both everywhere else (the initial copy runs `COPY (SELECT ...)` as the publisher, which needs both); the owner step repeats that sync (D3 step 6). [Observed: `postgres-dev`, 2026-11-04] Today it has no `CONNECT` on `butlers` and `USAGE` on no Butlers schema. No schema CREATE. Not a member of `_all_runtime_roles`, and no role is a member of it: it is granted to no role, the migration user included, because a member could `SET ROLE` to it over TCP and decode WAL through the SQL slot functions, which check the current user's `REPLICATION` attribute [Observed: PostgreSQL 17 `CheckSlotPermissions`]. | A named exception to the `NOREPLICATION` normalization in `scripts/init-db.sql:235,264` and to the restore-drill guards (`bu-viat6h.9`, `bu-mc01y5.7`, `bu-kqnum.17`). Each guard keeps refusing `REPLICATION` on every other Butlers-managed role. A test asserts that it is the only role with `REPLICATION` apart from the CNPG superuser `postgres` and the CNPG-managed `streaming_replica` [Observed in the conformance review: CNPG creates both with `rolreplication = true`]. Declared in the `bu-dss7he.6` grant manifest once that lands. |
+| `butlers_projection_publisher` | `LOGIN REPLICATION NOINHERIT`, no password (a CNPG managed role [Observed: homelab report]). `scripts/init-db.sql`, which the owner runs as the superuser, grants it `CONNECT` on `butlers` and syncs its `USAGE` to exactly the schemas and its `SELECT` to exactly the tables of `butlers_public_v1` as `pg_publication_tables` lists them, revoking both everywhere else (the initial copy runs `COPY (SELECT ...)` as the publisher, which needs both); the owner step repeats that sync (D3 step 6). [Observed: `postgres-dev`] Today it has no `CONNECT` on `butlers` and `USAGE` on no Butlers schema. No schema CREATE. Not a member of `_all_runtime_roles`, and no role is a member of it: it is granted to no role, the migration user included, because a member could `SET ROLE` to it over TCP and decode WAL through the SQL slot functions, which check the current user's `REPLICATION` attribute [Observed: PostgreSQL 17 `CheckSlotPermissions`]. | A named exception to the `NOREPLICATION` normalization in `scripts/init-db.sql:235,264` and to the restore-drill guards (`bu-viat6h.9`, `bu-mc01y5.7`, `bu-kqnum.17`). Each guard keeps refusing `REPLICATION` on every other Butlers-managed role. A test asserts that it is the only role with `REPLICATION` apart from the CNPG superuser `postgres` and the CNPG-managed `streaming_replica` [Observed in the conformance review: CNPG creates both with `rolreplication = true`]. Declared in the `bu-dss7he.6` grant manifest once that lands. |
 | migration user | Gains `CREATE ON DATABASE` so it can own the publication. It already owns the published tables, which `ALTER PUBLICATION … ADD TABLE` requires [Observed: `init-db.sql:239-242`]. Writes `mcp_surface` through `reconcile` and the `butlers public-mcp disable\|enable` CLI. Holds no `REPLICATION` and creates no slot or subscription (OD14). | `reconcile` runs as this user in the migration Job, for the publication and `mcp_surface.manifest_state` only (D4). |
 | `mcp_surface` schema | Tables `controls`, `manifest_state`. `manifest_state` is writable only by the migration user, through `reconcile`, because the owner step's guard reads it (D3 step 1). `controls` is writable only by the migration user and by the dashboard API's database role (for its owner route; the route's passkey check is the human gate), which gets no write on `manifest_state`. The publisher gets `USAGE` and `SELECT` through its sync, because both tables are published. The Relationship runtime role gets `USAGE` and `SELECT` on `controls` only, so the importer can honour the `proposals` and `all` switches. Every other runtime role is revoked, and no runtime role can write. | Kept out of `public`, because `public` default privileges make new tables writable by every butler (`init-db.sql:477-486`). |
 
@@ -1552,7 +1525,7 @@ not what the role can read. Four controls follow:
    local socket (`/controller/run`) with peer authentication, through the
    CNPG `local` `pg_ident` map, which holds exactly `local postgres
    postgres` and `local postgres butlers_projection_publisher` [Observed:
-   homelab PR #40]. So only OS user `postgres` inside an instance pod can
+   homelab report]. So only OS user `postgres` inside an instance pod can
    log in as the publisher; the apply worker of the subscription is such a
    process. `host all butlers_projection_publisher all reject` precedes
    CNPG's catch-all, so every TCP login as the publisher is refused, and no
@@ -1600,8 +1573,7 @@ taken from the running `dashboard-api` container, which runs as root with a
 writable root filesystem and privileged
 (`deploy/helm/butlers/templates/dashboard-api.yaml`,
 `deploy/helm/butlers/values.yaml`; the Dockerfiles set no `USER`), so code in
-that pod cannot reach the superuser path. That generation was the first
-design and was replaced in review (2026-11-09). The holders are not widened:
+that pod cannot reach the superuser path. The holders are not widened:
 whoever runs the deploy can already exec into the primary. The integrity of
 the SQL rests on the git objects of the tag and on the dependencies `uv`
 installs for that tree from its lockfile; the meta-command allowlist (D3)
@@ -1628,9 +1600,8 @@ per pod]:
   `pg_ident`, managed-role `passwordSecret`s or superuser access;
 - access to the node or its disk (`/dev/sdb2`).
 
-The publisher adds none of these. [Inferred] The migration Job no longer
-needs the `REPLICATION` attribute or any publisher credential, so it can no
-longer decode WAL.
+The publisher adds none of these. [Inferred] The migration Job needs no
+`REPLICATION` attribute or publisher credential, so it cannot decode WAL.
 
 **Projection** (`butlers_public` on `postgres-<env>`):
 
@@ -1654,7 +1625,7 @@ Credential custody, names only [Observed: homelab report; keys `username` and
 The subscription owner's password is still projection-write material. Its
 login is not rejected in `pg_hba`, so CNPG's catch-all `scram-sha-256` line
 admits it over TCP to any database whose `CONNECT` it holds. [Observed:
-`postgres-dev` `has_database_privilege`, 2026-11-04] That is `butlers_public`
+`postgres-dev` `has_database_privilege`] That is `butlers_public`
 and `postgres`, not `butlers`: the `butlers` ACL grants `CONNECT` to named
 roles only, with no PUBLIC entry, while `butlers_public` and `postgres` still
 have the default ACL. Once the projection bootstrap revokes `CONNECT` on
@@ -1692,7 +1663,7 @@ the line and accepted the risk (OD16).
   `butlers`, `postgres` or `template1` as `mcp_public_ro` or
   `mcp_proposals_reader` is refused by `pg_hba` (D3); `mcp_public_ro` has
   `rolconnlimit = 10` and `statement_timeout = 2s` in its role settings.
-- **Slot safety (owner act, done on dev).** [Observed: homelab PR #40,
+- **Slot safety (owner act, done on dev).** [Observed: homelab report,
   verified live] `max_slot_wal_keep_size = 10GB` on `postgres-dev`, so a
   stalled slot cannot retain more than 10GB of WAL. The disk it shares with
   prod has 144G free (D3, shared disk). Alert when retained WAL passes 50 %
@@ -1748,14 +1719,14 @@ the line and accepted the risk (OD16).
 | `finance_ledger` | finance | `start`, `end` (≤ 366 d), `category?`, `merchant?`, `cursor?`, `limit ≤ 500` | rows `{id, date, amount (decimal string), currency, direction, merchant, category, description, notes, payment_method, receipt_url, external_ref, tags, account_label, account, source}`; `merchant` = `display_merchant`, `category` = `display_category`, `account_label` = institution plus account type, or `null`; `account` = `{id, institution, type, name, last_four}`, or `null` (OD17) | transactions, accounts | 500 per page |
 | `finance_obligations` | finance | `horizon_days` (1 to 90) | `{items: [{payee, kind: bill\|subscription, amount (decimal string), currency, cadence, next_due, status, payment_method, autopay, cancellation_url, notice_period_days, cancel_by, source}]}`; bills by `due_date`, active subscriptions by `next_renewal`; a field the item's table lacks is `null` | bills, subscriptions | 200 |
 | `finance_records` | finance | `kind` (enum generated from the published finance tables, `facts` included), `since?`, `until?` (on the time column the manifest declares for that kind; a kind with none refuses them; span ≤ 366 d), `predicate?` and `query? ≤ 256` (`facts` only; lexical over `search_vector`), `cursor?`, `limit ≤ 200` | `{items: [{kind, id, fields, json_fields, source}], next_cursor}`; `id` is the value of the key column the manifest declares for that kind (`id` by default, `event_id` for `visit_briefs`, `claim_id` for `claim_match_bindings`), rendered as text, and is the `<id>` of the source uri; `fields` maps each published column to its value (NUMERIC as a decimal string), `json_fields` maps each published JSON path to its value (OD17) | every finance table in D4, `finance.json_fields_public` | 200 per page |
-| `health_metrics` | health | — | `{metrics: [name], source}`, the distinct published `metric` values, sorted; the names `health_series` accepts (owner decision 2026-11-25) | `health.measurements_public` | 200 names |
+| `health_metrics` | health | — | `{metrics: [name], source}`, the distinct published `metric` values, sorted; the names `health_series` accepts | `health.measurements_public` | 200 names |
 | `health_series` | health | `metric` (free text naming one of `health_metrics`; an unpublished name is `invalid_argument`), `start`, `end` (≤ 366 d), `bucket: raw\|day\|week` | `{unit, points: [{t, value}], source}`, numeric values only; `day` and `week` buckets return the mean per bucket in the unit unchanged | `health.measurements_public` | 2,000 points |
 | `health_profile` | health | `sections? ⊆ {medications, conditions, allergies, providers}` (default all) | `{medications: [{name, dose, frequency, schedule, status, since, notes, source}], conditions: [{name, status, since, notes, source}], allergies: [{text, predicate, since, fields, source}], providers: [{text, predicate, entity_id, fields, source}]}`; medication `status` is `active` or `stopped` from `active`, `since` is `recorded_at`; condition `since` is `diagnosed_at`; allergies are `allergy` and `food_allergy` facts and providers are `doctor_name`, `doctor_primary_care` and `pharmacy` facts, with `text` = the fact's content and `fields` = its JSON fields (OD17) | `health.medications_public`, `health.conditions_public`, `health.facts`, `health.json_fields_public` | 200 per section |
 | `health_records` | health | as `finance_records`, over the published health tables | as `finance_records`; visits come from the calendar and `visit_briefs` kinds (OD17) | every health table in D4, `health.json_fields_public` | 200 per page |
 | `propose_fact` | proposals | `subject_entity_id`, `predicate`, `object_entity_id`, `evidence_url?`, `note ≤ 500`, `idempotency_key ≤ 64` | `{proposal_id, status: "received"}` | inbox INSERT | D13 |
 
 **ChatGPT compatibility.** `search` takes one string and `fetch` takes one
-id, with the exact result shapes above [Observed in the 2026-11-04
+id, with the exact result shapes above [Observed in the
 research pass against OpenAI's connector documentation]. These outputs are a
 compatibility contract under `interfaces-and-dependencies.md:18-19`, so
 changing a field is a versioned change. `search` and `fetch` never return
@@ -1791,7 +1762,7 @@ where the source has one, and subscriber-side `tsvector` indexes elsewhere),
 blended with `pg_trgm` similarity on titles and names. A subscriber-side index is an
 expression index the owner step builds on the replicated table, never a new replicated
 column; the read view exposes the same expression as a declared search column, so the
-planner can use the index through the view (bu-y66o00.53). Embedding columns are
+planner can use the index through the view. Embedding columns are
 not replicated. The public pod loads no model.
 
 **Why.** [Observed] `all-MiniLM-L6-v2` is fetched from the HuggingFace hub
@@ -1921,8 +1892,7 @@ state lives on the primary, in `relationship.external_fact_proposals`
    asserts that no presentation other than `collapsed` exists for the
    action); and **`pending_actions.origin` is not
    widened** (it stays `NULL | 'prepared'`), so `external_mcp` lives only in
-   fact provenance and avoids churn against `bu-cadcr1`'s approvals
-   migration.
+   fact provenance and avoids churn in the approvals migration.
 4. **Approve** (owner). Approval uses the existing one-tap path,
    `POST /api/approvals/actions/{id}/approve`, under the owner's passkey
    dashboard session with the exact displayed call. The approvals card uses
@@ -1970,7 +1940,7 @@ compromised pod. The public role cannot read the inbox, so no client sees
 another's proposals.
 
 **Future auto-approval (not v1).** It is blocked by an owner decision of its
-own, plus `bu-u5euwb.3` (the switch) and `bu-u5s4w8` (the runner). It would
+own, plus the RFC 0038 switch and the runner. It would
 be a bounded, offline batch: an RFC 0038 goal with origin `third_party` that
 writes tainted `record` effects, with per-run and per-day caps, a predicate
 subset no wider than v1's, a corroboration requirement (an existing source
@@ -2004,7 +1974,7 @@ These hold by construction, not by convention. Each one has a test.
 6. **Allowlist pinning.** A test pins the registered tool set to the D10
    table by name and schema digest.
 
-This is distinct from RFC 0038 D18 dashboard fast answers (`bu-u5euwb.28`),
+This is distinct from RFC 0038 D18 dashboard fast answers,
 which are a model-use kind. This surface uses no model.
 
 ### D15. DLP, canaries, audit and budgets
@@ -2022,7 +1992,7 @@ cannot split a match.
   13- to 19-digit runs, matched after removing spaces and dashes (a full card
   number is payment credential material, and finance stores only
   `last_four`), except a run inside a UUID-shaped token, which is an
-  identifier the caller needs intact (bu-8kbzmt); `AKIA…`, `ghp_…`, `xox…`, `sk-…` and JWT-shaped tokens; PEM
+  identifier the caller needs intact; `AKIA…`, `ghp_…`, `xox…`, `sk-…` and JWT-shaped tokens; PEM
   blocks; URLs whose authority carries userinfo with a password
   (`scheme://user:pass@host`, the shape of a SimpleFIN access URL) or userinfo
   of 20 or more token characters with no password (`scheme://<token>@host`;
@@ -2105,9 +2075,9 @@ health fact's `metadata` (`metadata.portal_password`) and a fake token under
 a camelCase credential key in a health fact's `metadata`
 (`metadata.refreshToken`), which the JSON-field trigger must skip (D2), a
 fake code in `travel.legs.confirmation_number`, and
-a fake channel value in `public.entities.metadata.source_value`. OD17 retired
-the earlier fake IBAN in finance `metadata`, because finance `metadata` is now
-published and IBANs are shared there. The pod holds their values. A canary
+a fake channel value in `public.entities.metadata.source_value`. No canary is a fake IBAN in finance
+`metadata`, because finance `metadata` is published and IBANs are shared
+there. The pod holds their values. A canary
 in a response blocks that response, latches every tool except `describe` off
 in-process until restart, and fires a critical alert. The CI drift check (D4
 check 4) and a 30-minute projection probe also search the projection for
@@ -2253,8 +2223,7 @@ because they must survive a Butlers outage and must never start a model.
   firing and 0 when any is.
 - **Delivery.** The owner's existing homelab Uptime Kuma polls each flag with
   one `json-query` monitor, declared in the homelab's
-  `ansible/roles/proxmox_sentinel/files/uptimekuma-monitors.toml` (path
-  corrected 2026-11-25) and synced by
+  `ansible/roles/proxmox_sentinel/files/uptimekuma-monitors.toml` and synced by
   Ansible, and its existing Telegram notification delivers. Each monitor
   follows the homelab's established pattern: a Prometheus query URL ending in
   `query=<flag> == bool 1`, `jsonPath = "data.result[0].value[1]"` and
@@ -2369,9 +2338,9 @@ gateway (vision anti-pattern: an always-on internet dependency).
 
 **RFC 0038 (goal runtime).** This RFC adds an in-place amendment to
 `generalist-lead-focused-delegation`'s `capability-authorization` spec. It
-takes no new D-number (D20 is claimed by `bu-6qaju2.1`; D21 is proposed by
-`bu-l8y3fn`). New requirements start at REQ-capability-authorization-022.
-The amendment must land before `bu-2ckast` archives that change.
+takes no new D-number. New requirements start at
+REQ-capability-authorization-022. The amendment must land before that change
+archives.
 
 - **D5.** The public surface admits no goal. A future goal triggered by an
   external proposal (the auto-approval batch) has origin `third_party`. An
@@ -2379,8 +2348,8 @@ The amendment must land before `bu-2ckast` archives that change.
 - **D6.** An applied external proposal is stored with
   `content_authority = third_party` and `src = external_mcp:<id>`, which
   makes it a stamped, non-owner-authority record for every later reader.
-  After `bu-pkuny2`, the apply also stamps taint. After `bu-dhloi1.6`, it
-  carries the S1 principal kind `external` with an opaque registered
+  After the taint work lands, the apply also stamps taint. After the S1
+  principal work lands, it carries the S1 principal kind `external` with an opaque registered
   identity (a digest of `sub` and the client label), and the manifest
   projects the labels.
 - **D7.** The public server is not a service-plane caller. It never holds
@@ -2391,7 +2360,7 @@ The amendment must land before `bu-2ckast` archives that change.
   non-goal input, with no goal lineage (it records no goal origin). Such
   parked actions are approvable only per event, never by a standing rule,
   and never feed standing-rule promotion. The approve call follows the
-  dashboard service-plane path in `bu-2c1g7v`'s inventory.
+  dashboard service-plane path in the service-plane inventory.
 
 The public server calls no domain capability. Any future read through domain
 capabilities needs a new owner decision and an amendment to this RFC and to
@@ -2400,7 +2369,7 @@ vision.md Rule 3.
 **RFC 0031 (public entity graph projection).** `graph_neighbors` and
 `graph_path` read the replicated `public.entity_graph_edges` with parity to
 REQ-entity-graph-003/005/006/009, including count-only withheld stubs. Value
-depends on the graph being fed: [Observed: `bu-h40h2b.7`] about 7 edges
+depends on the graph being fed: [Observed] about 7 edges
 over 626 entities. The tools are correct but sparse until that lands.
 
 **RFC 0030 (system-plane read exception).** Its column-allowlist "sixth
@@ -2413,11 +2382,11 @@ meta-tools, no generic `query`. Typed tools only.
 
 **RFC 0010 (cross-butler briefing exception).** Its MUST NOT list forbids
 writes and real-time queries. This RFC is a separately named exception,
-not a reuse of RFC 0010; RFC 0010's item 3 now names it as the third
+not a reuse of RFC 0010; RFC 0010's item 3 names it as the third
 on-demand carve-out.
 
 **RFC 0008 (deployment network security).** Its Kubernetes-ingress
-amendment (2026-11-04) records that on k3s the localhost binding rule is met
+amendment records that on k3s the localhost binding rule is met
 by default-deny NetworkPolicy, and that this RFC's server is the only
 internet-reachable workload.
 
@@ -2431,7 +2400,7 @@ accept query-string tokens.
 
 | Phase | Work | Gate to the next phase |
 |---|---|---|
-| P0 Preconditions | Default-deny ingress in `butlers-<env>` (new bead, child of `bu-viat6h`); this RFC, the doctrine sweep and the OpenSpec change; the RFC 0038 amendment | Merged; ingress contract test green |
+| P0 Preconditions | Default-deny ingress in `butlers-<env>`; this RFC, the doctrine sweep and the OpenSpec change; the RFC 0038 amendment | Merged; ingress contract test green |
 | P1 Projection | Manifest, `reconcile`, `owner-sql`, replica-identity migrations, Chronicler `*_public` tables, the `mcp_surface` schema, roles and init-db exceptions and grants, drift and grant contract tests, the no-credential publisher checks | Owner acts 9 and 10 run (both automatic in `make deploy-dev`, OD20); initial sync matches the manifest in dev; canaries absent |
 | P2 Dark server | `butlers.knowledge_read`, `capability_host`, `mcp_public`, the chart and the namespace policies. Smoke test from a test pod in `mcp` with a test keyring. | Assertion, bearer, DLP and kill-switch tests green; import-ban test green |
 | P3 Gateway | Owner acts 4-8 below (1 is the chart's; 2 and 3 are done on dev); connect claude.ai, then ChatGPT | First real calls audited; each flag forced to 0 turns its Kuma monitor DOWN and the Telegram notification arrives; live NetworkPolicy check green |
@@ -2455,10 +2424,9 @@ prod plan starts by settling which cluster the acts below apply to.
 **Owner acts (homelab side, OD5).** Numbers are stable, because other
 documents cite them. Acts 2, 3 and 7 are per environment: homelab declares
 them, and every new cluster repeats them with its own parameters (cluster
-name, node pod range, target namespaces). On dev, homelab PR
-Tzeusy/homelab#40 applied acts 2 and 3 through
+name, node pod range, target namespaces). On dev, acts 2 and 3 are applied through
 `helm/postgresql_cloudnativepg/values.dev.yaml` and `make helm_install_dev`
-[Observed: homelab report and PR file list, 2026-11-04]. The ordered setup
+[Observed: homelab report and PR file list]. The ordered setup
 for a fresh environment, with a check for each step, is
 `docs/operations/public-mcp-read-surface.md`; it follows this list and
 carries no normative text of its own.
@@ -2557,44 +2525,33 @@ carries no normative text of its own.
 
 Genuine questions only. Every other choice above is decided and reversible.
 
-Numbers are stable, because other documents cite them; closed questions keep
-their place.
+Numbers are stable, because other documents cite them. Settled questions keep
+their number and state the rule.
 
-1. **Finance breadth.** Closed by OD17 (2026-11-04): finance publishes
-   everything it holds except credentials, `last_four`, account names and
-   balance snapshots included (D4).
-2. **Health profile breadth.** Closed by OD17 (2026-11-04): health publishes
-   everything it holds except credentials, notes, clinicians, allergies and
-   visits included (D4, D10).
-3. **Prod rollout.** Closed by OD18 (2026-11-04): prod is deferred for the
-   foreseeable future and `dev` is the only target; the prod plan stays as
-   deferred text ([Rollout](#rollout-and-owner-acts)).
+1. **Finance breadth.** Settled by OD17: finance publishes everything it holds
+   except credentials, `last_four`, account names and balance snapshots
+   included (D4).
+2. **Health profile breadth.** Settled by OD17: health publishes everything it
+   holds except credentials, notes, clinicians, allergies and visits included
+   (D4, D10).
+3. **Prod rollout.** Settled by OD18: prod is deferred for the foreseeable
+   future and `dev` is the only target; the prod plan stays as deferred text
+   ([Rollout](#rollout-and-owner-acts)).
 4. **Knowledge predicate allowlist.** The v1 allowlists are written from the
    predicate registries at implementation time (D4), holding every predicate
    of the published memory schemas except the contact- and identity-kind
    ones (OD21); the owner may widen them.
-5. **Subscription-owner login path.** Closed by OD16 (2026-11-04): no
-   `pg_hba` reject line for `mcp_subscription_owner`, an accepted risk (D9,
-   D17). Its password reaches `butlers_public` and `postgres` over TCP
-   [Observed: `postgres-dev`, 2026-11-04], and on `butlers_public` it could
-   rewrite the projection and forge the applied digest (D9). The D17
-   guarantee assumes the password stays unused, which the custody list and
-   the rendered-chart check support.
-6. **Other people's contact data in finance and health.** Closed by OD22
-   (2026-11-05): OD17 wins in those two domains. Finance and health share
-   everything except credentials, including other people's contact details
-   held there; OD21's contact and identity line applies only to the
-   knowledge and relationship facts (D4 "Finance and health under OD21").
-
-Also closed on 2026-11-04: projection placement (a second database on the existing
-cluster, OD10, D3) and the alert path (Uptime Kuma polling Prometheus flags,
-OD11, D16). The Chronicler materialization shape is decided: source-owned
-`episodes_public` and `rollups_public` tables (D2). Prod's PostgreSQL version
-is closed [Observed: homelab report]: prod is PG 17.8 with
-`wal_level=logical`, one instance and no standbys, like dev (D3). The
-publisher credential is closed by OD14: there is none (D9). Whether a
-NetworkPolicy selects the `postgres-dev` pods is closed [Observed]: none
-does (D8 item 3).
+5. **Subscription-owner login path.** Settled by OD16: no `pg_hba` reject line
+   for `mcp_subscription_owner`, an accepted risk (D9, D17). Its password
+   reaches `butlers_public` and `postgres` over TCP [Observed:
+   `postgres-dev`], and on `butlers_public` it could rewrite the projection
+   and forge the applied digest (D9). The D17 guarantee assumes the password
+   stays unused, which the custody list and the rendered-chart check support.
+6. **Other people's contact data in finance and health.** Settled by OD22:
+   OD17 wins in those two domains. Finance and health share everything except
+   credentials, including other people's contact details held there; OD21's
+   contact and identity line applies only to the knowledge and relationship
+   facts (D4 "Finance and health under OD21").
 
 ## Traceability
 
