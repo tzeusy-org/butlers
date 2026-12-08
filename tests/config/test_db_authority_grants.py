@@ -222,3 +222,15 @@ def test_cnpg_metrics_exporter_is_declared_outside_the_fleet_with_no_relation_gr
     # The bootstrap grants CONNECT to exactly the declared role name.
     init_db = Path(__file__).resolve().parents[2] / "scripts" / "init-db.sql"
     assert f"'{CNPG_METRICS_EXPORTER}'" in init_db.read_text()
+
+
+def test_qa_handoff_projector_is_declared_outside_the_fleet_and_view_is_private() -> None:
+    from pathlib import Path
+
+    from butlers.db_authority.grants import QA_HANDOFF_PROJECTOR
+
+    assert QA_HANDOFF_PROJECTOR == "qa_handoff_projector"
+    assert QA_HANDOFF_PROJECTOR not in _ROLES
+    assert expected_privileges("v_qa_handoff_packets") == dict.fromkeys(_ROLES, frozenset())
+    init_db = Path(__file__).resolve().parents[2] / "scripts" / "init-db.sql"
+    assert f"'{QA_HANDOFF_PROJECTOR}'" in init_db.read_text()

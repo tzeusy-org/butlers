@@ -6550,6 +6550,18 @@ BEGIN
 END;
 $$;
 
+-- Narrow read-only capability role for the QA handoff ConfigMap projector CronJob (bu-ejow5p.10):
+-- holds SELECT on public.v_qa_handoff_packets only (granted by core_397), with no direct
+-- privilege on public.qa_handoffs or any other table.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'qa_handoff_projector') THEN
+        CREATE ROLE qa_handoff_projector NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE
+            NOCREATEDB NOREPLICATION NOBYPASSRLS;
+    END IF;
+END;
+$$;
+
 -- Ordinary owner-at-creation and clause authoring are a separate purpose from
 -- D13 standing-permission confirmation. Only privileged bootstrap stages DDL.
 DO $attention_bootstrap$

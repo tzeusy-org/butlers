@@ -200,6 +200,13 @@ sites = [
   { site = "database", port = 5432 },
 ]
 
+[workloads.qa-handoff-projector]
+summary = "QA handoff outbox ConfigMap projector: Postgres read view and kube-apiserver ConfigMap update only"
+sites = [
+  { site = "database", port = 5432 },
+  { site = "kube-apiserver", port = 6443, optional = true },
+]
+
 [workloads.offsite-copy]
 summary = "restic over SFTP to the owner's off-node device"
 sites = [

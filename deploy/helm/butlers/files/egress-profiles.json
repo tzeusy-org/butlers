@@ -964,6 +964,28 @@
       ],
       "summary": "restic over SFTP to the owner's off-node device"
     },
+    "qa-handoff-projector": {
+      "dynamic": [],
+      "external": [],
+      "gateway_port": null,
+      "held": null,
+      "internal": [],
+      "sites": [
+        {
+          "optional": false,
+          "port": 5432,
+          "protocol": "TCP",
+          "site": "database"
+        },
+        {
+          "optional": true,
+          "port": 6443,
+          "protocol": "TCP",
+          "site": "kube-apiserver"
+        }
+      ],
+      "summary": "QA handoff outbox ConfigMap projector: Postgres read view and kube-apiserver ConfigMap update only"
+    },
     "qa-investigator": {
       "dynamic": [
         {

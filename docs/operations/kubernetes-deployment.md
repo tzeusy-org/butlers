@@ -35,6 +35,7 @@ The "dev" naming matches compose and is just as counter-intuitive: see the namin
 | `backup-cron` | CronJob `butlers-backup` writing to PVC `butlers-backups` (read by the dashboard) |
 | — | CronJob `butlers-offsite-copy` (disabled by default) copying that PVC to an encrypted off-node restic repository; see [Off-Node Backup Copy](offsite-backup-copy.md) |
 | `log-init`, `log-cleanup` | Shared PVC `butlers-logs` + CronJob `butlers-log-cleanup` |
+| (none) | CronJob `butlers-qa-handoff-projector` (disabled by default via `qaHandoffProjector.enabled`) projecting structure-only QA handoffs from `public.v_qa_handoff_packets` (as narrow DB role `qa_handoff_projector`) into ConfigMap `butlers-qa-handoff-outbox` under a dedicated ServiceAccount (`qa-handoff-projector`) whose Role grants `get` and `update` on that single ConfigMap name only (`concurrencyPolicy: Forbid`, no tracker CIDR) |
 | `wa_bridge_socket` volume | PVC `butlers-wa-bridge` (Unix socket shared by three pods on one node) |
 | `runtime_*` CLI volumes | PVC `butlers-runtime-home`, one subPath per CLI |
 

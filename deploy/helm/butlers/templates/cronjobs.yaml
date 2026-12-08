@@ -167,3 +167,90 @@ spec:
                 - {name: logs, mountPath: /logs}
           volumes:
             {{- include "butlers.logsVolume" . | nindent 12 }}
+{{- if .Values.qaHandoffProjector.enabled }}
+{{- $q := .Values.qaHandoffProjector }}
+{{- $outbox := printf "%s-qa-handoff-outbox" .Release.Name }}
+---
+# Seed ConfigMap for QA-to-fleet handoff packets (bu-ejow5p.10 Component [2]).
+# Omitting `data` keeps helm upgrades from clobbering the projected outbox.json.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $outbox }}
+  labels:
+    {{- include "butlers.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-qa-handoff-projector
+  labels:
+    {{- include "butlers.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames:
+      - {{ $outbox }}
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-qa-handoff-projector
+  labels:
+    {{- include "butlers.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-qa-handoff-projector
+subjects:
+  - kind: ServiceAccount
+    name: qa-handoff-projector
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-qa-handoff-projector
+  labels:
+    {{- include "butlers.labels" . | nindent 4 }}
+spec:
+  schedule: {{ $q.schedule | quote }}
+  suspend: {{ $.Values.suspend }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            {{- include "butlers.selector" (dict "root" . "component" "qa-handoff-projector") | nindent 12 }}
+        spec:
+          serviceAccountName: qa-handoff-projector
+          restartPolicy: Never
+          containers:
+            - name: projector
+              image: {{ include "butlers.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/usr/local/bin/python", "-I", "/app/scripts/runtime_clis/python_entrypoint.py", "python", "-m", "butlers.jobs.qa_handoff_projector"]
+              env:
+                {{- include "butlers.postgresEnv" . | nindent 16 }}
+                - name: QA_HANDOFF_OUTBOX_CONFIGMAP
+                  value: {{ $outbox | quote }}
+                - name: QA_HANDOFF_MAX_OPEN
+                  value: {{ $q.maxOpen | quote }}
+                - name: QA_HANDOFF_PENDING_HEAD_LIMIT
+                  value: {{ $q.pendingHeadLimit | quote }}
+                - name: QA_HANDOFF_PROJECTOR_DB_ROLE
+                  value: {{ $q.dbRole | quote }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                {{- toYaml $q.resources | nindent 16 }}
+{{- end }}

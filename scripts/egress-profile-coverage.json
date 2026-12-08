@@ -175,6 +175,24 @@
     }
   },
   "declarations": {
+    "deploy/helm/butlers-public-mcp/values.dev.yaml::<deployment-scalar>::deployment::99f7be80eeeac037892650ddfec585e3d9dc18567a6d115588450bc9bb786b47": {
+      "class": "reference",
+      "observed": {
+        "authorities": [
+          "butlers.invalid:443"
+        ],
+        "config": null,
+        "count": 1,
+        "kind": "deployment",
+        "path": "deploy/helm/butlers-public-mcp/values.dev.yaml",
+        "scope": "<deployment-scalar>",
+        "sha256": "99f7be80eeeac037892650ddfec585e3d9dc18567a6d115588450bc9bb786b47"
+      },
+      "reason": "dashboardBase is the dashboard link base the public server writes into card links (MCP_PUBLIC_DASHBOARD_BASE); the server never dials it, and its pod has no route outside postgres-<env>:5432 and kube-dns. The site host replaces this placeholder at deploy time.",
+      "resolver": null,
+      "sites": [],
+      "workloads": []
+    },
     "deploy/helm/butlers/templates/_helpers.tpl::<deployment-scalar>::deployment::938891558b7203b6b3dbb78d037b329809424ed0f45d400a07fd7ff12ce34be7": {
       "class": "internal",
       "observed": {
@@ -201,26 +219,6 @@
         "connector-telegram-bot",
         "dashboard-api",
         "session-host"
-      ]
-    },
-    "deploy/helm/butlers/templates/_helpers.tpl::<deployment-scalar>::deployment::cf45de1aae135f239263750a6ca136be4fb0d47b99f9d00c3bc5ce0be04dc7b8": {
-      "class": "internal",
-      "observed": {
-        "authorities": [],
-        "config": null,
-        "count": 1,
-        "kind": "deployment",
-        "path": "deploy/helm/butlers/templates/_helpers.tpl",
-        "scope": "<deployment-scalar>",
-        "sha256": "cf45de1aae135f239263750a6ca136be4fb0d47b99f9d00c3bc5ce0be04dc7b8"
-      },
-      "reason": "Helm-owned local/service URL or templated internal identity; workload reachability is bounded by the chart, not an external gateway grant.",
-      "resolver": null,
-      "sites": [],
-      "workloads": [
-        "butlers-up",
-        "butlers-control",
-        "dashboard-api"
       ]
     },
     "deploy/helm/butlers/templates/_helpers.tpl::<deployment-scalar>::deployment::cc0ed160f2e0cddd16f0efa3e7eb2007fad4f06377240da88df3093ca46d29f6": {
@@ -251,6 +249,26 @@
         "connector-steam",
         "connector-telegram-bot",
         "connector-whatsapp-user",
+        "dashboard-api"
+      ]
+    },
+    "deploy/helm/butlers/templates/_helpers.tpl::<deployment-scalar>::deployment::cf45de1aae135f239263750a6ca136be4fb0d47b99f9d00c3bc5ce0be04dc7b8": {
+      "class": "internal",
+      "observed": {
+        "authorities": [],
+        "config": null,
+        "count": 1,
+        "kind": "deployment",
+        "path": "deploy/helm/butlers/templates/_helpers.tpl",
+        "scope": "<deployment-scalar>",
+        "sha256": "cf45de1aae135f239263750a6ca136be4fb0d47b99f9d00c3bc5ce0be04dc7b8"
+      },
+      "reason": "Helm-owned local/service URL or templated internal identity; workload reachability is bounded by the chart, not an external gateway grant.",
+      "resolver": null,
+      "sites": [],
+      "workloads": [
+        "butlers-up",
+        "butlers-control",
         "dashboard-api"
       ]
     },
@@ -574,24 +592,6 @@
         "butlers-control",
         "dashboard-api"
       ]
-    },
-    "deploy/helm/butlers-public-mcp/values.dev.yaml::<deployment-scalar>::deployment::99f7be80eeeac037892650ddfec585e3d9dc18567a6d115588450bc9bb786b47": {
-      "class": "reference",
-      "observed": {
-        "authorities": [
-          "butlers.invalid:443"
-        ],
-        "config": null,
-        "count": 1,
-        "kind": "deployment",
-        "path": "deploy/helm/butlers-public-mcp/values.dev.yaml",
-        "scope": "<deployment-scalar>",
-        "sha256": "99f7be80eeeac037892650ddfec585e3d9dc18567a6d115588450bc9bb786b47"
-      },
-      "reason": "dashboardBase is the dashboard link base the public server writes into card links (MCP_PUBLIC_DASHBOARD_BASE); the server never dials it, and its pod has no route outside postgres-<env>:5432 and kube-dns. The site host replaces this placeholder at deploy time.",
-      "resolver": null,
-      "sites": [],
-      "workloads": []
     },
     "docker-compose.control-stage.yml::<deployment-scalar>::deployment::09f66b26c794676f2a1faa7760f2c8cec72964e7c28a22d8772f59d0e24c10d7": {
       "class": "internal",
@@ -1043,6 +1043,24 @@
         "butlers-up"
       ]
     },
+    "roster/finance/migrations/021_vendor_door_backfill.py::<module>::url::2b4326c4d1caf839fa35c8eb0419b959fad9c9ef94b349a7997cf52e85b67273": {
+      "class": "reference",
+      "observed": {
+        "authorities": [
+          "%:443"
+        ],
+        "config": null,
+        "count": 1,
+        "kind": "url",
+        "path": "roster/finance/migrations/021_vendor_door_backfill.py",
+        "scope": "<module>",
+        "sha256": "2b4326c4d1caf839fa35c8eb0419b959fad9c9ef94b349a7997cf52e85b67273"
+      },
+      "reason": "SQL LIKE 'https://%' filter in an alembic data migration that backfills vendor-door proposals from stored subscription links; the discovered authority %:443 is the LIKE wildcard, not a host, and nothing dials it.",
+      "resolver": null,
+      "sites": [],
+      "workloads": []
+    },
     "roster/general/butler.toml::$.butler.switchboard.url::toml::a38a443bdd3321440524c99c07b51aef6df0bf3bd95818d91636f5386e26e73f": {
       "class": "internal",
       "observed": {
@@ -1255,6 +1273,26 @@
       "reason": "Static outbound declaration is absent from this workload profile; selected execution remains denied. Required caller compatibility is not complete.",
       "resolver": null,
       "sites": [],
+      "workloads": [
+        "butlers-up"
+      ]
+    },
+    "roster/relationship/tools/public_mcp_proposal_import.py::<module>::config::0c6cd6a7f0dc86ea73f4f1332b8caa946102d3c23fda0a2f1be05bdc586bf82f": {
+      "class": "site",
+      "observed": {
+        "authorities": [],
+        "config": "BUTLERS_MCP_PROPOSALS_DB_HOST",
+        "count": 1,
+        "kind": "config",
+        "path": "roster/relationship/tools/public_mcp_proposal_import.py",
+        "scope": "<module>",
+        "sha256": "0c6cd6a7f0dc86ea73f4f1332b8caa946102d3c23fda0a2f1be05bdc586bf82f"
+      },
+      "reason": "BUTLERS_MCP_PROPOSALS_DB_HOST locates the existing database peer only (the mcp_proposals_reader login to butlers_public on postgres-<env>:5432, defaulting to POSTGRES_HOST); no arbitrary external endpoint is admitted.",
+      "resolver": null,
+      "sites": [
+        "database"
+      ],
       "workloads": [
         "butlers-up"
       ]
@@ -3176,26 +3214,6 @@
         "connector-gmail"
       ]
     },
-    "src/butlers/connectors/gmail.py::GmailConnectorRuntime._sent_original_recipients::url::143d3ce91aa5c4043ee687673da97cb72b0f982bb3bf00a1c312cb29546ea146": {
-      "class": "external",
-      "observed": {
-        "authorities": [
-          "gmail.googleapis.com:443"
-        ],
-        "config": null,
-        "count": 1,
-        "kind": "url",
-        "path": "src/butlers/connectors/gmail.py",
-        "scope": "GmailConnectorRuntime._sent_original_recipients",
-        "sha256": "143d3ce91aa5c4043ee687673da97cb72b0f982bb3bf00a1c312cb29546ea146"
-      },
-      "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
-      "resolver": null,
-      "sites": [],
-      "workloads": [
-        "connector-gmail"
-      ]
-    },
     "src/butlers/connectors/gmail.py::GmailConnectorRuntime._fetch_sent_message_ids::url::27b64c8d761047f4872964415cc11d2dad4c991724b4e9eb0f6dfe2a37a5412a": {
       "class": "external",
       "observed": {
@@ -3207,26 +3225,6 @@
         "kind": "url",
         "path": "src/butlers/connectors/gmail.py",
         "scope": "GmailConnectorRuntime._fetch_sent_message_ids",
-        "sha256": "27b64c8d761047f4872964415cc11d2dad4c991724b4e9eb0f6dfe2a37a5412a"
-      },
-      "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
-      "resolver": null,
-      "sites": [],
-      "workloads": [
-        "connector-gmail"
-      ]
-    },
-    "src/butlers/connectors/gmail.py::GmailConnectorRuntime._sent_original_recipients::url::27b64c8d761047f4872964415cc11d2dad4c991724b4e9eb0f6dfe2a37a5412a": {
-      "class": "external",
-      "observed": {
-        "authorities": [
-          "gmail.googleapis.com:443"
-        ],
-        "config": null,
-        "count": 1,
-        "kind": "url",
-        "path": "src/butlers/connectors/gmail.py",
-        "scope": "GmailConnectorRuntime._sent_original_recipients",
         "sha256": "27b64c8d761047f4872964415cc11d2dad4c991724b4e9eb0f6dfe2a37a5412a"
       },
       "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
@@ -3268,6 +3266,46 @@
         "path": "src/butlers/connectors/gmail.py",
         "scope": "GmailConnectorRuntime._gmail_watch_start",
         "sha256": "186f72c22d18dea4134ed23e6aa0181ac494ab82cbe00ee100cc883d40e9d65d"
+      },
+      "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
+      "resolver": null,
+      "sites": [],
+      "workloads": [
+        "connector-gmail"
+      ]
+    },
+    "src/butlers/connectors/gmail.py::GmailConnectorRuntime._sent_original_recipients::url::143d3ce91aa5c4043ee687673da97cb72b0f982bb3bf00a1c312cb29546ea146": {
+      "class": "external",
+      "observed": {
+        "authorities": [
+          "gmail.googleapis.com:443"
+        ],
+        "config": null,
+        "count": 1,
+        "kind": "url",
+        "path": "src/butlers/connectors/gmail.py",
+        "scope": "GmailConnectorRuntime._sent_original_recipients",
+        "sha256": "143d3ce91aa5c4043ee687673da97cb72b0f982bb3bf00a1c312cb29546ea146"
+      },
+      "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
+      "resolver": null,
+      "sites": [],
+      "workloads": [
+        "connector-gmail"
+      ]
+    },
+    "src/butlers/connectors/gmail.py::GmailConnectorRuntime._sent_original_recipients::url::27b64c8d761047f4872964415cc11d2dad4c991724b4e9eb0f6dfe2a37a5412a": {
+      "class": "external",
+      "observed": {
+        "authorities": [
+          "gmail.googleapis.com:443"
+        ],
+        "config": null,
+        "count": 1,
+        "kind": "url",
+        "path": "src/butlers/connectors/gmail.py",
+        "scope": "GmailConnectorRuntime._sent_original_recipients",
+        "sha256": "27b64c8d761047f4872964415cc11d2dad4c991724b4e9eb0f6dfe2a37a5412a"
       },
       "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
       "resolver": null,
@@ -3906,44 +3944,6 @@
       "sites": [],
       "workloads": []
     },
-    "src/butlers/core/qa/egress_gate.py::target_from_env::config::56931331f50a7874e7e7704b6adde82892cc20861247a6e7500fbb9d4d2c428d": {
-      "class": "blocked",
-      "observed": {
-        "authorities": [],
-        "config": "KUBERNETES_SERVICE_HOST",
-        "count": 1,
-        "kind": "config",
-        "path": "src/butlers/core/qa/egress_gate.py",
-        "scope": "target_from_env",
-        "sha256": "56931331f50a7874e7e7704b6adde82892cc20861247a6e7500fbb9d4d2c428d"
-      },
-      "reason": "The investigator start-up gate dials the cluster API server to prove the egress policy refuses it before any work runs; it is a deliberate probe of a blocked destination, never an admitted route, and the qa-investigator profile declares none.",
-      "resolver": null,
-      "sites": [],
-      "workloads": [
-        "qa-investigator"
-      ]
-    },
-    "src/butlers/core/telegram_identity.py::resolve_telegram_endpoint_identity::url::2d3578068927cda4725b5286254f92a494d64d35f2e26d553db86c5e35f34c18": {
-      "class": "external",
-      "observed": {
-        "authorities": [
-          "api.telegram.org:443"
-        ],
-        "config": null,
-        "count": 1,
-        "kind": "url",
-        "path": "src/butlers/core/telegram_identity.py",
-        "scope": "resolve_telegram_endpoint_identity",
-        "sha256": "2d3578068927cda4725b5286254f92a494d64d35f2e26d553db86c5e35f34c18"
-      },
-      "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
-      "resolver": null,
-      "sites": [],
-      "workloads": [
-        "connector-telegram-bot"
-      ]
-    },
     "src/butlers/connectors/telegram_bot.py::run_telegram_bot_connector::config::16989fa28ccaad46d73fd49013cca95596242cdcb6a34759791699075c41077d": {
       "class": "site",
       "observed": {
@@ -4444,6 +4444,24 @@
       "sites": [],
       "workloads": []
     },
+    "src/butlers/core/qa/egress_gate.py::target_from_env::config::56931331f50a7874e7e7704b6adde82892cc20861247a6e7500fbb9d4d2c428d": {
+      "class": "blocked",
+      "observed": {
+        "authorities": [],
+        "config": "KUBERNETES_SERVICE_HOST",
+        "count": 1,
+        "kind": "config",
+        "path": "src/butlers/core/qa/egress_gate.py",
+        "scope": "target_from_env",
+        "sha256": "56931331f50a7874e7e7704b6adde82892cc20861247a6e7500fbb9d4d2c428d"
+      },
+      "reason": "The investigator start-up gate dials the cluster API server to prove the egress policy refuses it before any work runs; it is a deliberate probe of a blocked destination, never an admitted route, and the qa-investigator profile declares none.",
+      "resolver": null,
+      "sites": [],
+      "workloads": [
+        "qa-investigator"
+      ]
+    },
     "src/butlers/core/qa/github_pr.py::<module>::url::b2fd47bfbc5a4de17a621c69c1407b826d21731da4f7ea0c3c01cb6e044b8b9c": {
       "class": "external",
       "observed": {
@@ -4483,6 +4501,94 @@
         "symbol": "GithubPrClient._fetch_uncached"
       },
       "sites": [],
+      "workloads": [
+        "butlers-up"
+      ]
+    },
+    "src/butlers/core/qa/investigator_job.py::<module>::config::5d5eb8ae6f2ba5588dfcf30547864ae0e082a95c17f3ae05767e3f361e8f8670": {
+      "class": "dynamic",
+      "observed": {
+        "path": "src/butlers/core/qa/investigator_job.py",
+        "scope": "<module>",
+        "kind": "config",
+        "sha256": "5d5eb8ae6f2ba5588dfcf30547864ae0e082a95c17f3ae05767e3f361e8f8670",
+        "authorities": [],
+        "config": "ANTHROPIC_BASE_URL",
+        "count": 1
+      },
+      "reason": "Investigator template sets ANTHROPIC_BASE_URL for the future credential-injecting model proxy; configured, not an authority grant, and the qa-investigator profile declares no route.",
+      "resolver": {
+        "path": "src/butlers/egress/claude.py",
+        "sha256": "7908370f2efc79ee5d94141b2b031718372dca9a31d231a020b460a53f18bcc8",
+        "source": "ANTHROPIC_BASE_URL",
+        "symbol": "child_environment"
+      },
+      "sites": [],
+      "workloads": [
+        "qa-investigator"
+      ]
+    },
+    "src/butlers/core/qa/investigator_job.py::build_investigator_job::config::5d5eb8ae6f2ba5588dfcf30547864ae0e082a95c17f3ae05767e3f361e8f8670": {
+      "class": "dynamic",
+      "observed": {
+        "path": "src/butlers/core/qa/investigator_job.py",
+        "scope": "build_investigator_job",
+        "kind": "config",
+        "sha256": "5d5eb8ae6f2ba5588dfcf30547864ae0e082a95c17f3ae05767e3f361e8f8670",
+        "authorities": [],
+        "config": "ANTHROPIC_BASE_URL",
+        "count": 1
+      },
+      "reason": "Investigator template sets ANTHROPIC_BASE_URL for the future credential-injecting model proxy; configured, not an authority grant, and the qa-investigator profile declares no route.",
+      "resolver": {
+        "path": "src/butlers/egress/claude.py",
+        "sha256": "7908370f2efc79ee5d94141b2b031718372dca9a31d231a020b460a53f18bcc8",
+        "source": "ANTHROPIC_BASE_URL",
+        "symbol": "child_environment"
+      },
+      "sites": [],
+      "workloads": [
+        "qa-investigator"
+      ]
+    },
+    "src/butlers/core/qa/k8s_job_process.py::<module>::url::1710ce7a0d4dfc0db490b6b6747644ffbb86e00748dd9562d4bee835e077b083": {
+      "class": "site",
+      "observed": {
+        "path": "src/butlers/core/qa/k8s_job_process.py",
+        "scope": "<module>",
+        "kind": "url",
+        "sha256": "1710ce7a0d4dfc0db490b6b6747644ffbb86e00748dd9562d4bee835e077b083",
+        "authorities": [
+          "kubernetes.default.svc:443"
+        ],
+        "config": null,
+        "count": 1
+      },
+      "reason": "The QA launcher (bu-ejow5p.11) creates and observes per-attempt investigator Jobs through the in-cluster API server with the daemon's own projected token. The API server is not a chart peer, so the deployment locates it as the kube-apiserver site; the investigator pods themselves reach nothing.",
+      "resolver": null,
+      "sites": [
+        "kube-apiserver"
+      ],
+      "workloads": [
+        "butlers-up"
+      ]
+    },
+    "src/butlers/core/qa/k8s_job_process.py::K8sJobProcess.in_cluster::factory::8e5fbf40bb7e170420f2a04d3b4d6d18e2a8f8193657adb77630bd90551e4a4a": {
+      "class": "site",
+      "observed": {
+        "path": "src/butlers/core/qa/k8s_job_process.py",
+        "scope": "K8sJobProcess.in_cluster",
+        "kind": "factory",
+        "sha256": "8e5fbf40bb7e170420f2a04d3b4d6d18e2a8f8193657adb77630bd90551e4a4a",
+        "authorities": [],
+        "config": null,
+        "count": 1
+      },
+      "reason": "The QA launcher (bu-ejow5p.11) creates and observes per-attempt investigator Jobs through the in-cluster API server with the daemon's own projected token. The API server is not a chart peer, so the deployment locates it as the kube-apiserver site; the investigator pods themselves reach nothing.",
+      "resolver": null,
+      "sites": [
+        "kube-apiserver"
+      ],
       "workloads": [
         "butlers-up"
       ]
@@ -4777,6 +4883,26 @@
         "dashboard-api"
       ]
     },
+    "src/butlers/core/telegram_identity.py::resolve_telegram_endpoint_identity::url::2d3578068927cda4725b5286254f92a494d64d35f2e26d553db86c5e35f34c18": {
+      "class": "external",
+      "observed": {
+        "authorities": [
+          "api.telegram.org:443"
+        ],
+        "config": null,
+        "count": 1,
+        "kind": "url",
+        "path": "src/butlers/core/telegram_identity.py",
+        "scope": "resolve_telegram_endpoint_identity",
+        "sha256": "2d3578068927cda4725b5286254f92a494d64d35f2e26d553db86c5e35f34c18"
+      },
+      "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
+      "resolver": null,
+      "sites": [],
+      "workloads": [
+        "connector-telegram-bot"
+      ]
+    },
     "src/butlers/core/telemetry.py::init_telemetry::config::0444af29965931161a167a8442fb48062a213fa0afd91c5ce9e84a2fd66e30a2": {
       "class": "site",
       "observed": {
@@ -4798,6 +4924,86 @@
         "butlers-control",
         "dashboard-api"
       ]
+    },
+    "src/butlers/core/vendor_door_proposer.py::<module>::url::5463f678a450471cd1c500713c49ec1a8df95381a8205133552894d8851af681": {
+      "class": "reference",
+      "observed": {
+        "authorities": [],
+        "config": null,
+        "count": 1,
+        "kind": "url",
+        "path": "src/butlers/core/vendor_door_proposer.py",
+        "scope": "<module>",
+        "sha256": "5463f678a450471cd1c500713c49ec1a8df95381a8205133552894d8851af681"
+      },
+      "reason": "URL-template parsing and matching against a stored event's text (regex, urlsplit and https:// prefix checks); vendor_door_proposer makes no network call, nothing dials it.",
+      "resolver": null,
+      "sites": [],
+      "workloads": []
+    },
+    "src/butlers/core/vendor_door_proposer.py::_parse_template::url::66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8": {
+      "class": "reference",
+      "observed": {
+        "authorities": [],
+        "config": null,
+        "count": 2,
+        "kind": "url",
+        "path": "src/butlers/core/vendor_door_proposer.py",
+        "scope": "_parse_template",
+        "sha256": "66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8"
+      },
+      "reason": "URL-template parsing and matching against a stored event's text (regex, urlsplit and https:// prefix checks); vendor_door_proposer makes no network call, nothing dials it.",
+      "resolver": null,
+      "sites": [],
+      "workloads": []
+    },
+    "src/butlers/core/vendor_door_proposer.py::candidate_urls::url::66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8": {
+      "class": "reference",
+      "observed": {
+        "authorities": [],
+        "config": null,
+        "count": 1,
+        "kind": "url",
+        "path": "src/butlers/core/vendor_door_proposer.py",
+        "scope": "candidate_urls",
+        "sha256": "66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8"
+      },
+      "reason": "URL-template parsing and matching against a stored event's text (regex, urlsplit and https:// prefix checks); vendor_door_proposer makes no network call, nothing dials it.",
+      "resolver": null,
+      "sites": [],
+      "workloads": []
+    },
+    "src/butlers/core/vendor_door_proposer.py::template_from_url::url::66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8": {
+      "class": "reference",
+      "observed": {
+        "authorities": [],
+        "config": null,
+        "count": 2,
+        "kind": "url",
+        "path": "src/butlers/core/vendor_door_proposer.py",
+        "scope": "template_from_url",
+        "sha256": "66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8"
+      },
+      "reason": "URL-template parsing and matching against a stored event's text (regex, urlsplit and https:// prefix checks); vendor_door_proposer makes no network call, nothing dials it.",
+      "resolver": null,
+      "sites": [],
+      "workloads": []
+    },
+    "src/butlers/core/vendor_door_resolver.py::build_url::url::66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8": {
+      "class": "reference",
+      "observed": {
+        "authorities": [],
+        "config": null,
+        "count": 3,
+        "kind": "url",
+        "path": "src/butlers/core/vendor_door_resolver.py",
+        "scope": "build_url",
+        "sha256": "66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8"
+      },
+      "reason": "Rebuilds a vendor-door https URL from a confirmed template; the result is rendered only as an open_link inline-keyboard button (self_links -> _routing reply markup) and never fetched server-side. vendor_door_resolver imports no network client.",
+      "resolver": null,
+      "sites": [],
+      "workloads": []
     },
     "src/butlers/credentials.py::detect_secrets::url::66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8": {
       "class": "reference",
@@ -5178,6 +5384,66 @@
         "butlers-up"
       ]
     },
+    "src/butlers/jobs/qa_handoff_projector.py::InClusterConfigMapClient.__init__::config::56931331f50a7874e7e7704b6adde82892cc20861247a6e7500fbb9d4d2c428d": {
+      "observed": {
+        "path": "src/butlers/jobs/qa_handoff_projector.py",
+        "scope": "InClusterConfigMapClient.__init__",
+        "kind": "config",
+        "sha256": "56931331f50a7874e7e7704b6adde82892cc20861247a6e7500fbb9d4d2c428d",
+        "authorities": [],
+        "config": "KUBERNETES_SERVICE_HOST",
+        "count": 1
+      },
+      "class": "site",
+      "workloads": [
+        "qa-handoff-projector"
+      ],
+      "sites": [
+        "kube-apiserver"
+      ],
+      "resolver": null,
+      "reason": "KUBERNETES_SERVICE_HOST targets the cluster API server site peer for ConfigMap CAS updates only; no arbitrary external endpoint is admitted."
+    },
+    "src/butlers/jobs/qa_handoff_projector.py::InClusterConfigMapClient.__init__::url::66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8": {
+      "observed": {
+        "path": "src/butlers/jobs/qa_handoff_projector.py",
+        "scope": "InClusterConfigMapClient.__init__",
+        "kind": "url",
+        "sha256": "66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8",
+        "authorities": [],
+        "config": null,
+        "count": 1
+      },
+      "class": "site",
+      "workloads": [
+        "qa-handoff-projector"
+      ],
+      "sites": [
+        "kube-apiserver"
+      ],
+      "resolver": null,
+      "reason": "Constructs the in-cluster Kubernetes ConfigMap API URL from KUBERNETES_SERVICE_HOST/PORT; reaches only the declared kube-apiserver site peer."
+    },
+    "src/butlers/jobs/qa_handoff_projector.py::_run_cli._fetch::config::b16a89fab7c75f780248e584ef0316eebe8ae86731b1112c10131875a39f190e": {
+      "observed": {
+        "path": "src/butlers/jobs/qa_handoff_projector.py",
+        "scope": "_run_cli._fetch",
+        "kind": "config",
+        "sha256": "b16a89fab7c75f780248e584ef0316eebe8ae86731b1112c10131875a39f190e",
+        "authorities": [],
+        "config": "POSTGRES_HOST",
+        "count": 1
+      },
+      "class": "site",
+      "workloads": [
+        "qa-handoff-projector"
+      ],
+      "sites": [
+        "database"
+      ],
+      "resolver": null,
+      "reason": "POSTGRES_HOST locates the existing database peer only (reading public.v_qa_handoff_packets as qa_handoff_projector); no arbitrary external endpoint is admitted."
+    },
     "src/butlers/jobs/restore_drill_executor.py::_read_connection_host::config::208b3b0f36207c38b3ae5721b4e50fc6c66eb60e4bd30fd4b899926278472f4b": {
       "class": "site",
       "observed": {
@@ -5338,6 +5604,44 @@
         "path": "src/butlers/modules/contacts/sync.py",
         "scope": "<module>",
         "sha256": "80a49fa6abc3a408e649752efe20f33f80f2f467314a1e0d559aa785ff9cb02a"
+      },
+      "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
+      "resolver": null,
+      "sites": [],
+      "workloads": [
+        "butlers-up"
+      ]
+    },
+    "src/butlers/modules/gmail/__init__.py::<module>::url::0e16c28d2174f5e7232ae63e00ff7f0a6c472ed74d36a28ca3e383e0dd85089f": {
+      "class": "reference",
+      "observed": {
+        "path": "src/butlers/modules/gmail/__init__.py",
+        "scope": "<module>",
+        "kind": "url",
+        "sha256": "0e16c28d2174f5e7232ae63e00ff7f0a6c472ed74d36a28ca3e383e0dd85089f",
+        "authorities": [
+          "www.googleapis.com:443"
+        ],
+        "config": null,
+        "count": 1
+      },
+      "reason": "OAuth scope identifier, not an HTTP request destination.",
+      "resolver": null,
+      "sites": [],
+      "workloads": []
+    },
+    "src/butlers/modules/gmail/__init__.py::<module>::url::92ed57bb8b360facc58eb02f725fa685ba4fb969305961788d39dc500a01bdec": {
+      "class": "external",
+      "observed": {
+        "path": "src/butlers/modules/gmail/__init__.py",
+        "scope": "<module>",
+        "kind": "url",
+        "sha256": "92ed57bb8b360facc58eb02f725fa685ba4fb969305961788d39dc500a01bdec",
+        "authorities": [
+          "gmail.googleapis.com:443"
+        ],
+        "config": null,
+        "count": 1
       },
       "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
       "resolver": null,
@@ -5746,250 +6050,6 @@
       "workloads": [
         "butlers-up"
       ]
-    },
-    "src/butlers/core/vendor_door_proposer.py::<module>::url::5463f678a450471cd1c500713c49ec1a8df95381a8205133552894d8851af681": {
-      "class": "reference",
-      "observed": {
-        "authorities": [],
-        "config": null,
-        "count": 1,
-        "kind": "url",
-        "path": "src/butlers/core/vendor_door_proposer.py",
-        "scope": "<module>",
-        "sha256": "5463f678a450471cd1c500713c49ec1a8df95381a8205133552894d8851af681"
-      },
-      "reason": "URL-template parsing and matching against a stored event's text (regex, urlsplit and https:// prefix checks); vendor_door_proposer makes no network call, nothing dials it.",
-      "resolver": null,
-      "sites": [],
-      "workloads": []
-    },
-    "src/butlers/core/vendor_door_proposer.py::_parse_template::url::66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8": {
-      "class": "reference",
-      "observed": {
-        "authorities": [],
-        "config": null,
-        "count": 2,
-        "kind": "url",
-        "path": "src/butlers/core/vendor_door_proposer.py",
-        "scope": "_parse_template",
-        "sha256": "66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8"
-      },
-      "reason": "URL-template parsing and matching against a stored event's text (regex, urlsplit and https:// prefix checks); vendor_door_proposer makes no network call, nothing dials it.",
-      "resolver": null,
-      "sites": [],
-      "workloads": []
-    },
-    "src/butlers/core/vendor_door_proposer.py::candidate_urls::url::66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8": {
-      "class": "reference",
-      "observed": {
-        "authorities": [],
-        "config": null,
-        "count": 1,
-        "kind": "url",
-        "path": "src/butlers/core/vendor_door_proposer.py",
-        "scope": "candidate_urls",
-        "sha256": "66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8"
-      },
-      "reason": "URL-template parsing and matching against a stored event's text (regex, urlsplit and https:// prefix checks); vendor_door_proposer makes no network call, nothing dials it.",
-      "resolver": null,
-      "sites": [],
-      "workloads": []
-    },
-    "src/butlers/core/vendor_door_proposer.py::template_from_url::url::66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8": {
-      "class": "reference",
-      "observed": {
-        "authorities": [],
-        "config": null,
-        "count": 2,
-        "kind": "url",
-        "path": "src/butlers/core/vendor_door_proposer.py",
-        "scope": "template_from_url",
-        "sha256": "66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8"
-      },
-      "reason": "URL-template parsing and matching against a stored event's text (regex, urlsplit and https:// prefix checks); vendor_door_proposer makes no network call, nothing dials it.",
-      "resolver": null,
-      "sites": [],
-      "workloads": []
-    },
-    "roster/finance/migrations/021_vendor_door_backfill.py::<module>::url::2b4326c4d1caf839fa35c8eb0419b959fad9c9ef94b349a7997cf52e85b67273": {
-      "class": "reference",
-      "observed": {
-        "authorities": [
-          "%:443"
-        ],
-        "config": null,
-        "count": 1,
-        "kind": "url",
-        "path": "roster/finance/migrations/021_vendor_door_backfill.py",
-        "scope": "<module>",
-        "sha256": "2b4326c4d1caf839fa35c8eb0419b959fad9c9ef94b349a7997cf52e85b67273"
-      },
-      "reason": "SQL LIKE 'https://%' filter in an alembic data migration that backfills vendor-door proposals from stored subscription links; the discovered authority %:443 is the LIKE wildcard, not a host, and nothing dials it.",
-      "resolver": null,
-      "sites": [],
-      "workloads": []
-    },
-    "src/butlers/core/vendor_door_resolver.py::build_url::url::66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8": {
-      "class": "reference",
-      "observed": {
-        "authorities": [],
-        "config": null,
-        "count": 3,
-        "kind": "url",
-        "path": "src/butlers/core/vendor_door_resolver.py",
-        "scope": "build_url",
-        "sha256": "66dfeeedabf1f022d223bd6b9f464d1ca241d6da54ab7ade5b2c7758b4e08fa8"
-      },
-      "reason": "Rebuilds a vendor-door https URL from a confirmed template; the result is rendered only as an open_link inline-keyboard button (self_links -> _routing reply markup) and never fetched server-side. vendor_door_resolver imports no network client.",
-      "resolver": null,
-      "sites": [],
-      "workloads": []
-    },
-    "roster/relationship/tools/public_mcp_proposal_import.py::<module>::config::0c6cd6a7f0dc86ea73f4f1332b8caa946102d3c23fda0a2f1be05bdc586bf82f": {
-      "class": "site",
-      "observed": {
-        "authorities": [],
-        "config": "BUTLERS_MCP_PROPOSALS_DB_HOST",
-        "count": 1,
-        "kind": "config",
-        "path": "roster/relationship/tools/public_mcp_proposal_import.py",
-        "scope": "<module>",
-        "sha256": "0c6cd6a7f0dc86ea73f4f1332b8caa946102d3c23fda0a2f1be05bdc586bf82f"
-      },
-      "reason": "BUTLERS_MCP_PROPOSALS_DB_HOST locates the existing database peer only (the mcp_proposals_reader login to butlers_public on postgres-<env>:5432, defaulting to POSTGRES_HOST); no arbitrary external endpoint is admitted.",
-      "resolver": null,
-      "sites": [
-        "database"
-      ],
-      "workloads": [
-        "butlers-up"
-      ]
-    },
-    "src/butlers/modules/gmail/__init__.py::<module>::url::0e16c28d2174f5e7232ae63e00ff7f0a6c472ed74d36a28ca3e383e0dd85089f": {
-      "class": "reference",
-      "observed": {
-        "path": "src/butlers/modules/gmail/__init__.py",
-        "scope": "<module>",
-        "kind": "url",
-        "sha256": "0e16c28d2174f5e7232ae63e00ff7f0a6c472ed74d36a28ca3e383e0dd85089f",
-        "authorities": [
-          "www.googleapis.com:443"
-        ],
-        "config": null,
-        "count": 1
-      },
-      "reason": "OAuth scope identifier, not an HTTP request destination.",
-      "resolver": null,
-      "sites": [],
-      "workloads": []
-    },
-    "src/butlers/modules/gmail/__init__.py::<module>::url::92ed57bb8b360facc58eb02f725fa685ba4fb969305961788d39dc500a01bdec": {
-      "class": "external",
-      "observed": {
-        "path": "src/butlers/modules/gmail/__init__.py",
-        "scope": "<module>",
-        "kind": "url",
-        "sha256": "92ed57bb8b360facc58eb02f725fa685ba4fb969305961788d39dc500a01bdec",
-        "authorities": [
-          "gmail.googleapis.com:443"
-        ],
-        "config": null,
-        "count": 1
-      },
-      "reason": "Outbound provider base/path at this owning source; each reachable workload must declare this exact host/port.",
-      "resolver": null,
-      "sites": [],
-      "workloads": [
-        "butlers-up"
-      ]
-    },
-    "src/butlers/core/qa/investigator_job.py::<module>::config::5d5eb8ae6f2ba5588dfcf30547864ae0e082a95c17f3ae05767e3f361e8f8670": {
-      "class": "dynamic",
-      "observed": {
-        "path": "src/butlers/core/qa/investigator_job.py",
-        "scope": "<module>",
-        "kind": "config",
-        "sha256": "5d5eb8ae6f2ba5588dfcf30547864ae0e082a95c17f3ae05767e3f361e8f8670",
-        "authorities": [],
-        "config": "ANTHROPIC_BASE_URL",
-        "count": 1
-      },
-      "reason": "Investigator template sets ANTHROPIC_BASE_URL for the future credential-injecting model proxy; configured, not an authority grant, and the qa-investigator profile declares no route.",
-      "resolver": {
-        "path": "src/butlers/egress/claude.py",
-        "sha256": "7908370f2efc79ee5d94141b2b031718372dca9a31d231a020b460a53f18bcc8",
-        "source": "ANTHROPIC_BASE_URL",
-        "symbol": "child_environment"
-      },
-      "sites": [],
-      "workloads": [
-        "qa-investigator"
-      ]
-    },
-    "src/butlers/core/qa/investigator_job.py::build_investigator_job::config::5d5eb8ae6f2ba5588dfcf30547864ae0e082a95c17f3ae05767e3f361e8f8670": {
-      "class": "dynamic",
-      "observed": {
-        "path": "src/butlers/core/qa/investigator_job.py",
-        "scope": "build_investigator_job",
-        "kind": "config",
-        "sha256": "5d5eb8ae6f2ba5588dfcf30547864ae0e082a95c17f3ae05767e3f361e8f8670",
-        "authorities": [],
-        "config": "ANTHROPIC_BASE_URL",
-        "count": 1
-      },
-      "reason": "Investigator template sets ANTHROPIC_BASE_URL for the future credential-injecting model proxy; configured, not an authority grant, and the qa-investigator profile declares no route.",
-      "resolver": {
-        "path": "src/butlers/egress/claude.py",
-        "sha256": "7908370f2efc79ee5d94141b2b031718372dca9a31d231a020b460a53f18bcc8",
-        "source": "ANTHROPIC_BASE_URL",
-        "symbol": "child_environment"
-      },
-      "sites": [],
-      "workloads": [
-        "qa-investigator"
-      ]
-    },
-    "src/butlers/core/qa/k8s_job_process.py::<module>::url::1710ce7a0d4dfc0db490b6b6747644ffbb86e00748dd9562d4bee835e077b083": {
-      "class": "site",
-      "observed": {
-        "path": "src/butlers/core/qa/k8s_job_process.py",
-        "scope": "<module>",
-        "kind": "url",
-        "sha256": "1710ce7a0d4dfc0db490b6b6747644ffbb86e00748dd9562d4bee835e077b083",
-        "authorities": [
-          "kubernetes.default.svc:443"
-        ],
-        "config": null,
-        "count": 1
-      },
-      "reason": "The QA launcher (bu-ejow5p.11) creates and observes per-attempt investigator Jobs through the in-cluster API server with the daemon's own projected token. The API server is not a chart peer, so the deployment locates it as the kube-apiserver site; the investigator pods themselves reach nothing.",
-      "resolver": null,
-      "sites": [
-        "kube-apiserver"
-      ],
-      "workloads": [
-        "butlers-up"
-      ]
-    },
-    "src/butlers/core/qa/k8s_job_process.py::K8sJobProcess.in_cluster::factory::8e5fbf40bb7e170420f2a04d3b4d6d18e2a8f8193657adb77630bd90551e4a4a": {
-      "class": "site",
-      "observed": {
-        "path": "src/butlers/core/qa/k8s_job_process.py",
-        "scope": "K8sJobProcess.in_cluster",
-        "kind": "factory",
-        "sha256": "8e5fbf40bb7e170420f2a04d3b4d6d18e2a8f8193657adb77630bd90551e4a4a",
-        "authorities": [],
-        "config": null,
-        "count": 1
-      },
-      "reason": "The QA launcher (bu-ejow5p.11) creates and observes per-attempt investigator Jobs through the in-cluster API server with the daemon's own projected token. The API server is not a chart peer, so the deployment locates it as the kube-apiserver site; the investigator pods themselves reach nothing.",
-      "resolver": null,
-      "sites": [
-        "kube-apiserver"
-      ],
-      "workloads": [
-        "butlers-up"
-      ]
     }
   },
   "local_resolvers": {
@@ -6048,7 +6108,7 @@
   "schema": "butlers.egress-profile-coverage/v2",
   "topology": {
     "deploy/helm/butlers/templates/_helpers.tpl": {
-      "sha256": "592b34223dd2c559fb4011b88a9eb2534abe142ec4206b6ce6686f4a30888dbd"
+      "sha256": "5ce61604d930b841e79ce77bdbeb544738216f82a588d08001baf245b82dc341"
     },
     "deploy/helm/butlers/templates/butlers-control.yaml": {
       "sha256": "744448dcaa3b8babad381a43dc8d875394760759cc29fb528069105c9f2b0d76"
@@ -6063,7 +6123,7 @@
       "sha256": "6fde06aa81b59879f26f5147abdb7afb4ffd41fb7a59a1823a7c31b54ed24728"
     },
     "deploy/helm/butlers/templates/cronjobs.yaml": {
-      "sha256": "174eccfe628196cc18d86b6175b4284301d5adb67169e1751313505d12b19697"
+      "sha256": "86651e6b051f285c2b6fe4206b3f871d3eaeb34160ecae9846dd283e34a6e8fe"
     },
     "deploy/helm/butlers/templates/dashboard-api.yaml": {
       "sha256": "698ee50c99d1bd427ae28fcf6391b106597c2ad3df23e818cebb229828f071f9"
@@ -6093,7 +6153,7 @@
       "sha256": "669674d69a67035c684be29a85f4a62362911fb8ec549e50550f74b5529c5240"
     },
     "deploy/helm/butlers/templates/service-plane-accounts.yaml": {
-      "sha256": "0d0e63bb8391a8d2ef826855c90517e143e56f9845dae849b0b4383ba4ca7aaf"
+      "sha256": "7522c7b06a27980469cf646892cd5fb6fa4abc388ace5419e7e717554e5bb5c3"
     },
     "deploy/helm/butlers/templates/session-host.yaml": {
       "sha256": "10d1ef5fb29422af790857f4ed68a0d4c85cad220f3b925847c4f60b2e35ab95"
