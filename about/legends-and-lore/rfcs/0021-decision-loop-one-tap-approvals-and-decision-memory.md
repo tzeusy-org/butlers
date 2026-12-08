@@ -4,7 +4,7 @@
 **Date:** 2026-07-02
 **Related:** RFC 0011 (insight anti-spam patterns), RFC 0017 (owner-routing safety),
 RFC 0019 (proactive egress dispositions), `about/heart-and-soul/security.md`
-(Approval Gates), OpenSpec change `decision-loop-one-tap-approvals`
+(Approval Gates), OpenSpec specs `module-approvals`, `module-telegram`, `connector-telegram-bot`, `core-notify` and `autonomy-tracker`
 
 ---
 
