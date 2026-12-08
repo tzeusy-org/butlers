@@ -2,7 +2,7 @@
 
 A projection grant lets one non-owner surface (a wall display, an e-ink panel, a
 Home Assistant REST sensor) read exactly one projection route without the owner
-key or cookie. Spec: ``openspec/changes/add-ambient-projection-grants``
+key or cookie. Spec: ``openspec/specs/ambient-projections``
 (REQ-ambient-projections-001..003); owner decision bu-xfhsrz (option B).
 
 Only the SHA-256 digest of a token is stored. The token is returned once, at mint.

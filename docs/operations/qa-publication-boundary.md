@@ -173,12 +173,16 @@ different export for the same attempt refuses (`export_changed`), and a store fa
 (`export_unretained`) with nothing sent. `load_retained_export` re-derives every object id and the
 digest, so altered stored bytes refuse with `export_tampered`.
 
-Only `butler_qa_rw` inserts (forced row security, as for the ledger); every runtime role reads, since
-the bytes already passed `validate_anonymized()` and are what a successful publication makes public.
-No role can delete a row (there is no DELETE policy), and the only rewrite is a prune. The BEFORE
-UPDATE trigger (`qa_publication_exports_immutable`) refuses every other rewrite, from a privileged login
-too. Only the last schema to leave `core_294` drops the table, and only while no export row exists,
-pruned or not. The table is excluded from `deploy/backup/pg_dump.sh` for the same reason as the ledger.
+Only `butler_qa_rw` inserts (forced row security, as for the ledger), and under `core_395` only
+`butler_qa_rw` and the table owner (the dashboard API and migration downgrade checks) may read:
+table privileges for `PUBLIC` and unrelated runtime roles are revoked, and the forced row-security
+`SELECT` policy (`qa_publication_exports_read`) fences unrelated runtime roles even after
+`scripts/init-db.sql` replays blanket public DML. The bytes still pass `validate_anonymized()`
+before retention. No role can delete a row (there is no DELETE policy), and the only rewrite is a
+prune. The BEFORE UPDATE trigger (`qa_publication_exports_immutable`) refuses every other rewrite,
+from a privileged login too. Only the last schema to leave `core_294` drops the table, and only
+while no export row exists, pruned or not. The table is excluded from `deploy/backup/pg_dump.sh`
+for the same reason as the ledger.
 
 Retention (migration `core_301`, bu-mc01y5.25). A retained export's object bytes are kept until its
 attempt has been terminal (`pr_merged`, `failed`, `unfixable`, `anonymization_failed`, `timeout`) for
@@ -210,11 +214,10 @@ unbound head, denied or missing whitelist), residual sensitive content in the PR
 an export that cannot be retained. The insert policy refuses a receipt for an attempt that already
 has a ledger operation, a retained export or a PR number, so a receipt only ever marks an attempt
 that never reached retention. The first receipt wins and a BEFORE UPDATE trigger
-(`qa_publication_refusals_immutable`) refuses rewrites from every role. The fence matches the
-exports table: only `butler_qa_rw` inserts (forced row security), every runtime role reads, there is
-no DELETE policy, the table is excluded from `deploy/backup/pg_dump.sh`, and only the last schema to
-leave `core_302` drops it, and only while it is empty. A receipt that cannot be written is logged
-and changes nothing, so the attempt reads `ambiguous`.
+(`qa_publication_refusals_immutable`) refuses rewrites from every role. The write fence matches the ledger: only `butler_qa_rw` inserts (forced row security), every runtime
+role reads, there is no DELETE policy, the table is excluded from `deploy/backup/pg_dump.sh`, and
+only the last schema to leave `core_302` drops it, and only while it is empty. A receipt that cannot
+be written is logged and changes nothing, so the attempt reads `ambiguous`.
 
 The case API reads `proposal_state` as `unpublished` only with a publisher trace (a retained export,
 pruned or not, or a refusal receipt) and the ledger's proof that no PR egress can have landed. A

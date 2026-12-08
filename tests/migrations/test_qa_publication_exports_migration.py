@@ -22,7 +22,13 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 
-from butlers.testing.migration import create_migrated_test_db, migration_db_name
+from alembic import command
+from butlers.migrations import _build_alembic_config
+from butlers.testing.migration import (
+    create_migrated_test_db,
+    create_migration_db,
+    migration_db_name,
+)
 from tests.migrations.test_qa_publication_operations_migration import _bootstrap_rerun
 
 pytestmark = [
@@ -105,11 +111,25 @@ def test_only_qa_retains_and_no_role_rewrites_a_retained_export(
     assert _as_role(db_url, "butler_general_rw", f"UPDATE {_TABLE} SET digest = '{'f' * 64}'") == 0
     for role in ("butler_qa_rw", "butler_general_rw"):
         assert _as_role(db_url, role, f"DELETE FROM {_TABLE}") == 0
-        seen = _as_role(db_url, role, f"SELECT 1 FROM {_TABLE} WHERE attempt_id = '{attempt_id}'")
-        assert seen == 1
+    assert (
+        _as_role(
+            db_url, "butler_qa_rw", f"SELECT 1 FROM {_TABLE} WHERE attempt_id = '{attempt_id}'"
+        )
+        == 1
+    )
+    # core_395: forced row security fences unrelated runtime roles even after init-db.sql replays.
+    assert (
+        _as_role(
+            db_url, "butler_general_rw", f"SELECT 1 FROM {_TABLE} WHERE attempt_id = '{attempt_id}'"
+        )
+        == 0
+    )
     engine = create_engine(db_url)
     try:
         with engine.connect() as conn:
+            owner_seen = conn.exec_driver_sql(
+                f"SELECT count(*) FROM {_TABLE} WHERE attempt_id = '{attempt_id}'"
+            ).scalar_one()
             forced = conn.exec_driver_sql(
                 "SELECT relrowsecurity, relforcerowsecurity FROM pg_class "
                 f"WHERE oid = '{_TABLE}'::regclass"
@@ -117,7 +137,7 @@ def test_only_qa_retains_and_no_role_rewrites_a_retained_export(
             guarded = conn.exec_driver_sql(
                 "SELECT count(*) FROM pg_trigger WHERE tgname = 'qa_publication_exports_immutable'"
             ).scalar_one()
-        assert (tuple(forced), guarded) == ((True, True), 1)
+        assert (owner_seen, tuple(forced), guarded) == (1, (True, True), 1)
     finally:
         engine.dispose()
 
@@ -439,3 +459,142 @@ def test_refusal_receipt_is_refused_once_the_attempt_reached_retention_or_a_pr(
     for attempt in (retained, with_pr, with_ledger):
         with pytest.raises(DBAPIError, match="row-level security"):
             _as_role(db_url, "butler_qa_rw", _refusal_sql(attempt))
+
+
+# --- core_395: least-privilege read ACLs and RLS policy (bu-ejow5p.17) ---
+
+
+def _table_privileges(db_url: str, role: str) -> set[str]:
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            return {
+                priv
+                for priv in ("SELECT", "INSERT", "UPDATE", "DELETE")
+                if conn.execute(
+                    text("SELECT has_table_privilege(:r, 'public.qa_publication_exports', :p)"),
+                    {"r": role, "p": priv},
+                ).scalar_one()
+            }
+    finally:
+        engine.dispose()
+
+
+def _owner_select_count(db_url: str, attempt_id: uuid.UUID) -> int:
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            return int(
+                conn.exec_driver_sql(
+                    f"SELECT count(*) FROM {_TABLE} WHERE attempt_id = '{attempt_id}'"
+                ).scalar_one()
+            )
+    finally:
+        engine.dispose()
+
+
+def test_core_395_least_privilege_read_grants_rls_and_downgrade(postgres_container) -> None:
+    """core_395 (bu-ejow5p.17): restrict SELECT to butler_qa_rw and the table owner."""
+    fresh_name = migration_db_name()
+    fresh_url = create_migration_db(postgres_container, fresh_name)
+    first = _build_alembic_config(fresh_url, chains=["core"], target_schema="general")
+    second = _build_alembic_config(fresh_url, chains=["core"], target_schema="health")
+    command.upgrade(first, "core_395")
+    command.upgrade(second, "core_395")
+
+    attempt = _new_attempt(fresh_url)
+    assert _as_role(fresh_url, "butler_qa_rw", _insert_sql(attempt)) == 1
+
+    # Fresh migrated ACLs: only butler_qa_rw holds runtime privileges (plus core_301 column UPDATE).
+    assert _table_privileges(fresh_url, "butler_qa_rw") == {"SELECT", "INSERT"}
+    assert _table_privileges(fresh_url, "butler_general_rw") == set()
+    assert _table_privileges(fresh_url, "connector_writer") == set()
+
+    engine = create_engine(fresh_url)
+    try:
+        with engine.connect() as conn:
+            public_grants = conn.exec_driver_sql(
+                "SELECT count(*) FROM pg_catalog.pg_class c "
+                "CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) a "
+                f"WHERE c.oid = '{_TABLE}'::regclass AND a.grantee = 0"
+            ).scalar_one()
+            col_update_objects = conn.exec_driver_sql(
+                f"SELECT has_column_privilege('butler_qa_rw', '{_TABLE}', 'objects', 'UPDATE')"
+            ).scalar_one()
+            col_update_pruned = conn.exec_driver_sql(
+                f"SELECT has_column_privilege('butler_qa_rw', '{_TABLE}', 'pruned_at', 'UPDATE')"
+            ).scalar_one()
+            col_update_digest = conn.exec_driver_sql(
+                f"SELECT has_column_privilege('butler_qa_rw', '{_TABLE}', 'digest', 'UPDATE')"
+            ).scalar_one()
+    finally:
+        engine.dispose()
+    assert public_grants == 0
+    assert (col_update_objects, col_update_pruned, col_update_digest) == (True, True, False)
+
+    # Allowed readers (QA role + table owner / dashboard path) see the row; others are denied.
+    select_row = f"SELECT 1 FROM {_TABLE} WHERE attempt_id = '{attempt}'"
+    assert _as_role(fresh_url, "butler_qa_rw", select_row) == 1
+    assert _owner_select_count(fresh_url, attempt) == 1
+    for denied in ("butler_general_rw", "connector_writer"):
+        with pytest.raises(DBAPIError, match="permission denied"):
+            _as_role(fresh_url, denied, select_row)
+
+    # Multi-schema downgrade: leaving core_395 on one schema keeps the ACL and RLS fence while
+    # another schema remains at core_395.
+    command.downgrade(first, "core_394")
+    assert _table_privileges(fresh_url, "butler_general_rw") == set()
+    with pytest.raises(DBAPIError, match="permission denied"):
+        _as_role(fresh_url, "butler_general_rw", select_row)
+
+    # Last schema leaving core_395 restores core_294's SELECT grant and USING (true) policy
+    # without disturbing retained rows or core_301 retention guards.
+    command.downgrade(second, "core_394")
+    assert _table_privileges(fresh_url, "butler_general_rw") == {"SELECT"}
+    assert _table_privileges(fresh_url, "connector_writer") == {"SELECT"}
+    assert _as_role(fresh_url, "butler_general_rw", select_row) == 1
+    assert _as_role(fresh_url, "butler_qa_rw", select_row) == 1
+    assert _owner_select_count(fresh_url, attempt) == 1
+
+    # Re-upgrading re-tightens ACLs and RLS, and forced RLS continues to hide rows from
+    # unrelated runtime roles even after init-db.sql replays blanket public DML.
+    command.upgrade(first, "core_395")
+    assert _table_privileges(fresh_url, "butler_general_rw") == set()
+    migration_user = urlparse(fresh_url).username
+    assert migration_user is not None
+    _bootstrap_rerun(postgres_container, fresh_name, migration_user)
+    assert _as_role(fresh_url, "butler_qa_rw", select_row) == 1
+    assert _owner_select_count(fresh_url, attempt) == 1
+    for denied in ("butler_general_rw", "connector_writer"):
+        assert _as_role(fresh_url, denied, select_row) == 0
+
+    # A subsequent schema upgrade converges drifted post-replay ACLs (stripping blanket DML on
+    # unrelated roles and table-level UPDATE/DELETE on butler_qa_rw) while preserving core_301
+    # column-level UPDATE and triggers.
+    command.upgrade(second, "core_395")
+    assert _table_privileges(fresh_url, "butler_qa_rw") == {"SELECT", "INSERT"}
+    assert _table_privileges(fresh_url, "butler_general_rw") == set()
+    with pytest.raises(DBAPIError, match="permission denied"):
+        _as_role(fresh_url, "butler_general_rw", select_row)
+    assert _as_role(fresh_url, "butler_qa_rw", select_row) == 1
+    assert _owner_select_count(fresh_url, attempt) == 1
+    engine = create_engine(fresh_url)
+    try:
+        with engine.connect() as conn:
+            col_update_pruned = conn.exec_driver_sql(
+                f"SELECT has_column_privilege('butler_qa_rw', '{_TABLE}', 'pruned_at', 'UPDATE')"
+            ).scalar_one()
+            triggers = {
+                row[0]
+                for row in conn.exec_driver_sql(
+                    "SELECT tgname FROM pg_trigger "
+                    f"WHERE tgrelid = '{_TABLE}'::regclass AND NOT tgisinternal"
+                ).fetchall()
+            }
+    finally:
+        engine.dispose()
+    assert col_update_pruned is True
+    assert {
+        "qa_publication_exports_immutable",
+        "qa_publication_exports_unpruned_insert",
+    } <= triggers

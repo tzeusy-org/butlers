@@ -157,8 +157,8 @@ change the existing QA source-type vocabulary.
 The dashboard lifespan SHALL supervise exactly one named expected-infinite
 task for each current loop: `secrets_lifecycle`, `model_verify`,
 `fleet_events_bridge`, `settings_console_delta`, `secrets_staleness`,
-`migration_drift`, `calendar_sync_deadman`, `external_deadman`, and
-`restore_drill`. `external_deadman` SHALL be registered only when its target
+`migration_drift`, `calendar_sync_deadman`, `calendar_overcommitment`,
+`external_deadman`, and `restore_drill`. `external_deadman` SHALL be registered only when its target
 URL is configured. An unconfigured `EXTERNAL_DEADMAN_URL` SHALL start no
 external-deadman loop and produce no `external-deadman-stale` QA finding, but
 the `infra_state` producer SHALL retain one durable, content-blind
@@ -172,7 +172,7 @@ cancellation SHALL cancel and await every registered loop, including calendar
 deadman, and SHALL NOT restart a loop cancelled for shutdown.
 
 ID: REQ-infrastructure-reliability-001
-Source: `[Observed] src/butlers/core/qa/sources/infra_state.py` unconfigured-assurance observation; RFC 0015 §D1
+Source: `[Observed] src/butlers/core/qa/sources/infra_state.py` unconfigured-assurance observation; RFC 0015 §D1; bu-vcjgo8 (design D2 of the deleted change add-owner-condition-producers, git history); owner-condition-ledger REQ-owner-condition-ledger-007
 Scope: v1-mandatory
 
 #### Scenario: Unexpected loop return is restarted

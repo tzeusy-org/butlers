@@ -330,9 +330,9 @@ _REPLAY_WIDENED: dict[str, RelationGrant] = {
         "migration: QA suppression control; QA butler only, no other butler or connector",
     ),
     "qa_publication_exports": _replay_widened(
-        _SELECT,
+        _NONE,
         {"butler_qa_rw": frozenset({"SELECT", "INSERT"})},
-        "migration: QA butler appends; others read",
+        "core_395: QA butler only (dashboard reads as table owner); FORCE RLS fences a replay",
     ),
     "qa_publication_operations": _replay_widened(
         _SELECT,

@@ -69,12 +69,12 @@ workflow and to the Docker image build.
 
 ### Requirement: LLM CLI runtime toolchain is pinned and auditable
 
-The runtime base image SHALL install the LLM CLI tools the spawner depends on
-(`@anthropic-ai/claude-code`, `@google/gemini-cli`, `@openai/codex`,
-`opencode-ai`) and the Node.js major version at explicit pinned versions, never at
-a floating `latest`. The runtime image SHALL expose an auditable manifest of the
-installed CLI versions so a session's toolchain is recorded and a CLI upgrade is a
-deliberate, reviewed change.
+- The runtime base image SHALL install the LLM CLI tools the spawner depends on (`@anthropic-ai/claude-code`, `@google/gemini-cli`, `@openai/codex`, `opencode-ai`) and the Node.js major version at explicit pinned versions, never at a floating `latest`. The runtime image SHALL expose an auditable manifest of the installed CLI versions so a session's toolchain is recorded and a CLI upgrade is a deliberate, reviewed change.
+- The current /opt/cli-versions.txt is the expected installed image-version authority; version-3 runtime-cli-sandbox-inputs.json binds paths but is not a package-version manifest. Serving evidence compares separately validated adapter-emitted CLI version with a safe bounded read of that actual asset. Dockerfile pins alone are build intent, not runtime observation. Missing either side gives unknown; a mismatch yields diagnostic cli_version_drift without automatic upgrade, provider --version execution, credential change, work rejection or deployed-fleet claim.
+
+ID: REQ-build-reproducibility-001
+Source: bu-s11n0s.6 original outcome; protected 6cfc4eeac9003c0321a892d02b9865113cdccb72; serving protocol P1-P9
+Scope: v1-mandatory
 
 #### Scenario: Global CLIs are version-pinned
 

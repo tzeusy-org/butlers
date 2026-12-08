@@ -1,4 +1,10 @@
-## ADDED Requirements
+# Ambient Projections
+
+## Purpose
+
+Ambient projections let a wall display, an e-ink panel or a Home Assistant sensor show the system's state without holding owner authority. The owner mints one narrow grant per surface in `public.ambient_projections` (core_291): a label, surface kind, audience class (`household` or `owner_private`), route scope (`glance`), the SHA-256 digest of the token, the expected fetch interval and the last fetch. A grant unlocks exactly one route, `GET /api/projections/{id}/glance`, which returns a deterministic, audience-redacted payload with a visible expiry and no model call. Owner-session routes `GET`, `POST` and `DELETE /api/projections` manage grants, and the dashboard's Settings > Projections page lists, revokes and rotates them. A surface that stops fetching raises one low-severity `projection` attention item in the dashboard briefing.
+
+## Requirements
 
 ### Requirement: Owner-minted projection grants
 

@@ -524,8 +524,12 @@ The spawner SHALL resolve the model dynamically at spawn time using the model ca
 - **AND** explicit pool-free direct-adapter mode remains a test-harness path, not a live fallback
 
 ### Requirement: Runtime Failure Classification
-The spawner SHALL classify runtime failures before deciding whether automatic model
-failover is safe.
+- The spawner SHALL classify runtime failures before deciding whether automatic model failover is safe.
+- A strict typed terminal is_error=true or provider equivalent is failure even at process exit0 and even with result text. Its dispatch outcome is runtime_failure as required by bu-s11n0s.6; eligibility remains separately default closed for max-turns/budget/permission/unknown and merges existing daemon tool-call evidence. This is the one routing effect of serving evidence: a false success does not reset route health. Unknown ordinary exceptions and the side-effect, guardrail, allowance and cancellation gates keep the outcomes and retry rules this spec states for them.
+
+ID: REQ-core-spawner-017
+Source: bu-s11n0s.6 original outcome; protected 6cfc4eeac9003c0321a892d02b9865113cdccb72; serving protocol P1-P9
+Scope: v1-mandatory
 
 #### Scenario: Systemic runtime failure is eligible
 - **WHEN** a runtime adapter fails before any side-effect-capable work is observed
@@ -556,9 +560,13 @@ failover is safe.
 - **THEN** it SHALL classify the failure as not failover-eligible
 
 ### Requirement: Logical Session Attempt Orchestration
-The spawner SHALL keep automatic model failover attempts bounded and auditable.
+- The spawner SHALL keep automatic model failover attempts bounded and auditable.
+- Each provider invocation SHALL produce attempt-grained spend evidence: the spawner writes the dispatch-attempt row first, then writes exactly one token-usage row referencing that attempt. Parseable provider usage is `measured`; absence of parseable usage is `unmeasurable` with NULL token buckets.
+- Exactly one aggregate ledger row remains the quota/operational-ceiling route total. An invoked attempt additionally commits its bounded served record and zero or more separately keyed model_served_usage rows atomically, tagged provider_breakdown. No total plus breakdown is charged twice. Stable owned attempt_key replay returns the same attempt id only after exact receipt comparison; conflicting replay is zero-effect/degraded. Each internal execution has separate evidence before first-info overwrite. Missing/partial/cumulative-without-baseline usage or reported cost remains explicitly unknown. Persistence failure does not alter the runtime verdict or failover safety. Every mutable evidence producer SHALL use an invocation-owned worker/collector and SHALL copy its immutable evidence before persistence awaits or worker reuse. Discretion SHALL instantiate a fresh existing create_worker() for each invocation instead of consuming the cached parent's mutable last-call metadata; the spawner SHALL preserve its exclusive pooled worker lifecycle. Competing, cancelled, early-failed and late-final invocations SHALL NOT exchange metadata or refill an unknown record from another call.
 
-Each provider invocation SHALL produce attempt-grained spend evidence: the spawner writes the dispatch-attempt row first, then writes exactly one token-usage row referencing that attempt. Parseable provider usage is `measured`; absence of parseable usage is `unmeasurable` with NULL token buckets.
+ID: REQ-core-spawner-018
+Source: bu-s11n0s.6 original outcome; protected 6cfc4eeac9003c0321a892d02b9865113cdccb72; serving protocol P1-P9
+Scope: v1-mandatory
 
 #### Scenario: Successful fallback completes logical session once
 - **WHEN** the primary model fails with a failover-eligible error
