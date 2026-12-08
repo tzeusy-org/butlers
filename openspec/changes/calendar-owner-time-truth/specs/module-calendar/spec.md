@@ -73,12 +73,14 @@ scheduled-task mirror SHALL never be adopted either, because the task's cron exp
 `next_run_at` own its time: an edit to it is always reverted with a receipt that gives that reason.
 An adoption SHALL write the edit to the reminder row (or cancel the row, for a delete), write
 one receipt row that carries the hash of the ACL snapshot it relied on, propose exactly one insight
-candidate through the broker, and park one approvals card whose call is the exact inverse. The undo
-of an adopted move is bound to the etag the adoption left and declines when the event changed since.
-The undo of an adopted delete restores the row's prior terms and un-cancels it, and the mirror then
-pushes a new provider copy (its provider id may differ); it is bound to the row's state after the
-adoption and declines when the row has been rescheduled or changed since. A replayed pass SHALL add
-no second receipt, candidate or card.
+candidate through the broker, and park one approvals card, whose call is `calendar_undo_owner_edit`
+for that receipt. Adoption takes Google's time even when Butlers changed the time in the same
+window: the order cannot be known, and the receipt tells the owner. The undo of an adopted move or
+delete is bound to the row's state after the adoption (start, end and status) and declines when the
+row has been rescheduled or changed since. Undoing a move patches Google back, with no new receipt.
+Undoing a delete restores the row's prior terms and un-cancels it, and the mirror then pushes a new
+provider copy (its provider id may differ). A replayed pass SHALL add no second receipt, candidate
+or card.
 
 ID: REQ-module-calendar-065
 Source: bu-5ii4gj.10 slices R-S4, gesture S2; owner decision 2026-12-08
@@ -116,8 +118,8 @@ Scope: v1-mandatory
 
 #### Scenario: Undo of an adopted move puts the earlier terms back
 
-- **WHEN** the owner approves the undo card of an adopted move and the event is still as the adoption left it (its etag is unchanged)
-- **THEN** the row SHALL return to its earlier terms and the provider copy SHALL follow; if the event changed since, the card SHALL decline and write nothing
+- **WHEN** the owner approves the undo card of an adopted move and the row is still as the adoption left it (start, end and status)
+- **THEN** the row SHALL return to its earlier terms, the provider copy SHALL be patched back, and no new receipt SHALL be written; if the row changed since, the card SHALL decline and write nothing
 
 #### Scenario: Undo of an adopted delete restores the row
 
@@ -149,7 +151,7 @@ Scope: v1-mandatory
 - **WHEN** a user manually moves, edits or deletes a pushed butler-owned event (a scheduled task or internal reminder) directly on Google Calendar
 - **AND** the next sync cycle runs
 - **THEN** the provider sync persists the edited copy to the projection with its butler-generated metadata, like any other butler-generated event (there is no butler-generated filter)
-- **AND** the mirror pass SHALL compare the provider copy's title, start and end, or its absence or cancellation, with the terms of the task or reminder row, and on a difference SHALL either adopt the edit (REQ-module-calendar-065) or restore the butler's state on Google and write one receipt row recording what the edit was and that it was reverted
+- **AND** the mirror pass SHALL compare the provider copy's title, start and end, or its absence or cancellation, with the terms of the task or reminder row (when a push is due because the butler's own terms changed, with the view the last push sent instead, so the butler's own change is not mistaken for an edit), and on a difference SHALL either adopt the edit (REQ-module-calendar-065) or restore the butler's state on Google and write one receipt row recording what the edit was and that it was reverted
 - **AND** the projection converges on the resulting state on the following sync
 - **BECAUSE** the butler's database is authoritative for butler-owned events; Google is a mirror for them
 
