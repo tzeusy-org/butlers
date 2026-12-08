@@ -98,6 +98,27 @@ def test_resolve_and_lookup_block_symlink_escapes_and_missing_files(tmp_path: Pa
     _write(repo, "src/butlers/connectors/real.py")
     with pytest.raises(SpecIndexUnavailableError):
         SpecTraceIndex.from_repo(repo)
+    spec_link.unlink()
+
+    # Intra-repo symlink pointing outside openspec/specs (e.g. README.md) must fail closed.
+    readme = _write(repo, "README.md", "## Requirements\n\n### Requirement: Readme\nNot a spec.\n")
+    spec_link.symlink_to(readme)
+    with pytest.raises(SpecIndexUnavailableError):
+        SpecTraceIndex.from_repo(repo)
+    spec_link.unlink()
+
+    # Intra-repo symlinked capability directory resolving outside openspec/specs must fail closed.
+    dir_link = repo / "openspec" / "specs" / "dir-escape"
+    dir_link.symlink_to(repo / "src")
+    with pytest.raises(SpecIndexUnavailableError):
+        SpecTraceIndex.from_repo(repo)
+    dir_link.unlink()
+
+    # Non-UTF-8 spec.md must raise SpecIndexUnavailableError rather than leaking UnicodeDecodeError.
+    bad_utf8 = repo / "openspec" / "specs" / "evil-cap" / "spec.md"
+    bad_utf8.write_bytes(b"\xff\xfe\x00invalid utf-8")
+    with pytest.raises(SpecIndexUnavailableError):
+        SpecTraceIndex.from_repo(repo)
 
 
 def test_canonical_path_to_capability_mapping_for_src_and_roster(tmp_path: Path) -> None:

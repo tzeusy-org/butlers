@@ -83,6 +83,7 @@ async def _no_history(_root, _finding) -> list[str]:
 
 
 async def _build(pool, finding=None, **kwargs):
+    kwargs.setdefault("governing_specs", _no_history)
     return await build_evidence_bundle(
         pool,
         finding or _finding(),
