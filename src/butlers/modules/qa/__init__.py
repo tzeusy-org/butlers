@@ -686,7 +686,18 @@ class QaModule(Module):
         if settings is None:
             return None
         if self._isolation is None:
+            from butlers.core.qa.investigator_job import EphemeralPostgresSidecar
+
             runner = K8sJobProcess.in_cluster(namespace=settings.namespace)
+            ephemeral_pg = (
+                EphemeralPostgresSidecar(
+                    image=settings.ephemeral_postgres_image,
+                    port=settings.ephemeral_postgres_port,
+                    uid=settings.ephemeral_postgres_uid,
+                )
+                if settings.ephemeral_postgres_enabled
+                else None
+            )
             self._isolation = JobIsolation(
                 namespace=runner.namespace,
                 release=settings.release,
@@ -695,6 +706,7 @@ class QaModule(Module):
                 exchange_root=settings.exchange_root,
                 runner=runner,
                 model_proxy_url=settings.model_proxy_url,
+                ephemeral_postgres=ephemeral_pg,
             )
         return self._isolation
 

@@ -26,6 +26,7 @@ import copy
 import re
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Final
 
 from butlers.core.qa.egress_gate import DEFAULT_DEADLINE_S as EGRESS_GATE_DEADLINE_S
@@ -62,9 +63,116 @@ CONTAINMENT_LABEL: Final[str] = "butlers.io/qa-containment"
 ALLOWED_ENV_NAMES: Final[frozenset[str]] = frozenset(
     {"HOME", "TMPDIR", "PATH", "ANTHROPIC_BASE_URL", "GIT_TERMINAL_PROMPT", "LANG"}
 )
+#: Loopback-only scratch Postgres DSN env var added ONLY when ``ephemeral_postgres`` is enabled.
+EPHEMERAL_PG_DSN_ENV: Final[str] = "QA_EPHEMERAL_PG_DSN"
+EPHEMERAL_PG_CONTAINER_NAME: Final[str] = "qa-ephemeral-postgres"
+EPHEMERAL_PG_DEFAULT_IMAGE: Final[str] = (
+    "pgvector/pgvector@sha256:cd4ccfdaf62cbfeb5c6ee19ef0dd663406d4ed740c320b324d016a90e85385b3"
+)
+EPHEMERAL_PG_DEFAULT_PORT: Final[int] = 5439
+EPHEMERAL_PG_DEFAULT_UID: Final[int] = 999
+EPHEMERAL_PG_DEFAULT_USER: Final[str] = "qa_ephemeral"
+EPHEMERAL_PG_DEFAULT_PASSWORD: Final[str] = "scratch"
+EPHEMERAL_PG_DEFAULT_DB: Final[str] = "postgres"
+EPHEMERAL_PG_DEFAULT_RESOURCES: Final[dict[str, dict[str, str]]] = {
+    "requests": {"cpu": "100m", "memory": "256Mi", "ephemeral-storage": "256Mi"},
+    "limits": {"cpu": "1", "memory": "1Gi", "ephemeral-storage": "2Gi"},
+}
 _JOB_NAME_PREFIX: Final[str] = "qa-"
 _IMAGE_DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 _SAFE_ENV_VALUE = re.compile(r"^[ -~]{0,2048}$")
+
+
+@dataclass(frozen=True)
+class EphemeralPostgresSidecar:
+    """Configuration for the loopback-only, data-free Postgres native sidecar (bu-ejow5p.24)."""
+
+    image: str = EPHEMERAL_PG_DEFAULT_IMAGE
+    port: int = EPHEMERAL_PG_DEFAULT_PORT
+    uid: int = EPHEMERAL_PG_DEFAULT_UID
+    data_size_limit: str = "2Gi"
+    tmp_size_limit: str = "256Mi"
+    resources: dict[str, dict[str, str]] | None = None
+
+    @property
+    def dsn(self) -> str:
+        return (
+            f"postgresql://{EPHEMERAL_PG_DEFAULT_USER}:{EPHEMERAL_PG_DEFAULT_PASSWORD}"
+            f"@127.0.0.1:{self.port}/{EPHEMERAL_PG_DEFAULT_DB}"
+        )
+
+
+def _validate_ephemeral_pg(pg: EphemeralPostgresSidecar) -> None:
+    if not _IMAGE_DIGEST.search(pg.image):
+        raise InvestigatorJobError("ephemeral postgres image must be pinned by a sha256 digest")
+    if pg.uid < 100:
+        raise InvestigatorJobError("ephemeral postgres uid must be a non-root UID >= 100")
+    if not (1024 <= pg.port <= 65535) or pg.port == 5432 or (41100 <= pg.port <= 41112):
+        raise InvestigatorJobError(
+            "ephemeral postgres port must be in 1024..65535 and not 5432 or 41100..41112"
+        )
+    if not pg.data_size_limit or not pg.tmp_size_limit:
+        raise InvestigatorJobError("ephemeral postgres emptyDir size limits are required")
+
+
+def _build_ephemeral_pg_sidecar(pg: EphemeralPostgresSidecar) -> dict[str, Any]:
+    _validate_ephemeral_pg(pg)
+    return {
+        "name": EPHEMERAL_PG_CONTAINER_NAME,
+        "image": pg.image,
+        "restartPolicy": "Always",
+        "args": [
+            "-c",
+            "listen_addresses=127.0.0.1",
+            "-c",
+            f"port={pg.port}",
+            "-c",
+            "dynamic_shared_memory_type=mmap",
+            "-c",
+            "fsync=off",
+            "-c",
+            "synchronous_commit=off",
+            "-c",
+            "full_page_writes=off",
+        ],
+        "env": [
+            {"name": "POSTGRES_USER", "value": EPHEMERAL_PG_DEFAULT_USER},
+            {"name": "POSTGRES_PASSWORD", "value": EPHEMERAL_PG_DEFAULT_PASSWORD},
+            {"name": "POSTGRES_DB", "value": EPHEMERAL_PG_DEFAULT_DB},
+            {"name": "PGDATA", "value": "/var/lib/postgresql/data/pgdata"},
+        ],
+        "readinessProbe": {
+            "exec": {
+                "command": [
+                    "pg_isready",
+                    "-h",
+                    "127.0.0.1",
+                    "-p",
+                    str(pg.port),
+                    "-U",
+                    EPHEMERAL_PG_DEFAULT_USER,
+                    "-d",
+                    EPHEMERAL_PG_DEFAULT_DB,
+                ]
+            },
+            "periodSeconds": 5,
+            "timeoutSeconds": 2,
+        },
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "runAsNonRoot": True,
+            "runAsUser": pg.uid,
+            "runAsGroup": INVESTIGATOR_UID,
+            "capabilities": {"drop": ["ALL"]},
+        },
+        "resources": copy.deepcopy(pg.resources or EPHEMERAL_PG_DEFAULT_RESOURCES),
+        "volumeMounts": [
+            {"name": "qa-pg-data", "mountPath": "/var/lib/postgresql/data"},
+            {"name": "qa-pg-run", "mountPath": "/var/run/postgresql"},
+            {"name": "qa-pg-tmp", "mountPath": "/tmp"},
+        ],
+    }
 
 
 class InvestigatorJobError(ValueError):
@@ -125,6 +233,7 @@ def build_investigator_job(
     containment: str = "pod",
     resources: dict[str, dict[str, str]] | None = None,
     working_dir: str = WORKSPACE_MOUNT,
+    ephemeral_postgres: EphemeralPostgresSidecar | None = None,
 ) -> dict[str, Any]:
     """Render the Job manifest for one attempt (initial investigation or review follow-up).
 
@@ -162,6 +271,29 @@ def build_investigator_job(
     if model_proxy_url is not None:
         env.append(_env("ANTHROPIC_BASE_URL", model_proxy_url))
 
+    volumes: list[dict[str, Any]] = [
+        {"name": "home", "emptyDir": {"sizeLimit": SCRATCH_SIZE_LIMIT}},
+        {"name": "tmp", "emptyDir": {"sizeLimit": SCRATCH_SIZE_LIMIT}},
+        {
+            "name": "exchange",
+            "persistentVolumeClaim": {"claimName": exchange_claim},
+        },
+    ]
+    init_containers: list[dict[str, Any]] = []
+    if ephemeral_postgres is not None:
+        init_containers.append(_build_ephemeral_pg_sidecar(ephemeral_postgres))
+        env.append({"name": EPHEMERAL_PG_DSN_ENV, "value": ephemeral_postgres.dsn})
+        volumes.extend(
+            [
+                {
+                    "name": "qa-pg-data",
+                    "emptyDir": {"sizeLimit": ephemeral_postgres.data_size_limit},
+                },
+                {"name": "qa-pg-run", "emptyDir": {"sizeLimit": ephemeral_postgres.tmp_size_limit}},
+                {"name": "qa-pg-tmp", "emptyDir": {"sizeLimit": ephemeral_postgres.tmp_size_limit}},
+            ]
+        )
+
     container: dict[str, Any] = {
         "name": CONTAINER_NAME,
         "image": image,
@@ -188,6 +320,27 @@ def build_investigator_job(
     }
     container["resources"] = copy.deepcopy(resources or DEFAULT_RESOURCES)
 
+    pod_spec: dict[str, Any] = {
+        "restartPolicy": "Never",
+        "serviceAccountName": INVESTIGATOR_SERVICE_ACCOUNT,
+        "automountServiceAccountToken": False,
+        "enableServiceLinks": False,
+        "hostPID": False,
+        "hostIPC": False,
+        "hostNetwork": False,
+        "securityContext": {
+            "runAsNonRoot": True,
+            "runAsUser": INVESTIGATOR_UID,
+            "runAsGroup": INVESTIGATOR_UID,
+            "fsGroup": INVESTIGATOR_UID,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+        "containers": [container],
+        "volumes": volumes,
+    }
+    if init_containers:
+        pod_spec["initContainers"] = init_containers
+
     return {
         "apiVersion": "batch/v1",
         "kind": "Job",
@@ -199,31 +352,7 @@ def build_investigator_job(
             "activeDeadlineSeconds": deadline_s,
             "template": {
                 "metadata": {"labels": dict(labels)},
-                "spec": {
-                    "restartPolicy": "Never",
-                    "serviceAccountName": INVESTIGATOR_SERVICE_ACCOUNT,
-                    "automountServiceAccountToken": False,
-                    "enableServiceLinks": False,
-                    "hostPID": False,
-                    "hostIPC": False,
-                    "hostNetwork": False,
-                    "securityContext": {
-                        "runAsNonRoot": True,
-                        "runAsUser": INVESTIGATOR_UID,
-                        "runAsGroup": INVESTIGATOR_UID,
-                        "fsGroup": INVESTIGATOR_UID,
-                        "seccompProfile": {"type": "RuntimeDefault"},
-                    },
-                    "containers": [container],
-                    "volumes": [
-                        {"name": "home", "emptyDir": {"sizeLimit": SCRATCH_SIZE_LIMIT}},
-                        {"name": "tmp", "emptyDir": {"sizeLimit": SCRATCH_SIZE_LIMIT}},
-                        {
-                            "name": "exchange",
-                            "persistentVolumeClaim": {"claimName": exchange_claim},
-                        },
-                    ],
-                },
+                "spec": pod_spec,
             },
         },
     }

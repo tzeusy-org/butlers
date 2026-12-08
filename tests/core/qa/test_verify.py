@@ -794,3 +794,154 @@ def test_reproducer_node_accepts_valid_tests_and_roster_nodes() -> None:
         "tests/core/qa/test_verify.py::test_a",
         "roster/finance/tests/test_bills.py::TestBills::test_overdue[usd]",
     ]
+
+
+# ---------------------------------------------------------------------------
+# Slice 4 (bu-ejow5p.24): prebuilt verifier dev-venv & loopback ephemeral PG
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_verifier_python_precedence(tmp_path: Path) -> None:
+    """Explicit arg > QA_VERIFIER_PYTHON > prebuilt dev-venv > sys.executable."""
+    import sys
+
+    from butlers.core.qa.verify import QA_VERIFIER_PYTHON_ENV, resolve_verifier_python
+
+    prebuilt = tmp_path / "prebuilt-python"
+    prebuilt.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    prebuilt.chmod(0o755)
+
+    # 1. Explicit argument wins over env and prebuilt.
+    assert (
+        resolve_verifier_python(
+            "/explicit/python",
+            env={QA_VERIFIER_PYTHON_ENV: "/env/python"},
+            prebuilt_python=prebuilt,
+        )
+        == "/explicit/python"
+    )
+    # 2. QA_VERIFIER_PYTHON env override wins over prebuilt.
+    assert (
+        resolve_verifier_python(
+            None,
+            env={QA_VERIFIER_PYTHON_ENV: "/env/python"},
+            prebuilt_python=prebuilt,
+        )
+        == "/env/python"
+    )
+    # 3. Executable prebuilt dev-venv wins over sys.executable.
+    assert resolve_verifier_python(None, env={}, prebuilt_python=prebuilt) == str(prebuilt)
+    # 4. Missing or non-executable prebuilt falls back to sys.executable.
+    assert (
+        resolve_verifier_python(None, env={}, prebuilt_python=tmp_path / "missing")
+        == sys.executable
+    )
+    prebuilt.chmod(0o644)
+    assert resolve_verifier_python(None, env={}, prebuilt_python=prebuilt) == sys.executable
+
+
+@pytest.mark.parametrize(
+    "bad_dsn",
+    [
+        "postgresql://user:pass@prod.db.internal:5432/butlers",
+        "postgresql://user:pass@10.0.0.5:5432/butlers",
+        "postgresql://user:pass@127.0.0.1:5439/postgres?host=prod.db.internal",
+        "postgresql://user:pass@127.0.0.1:5439/postgres?hostaddr=10.0.0.5",
+        "postgresql://user:pass@127.0.0.1:5439/postgres?service=prod",
+        "http://user:pass@127.0.0.1:5439/postgres",
+        "postgresql://127.0.0.1:5439/postgres",
+        "postgresql://user:pass@127.0.0.1:99999/postgres",
+    ],
+)
+def test_build_verifier_env_rejects_non_loopback_ephemeral_dsn_and_strips_ambient(
+    tmp_path: Path, bad_dsn: str
+) -> None:
+    """Ambient QA_EPHEMERAL_PG_DSN is stripped; explicit DSN must be loopback-only."""
+    from butlers.core.qa.verify import QA_EPHEMERAL_PG_DSN_ENV, build_verifier_env
+
+    # Ambient DSN in base_env must never sneak through when ephemeral_pg_dsn is None.
+    sanitized = build_verifier_env(
+        tmp_path,
+        base_env={
+            "PATH": "/usr/bin",
+            QA_EPHEMERAL_PG_DSN_ENV: "postgresql://qa:scratch@127.0.0.1:5439/postgres",
+            "DB_PASSWORD": "secret",
+            "BUTLERS_DB_URL": "postgresql://prod@db.internal/butlers",
+        },
+    )
+    assert QA_EPHEMERAL_PG_DSN_ENV not in sanitized
+    assert "DB_PASSWORD" not in sanitized
+    assert "BUTLERS_DB_URL" not in sanitized
+
+    with pytest.raises(ValueError):
+        build_verifier_env(tmp_path, base_env={"PATH": "/usr/bin"}, ephemeral_pg_dsn=bad_dsn)
+
+
+@pytest.mark.asyncio
+async def test_verify_patch_passes_validated_ephemeral_pg_dsn_and_fails_closed_on_remote(
+    tmp_path: Path,
+) -> None:
+    """Loopback ephemeral DSN reaches verifier subprocess; non-loopback fails closed."""
+    repo, base_sha = _make_fixture_repo(tmp_path)
+    git(repo, "checkout", "-q", "-b", _QA_BRANCH)
+    _commit_files(
+        repo,
+        {
+            "src/calc.py": (
+                "def divide_safe(a: int, b: int) -> int:\n    return 0 if b == 0 else a // b\n"
+            ),
+            "tests/test_ephemeral_env.py": (
+                "import os\n"
+                "from calc import divide_safe\n\n\n"
+                "def test_sees_loopback_dsn_only() -> None:\n"
+                "    dsn = os.environ.get('QA_EPHEMERAL_PG_DSN')\n"
+                "    assert dsn == 'postgresql://qa_ephemeral:scratch@127.0.0.1:5439/postgres'\n"
+                "    leaked = [\n"
+                "        k for k in os.environ\n"
+                "        if k.upper().startswith((\n"
+                "            'DB_', 'BUTLERS_', 'DATABASE_', 'POSTGRES_', 'PG', 'GITHUB_'\n"
+                "        )) or k == 'GH_TOKEN'\n"
+                "    ]\n"
+                "    assert leaked == []\n"
+                "    assert divide_safe(10, 0) == 0\n"
+            ),
+        },
+        "fix: verify ephemeral pg dsn forwarding",
+    )
+
+    good = await verify_patch(
+        repo_root=repo,
+        base_sha=base_sha,
+        head_ref=_QA_BRANCH,
+        reproducer_nodes=["tests/test_ephemeral_env.py::test_sees_loopback_dsn_only"],
+        ephemeral_pg_dsn="postgresql://qa_ephemeral:scratch@127.0.0.1:5439/postgres",
+    )
+    assert good.diagnosis_outcome == "patch_ready"
+
+    # Non-loopback DSN must fail closed without running pytest.
+    with patch(
+        "butlers.core.qa.verify._run_pytest_phase",
+        side_effect=AssertionError("pytest must not run for a non-loopback DSN"),
+    ):
+        rejected = await verify_patch(
+            repo_root=repo,
+            base_sha=base_sha,
+            head_ref=_QA_BRANCH,
+            reproducer_nodes=["tests/test_ephemeral_env.py::test_sees_loopback_dsn_only"],
+            ephemeral_pg_dsn="postgresql://prod:pw@prod.db.internal:5432/butlers",
+        )
+    assert rejected.diagnosis_outcome == "patch_unverified"
+    assert rejected.reason == "verifier_error"
+
+
+def test_dockerfile_prebuilt_qa_verifier_venv_matches_constant() -> None:
+    """Dockerfile builds the offline --no-install-project verifier venv at PREBUILT_VERIFIER_VENV."""
+    from butlers.core.qa.verify import PREBUILT_VERIFIER_VENV
+
+    dockerfile = (Path(__file__).resolve().parents[3] / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM runtime-root AS qa-verifier-venv" in dockerfile
+    assert f"WORKDIR {PREBUILT_VERIFIER_VENV.parent}" in dockerfile
+    assert "uv sync --frozen --offline --dev --no-install-project" in dockerfile
+    copy_line = f"COPY --from=qa-verifier-venv {PREBUILT_VERIFIER_VENV} {PREBUILT_VERIFIER_VENV}"
+    # Present in both development and production final stages.
+    assert dockerfile.count(copy_line) == 2

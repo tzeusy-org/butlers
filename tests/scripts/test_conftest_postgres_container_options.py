@@ -512,3 +512,189 @@ def test_restore_client_timeout_keeps_only_closed_diagnostics(
             "unit": unit,
             "backup_start_observed": marker if stream == "stdout" else False,
         }
+
+
+# ---------------------------------------------------------------------------
+# Non-Docker loopback-only ephemeral Postgres DSN path (bu-ejow5p.24)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("dsn", "expected_host", "expected_port", "expected_user", "expected_pw", "expected_db"),
+    [
+        (
+            "postgresql://qa_ephemeral:scratch@127.0.0.1:5439/postgres",
+            "127.0.0.1",
+            5439,
+            "qa_ephemeral",
+            "scratch",
+            "postgres",
+        ),
+        (
+            "postgres://tester:p%40ss@localhost:5440/scratchdb",
+            "localhost",
+            5440,
+            "tester",
+            "p@ss",
+            "scratchdb",
+        ),
+        (
+            "postgresql://tester:scratch@[::1]:5439/postgres",
+            "::1",
+            5439,
+            "tester",
+            "scratch",
+            "postgres",
+        ),
+    ],
+)
+def test_ephemeral_postgres_server_parses_loopback_dsn(
+    dsn: str,
+    expected_host: str,
+    expected_port: int,
+    expected_user: str,
+    expected_pw: str,
+    expected_db: str,
+) -> None:
+    from butlers.testing.ephemeral_pg import EphemeralPostgresServer
+
+    server = EphemeralPostgresServer.from_dsn(dsn)
+    assert server.get_container_host_ip() == expected_host
+    assert server.get_exposed_port(5432) == str(expected_port)
+    assert server.username == expected_user
+    assert server.password == expected_pw
+    assert server.dbname == expected_db
+    assert expected_pw not in repr(server)
+    expected_host_url = f"[{expected_host}]" if ":" in expected_host else expected_host
+    assert f"@{expected_host_url}:{expected_port}/{expected_db}" in server.get_connection_url()
+    assert server.get_connection_url(driver="psycopg2").startswith("postgresql+psycopg2://")
+    with pytest.raises(ValueError, match="5432"):
+        server.get_exposed_port(8080)
+
+
+@pytest.mark.parametrize(
+    "bad_dsn",
+    [
+        "postgresql://user:pass@prod.db.internal:5432/butlers",
+        "postgresql://user:pass@10.0.0.5:5432/butlers",
+        "postgresql://user:pass@127.0.0.1:5439/postgres?host=prod.db.internal",
+        "postgresql://user:pass@127.0.0.1:5439/postgres?hostaddr=10.0.0.5",
+        "postgresql://user:pass@127.0.0.1:5439/postgres?service=prod",
+        "http://user:pass@127.0.0.1:5439/postgres",
+        "postgresql://127.0.0.1:5439/postgres",
+        "postgresql://user:pass@127.0.0.1:5439/postgres\n",
+    ],
+)
+def test_ephemeral_postgres_server_rejects_non_loopback_or_malformed_dsn(bad_dsn: str) -> None:
+    from butlers.testing.ephemeral_pg import EphemeralPostgresServer
+
+    with pytest.raises(ValueError):
+        EphemeralPostgresServer.from_dsn(bad_dsn)
+
+
+def test_postgres_container_fixture_uses_ephemeral_dsn_without_docker_and_registers_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import testcontainers.postgres
+
+    from butlers.testing.ephemeral_pg import EphemeralPostgresServer
+
+    monkeypatch.setenv(
+        "BUTLERS_EPHEMERAL_PG_DSN",
+        "postgresql://qa_ephemeral:scratch@127.0.0.1:5439/postgres",
+    )
+    monkeypatch.delenv("QA_EPHEMERAL_PG_DSN", raising=False)
+    monkeypatch.setattr(
+        testcontainers.postgres,
+        "PostgresContainer",
+        lambda *_a, **_kw: pytest.fail("Docker PostgresContainer must not be started"),
+    )
+
+    finalizers: list[Any] = []
+    request = SimpleNamespace(
+        node=SimpleNamespace(stash=pytest.Stash()),
+        addfinalizer=finalizers.append,
+    )
+    fixture = root_conftest.postgres_container.__wrapped__(request)
+    server = next(fixture)
+    assert isinstance(server, EphemeralPostgresServer)
+    assert server.get_container_host_ip() == "127.0.0.1"
+    assert server.get_exposed_port(5432) == "5439"
+
+    # Non-fixture-owned server triggers pytest_fixture_setup to register drop_test_databases.
+    hook = root_conftest.pytest_fixture_setup(
+        SimpleNamespace(argname="postgres_container"), request
+    )
+    next(hook)
+    with pytest.raises(StopIteration) as result:
+        hook.send(server)
+    assert result.value.value is server
+    assert len(finalizers) == 1
+
+    with pytest.raises(StopIteration):
+        next(fixture)
+
+
+def test_ephemeral_pg_dsn_unskips_only_postgres_container_tests_when_docker_absent(
+    tmp_path: Path,
+) -> None:
+    """With no docker binary and QA_EPHEMERAL_PG_DSN set, DB tests run while Docker tests skip."""
+    import os
+    import subprocess
+
+    sample = tmp_path / "test_ephemeral_selection.py"
+    sample.write_text(
+        "import shutil\n"
+        "import pytest\n"
+        "from butlers.testing.ephemeral_pg import EphemeralPostgresServer\n\n"
+        "docker_available = shutil.which('docker') is not None\n"
+        "pytestmark = pytest.mark.skipif(not docker_available, reason='Docker not available')\n\n"
+        "def test_uses_pg(postgres_container):\n"
+        "    assert isinstance(postgres_container, EphemeralPostgresServer)\n"
+        "    assert postgres_container.get_container_host_ip() == '127.0.0.1'\n"
+        "    assert postgres_container.get_exposed_port(5432) == '5439'\n\n"
+        "def test_pure_docker():\n"
+        "    assert False, 'non-postgres_container test must stay skipped without docker'\n",
+        encoding="utf-8",
+    )
+
+    def _run(dsn: str | None) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ)
+        env["PATH"] = str(tmp_path / "empty-bin")
+        env["PYTHONPATH"] = f"{REPO_ROOT / 'src'}{os.pathsep}{REPO_ROOT}"
+        env.pop("PYTEST_ADDOPTS", None)
+        env.pop("BUTLERS_REQUIRE_DOCKER", None)
+        env.pop("BUTLERS_EPHEMERAL_PG_DSN", None)
+        env.pop("QA_EPHEMERAL_PG_DSN", None)
+        if dsn is not None:
+            env["QA_EPHEMERAL_PG_DSN"] = dsn
+        return subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-p",
+                "conftest",
+                "-p",
+                "no:cacheprovider",
+                "-q",
+                "-rA",
+                str(sample),
+            ],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+
+    # Control: without ephemeral DSN and without docker, both skip.
+    control = _run(None)
+    assert control.returncode == 0, control.stdout + control.stderr
+    assert "2 skipped" in control.stdout
+
+    # Enabled: postgres_container test runs and passes; non-DB docker test stays skipped.
+    enabled = _run("postgresql://qa_ephemeral:scratch@127.0.0.1:5439/postgres")
+    assert enabled.returncode == 0, enabled.stdout + enabled.stderr
+    assert "1 passed, 1 skipped" in enabled.stdout

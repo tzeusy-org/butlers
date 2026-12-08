@@ -55,6 +55,12 @@ spec:
             - {name: BUTLERS_SHUTDOWN_BUDGET_S, value: "{{ .Values.shutdown.budgetSeconds }}"}
             {{- include "butlers.servicePlaneEnv" . | nindent 12 }}
             {{- with (include "butlers.egressProxyEnv" $egress | trim) }}{{ . | nindent 12 }}{{- end }}
+            {{- if include "butlers.qaEphemeralPostgresEnabled" . }}
+            {{- include "butlers.qaEphemeralPostgresValidate" . }}
+            # bu-ejow5p.24: loopback-only scratch Postgres DSN for the QA verifier (never production DB).
+            - name: QA_EPHEMERAL_PG_DSN
+              value: {{ include "butlers.qaEphemeralPostgresDsn" . | quote }}
+            {{- end }}
           readinessProbe:
             httpGet: {path: /health, port: daemon}
             periodSeconds: 5
@@ -91,6 +97,7 @@ spec:
             # password, read from a file by the Relationship job, never an env var.
             - {name: mcp-proposals-reader, mountPath: /etc/butlers/mcp-proposals-reader, readOnly: true}
         {{- with (include "butlers.egressRelayContainer" $egress | trim) }}{{ . | nindent 8 }}{{- end }}
+        {{- with (include "butlers.qaEphemeralPostgresContainer" . | trim) }}{{ . | nindent 8 }}{{- end }}
       volumes:
         {{- with (include "butlers.switchboardCAVolume" .) }}{{ . | nindent 8 }}{{- end }}
         {{- if .Values.servicePlaneAuth.healthTLS.enabled }}
@@ -112,6 +119,7 @@ spec:
         - name: qa-exchange
           persistentVolumeClaim: {claimName: {{ .Release.Name }}-qa-exchange}
         {{- end }}
+        {{- with (include "butlers.qaEphemeralPostgresVolumes" . | trim) }}{{ . | nindent 8 }}{{- end }}
         {{- include "butlers.verifiersVolume" . | nindent 8 }}
         # Optional: without the Secret the importer skips intake and still reconciles.
         - name: mcp-proposals-reader

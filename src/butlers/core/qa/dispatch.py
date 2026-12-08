@@ -428,7 +428,9 @@ class QaDispatchConfig:
     verify_timeout_seconds: float = DEFAULT_VERIFY_TIMEOUT_SECONDS
     """Per-run wall-clock cap (seconds) for dispatcher-executed red/green pytest and ruff."""
     verify_python: str | None = None
-    """Optional Python interpreter path for the prebuilt verification venv (defaults to current)."""
+    """Optional Python interpreter path for the verifier (defaults to prebuilt venv)."""
+    verify_ephemeral_pg_dsn: str | None = None
+    """Optional loopback-only ephemeral scratch Postgres DSN for DB-backed reproducers."""
 
 
 # ---------------------------------------------------------------------------
@@ -949,6 +951,7 @@ async def _verify_investigation_patch(
         isolated=isolated,
         existing_receipt=existing_receipt,
         verifier_python=config.verify_python,
+        ephemeral_pg_dsn=config.verify_ephemeral_pg_dsn,
         timeout_seconds=config.verify_timeout_seconds,
     )
     try:

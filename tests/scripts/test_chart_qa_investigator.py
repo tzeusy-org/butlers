@@ -622,3 +622,160 @@ def test_the_policy_literals_match_the_gate_constants():
     template = (_CHART / "templates" / "qa-investigator.yaml").read_text()
     for word in ij.GATE_PREFIX:
         assert f"'{word}'" in template, word
+
+
+# ---------------------------------------------------------------------------
+# bu-ejow5p.24: optional ephemeral, data-free Postgres sidecar
+# ---------------------------------------------------------------------------
+
+
+def test_ephemeral_postgres_is_dark_by_default():
+    docs = _docs()
+    pod = _named(docs, "Deployment", "butlers-up")["spec"]["template"]["spec"]
+    assert "qa-ephemeral-postgres" not in {c["name"] for c in pod["containers"]}
+    assert "QA_EPHEMERAL_PG_DSN" not in {e["name"] for e in pod["containers"][0]["env"]}
+    assert not any(v["name"].startswith("qa-pg-") for v in pod["volumes"])
+
+
+def test_ephemeral_postgres_sidecar_on_butlers_up_is_loopback_data_free_and_hardened():
+    docs = _docs(*_ON, "qaEphemeralPostgres.enabled=true")
+    pod = _named(docs, "Deployment", "butlers-up")["spec"]["template"]["spec"]
+
+    butlers_up = next(c for c in pod["containers"] if c["name"] == "butlers-up")
+    dsn_entries = [e for e in butlers_up["env"] if e["name"] == "QA_EPHEMERAL_PG_DSN"]
+    assert dsn_entries == [
+        {
+            "name": "QA_EPHEMERAL_PG_DSN",
+            "value": "postgresql://qa_ephemeral:scratch@127.0.0.1:5439/postgres",
+        }
+    ]
+
+    sidecar = next(c for c in pod["containers"] if c["name"] == "qa-ephemeral-postgres")
+    assert sidecar["image"] == ij.EPHEMERAL_PG_DEFAULT_IMAGE
+    assert sidecar["args"][:4] == ["-c", "listen_addresses=127.0.0.1", "-c", "port=5439"]
+    assert "dynamic_shared_memory_type=mmap" in sidecar["args"]
+    assert all("valueFrom" not in e for e in sidecar["env"])
+    assert "envFrom" not in sidecar
+    assert "ports" not in sidecar
+    sc = sidecar["securityContext"]
+    assert sc["runAsNonRoot"] is True
+    assert sc["runAsUser"] == 999
+    assert sc["runAsGroup"] == 999
+    assert sc["allowPrivilegeEscalation"] is False
+    assert sc["readOnlyRootFilesystem"] is True
+    assert sc["capabilities"] == {"drop": ["ALL"]}
+    assert sc["seccompProfile"] == {"type": "RuntimeDefault"}
+    assert {"cpu", "memory", "ephemeral-storage"} <= set(sidecar["resources"]["limits"])
+
+    pg_volumes = {v["name"]: v for v in pod["volumes"] if v["name"].startswith("qa-pg-")}
+    assert set(pg_volumes) == {"qa-pg-data", "qa-pg-run", "qa-pg-tmp"}
+    for vol in pg_volumes.values():
+        assert set(vol) == {"name", "emptyDir"}
+        assert vol["emptyDir"].get("sizeLimit")
+        assert "medium" not in vol["emptyDir"]
+
+    # Never exposed on the Service; qa-investigator egress remains DNS-only.
+    service = _named(docs, "Service", "butlers-up")
+    assert all(p["port"] != 5439 for p in service["spec"]["ports"])
+    egress = _named(docs, "NetworkPolicy", "butlers-egress-qa-investigator")
+    assert len(egress["spec"]["egress"]) == 1
+    assert egress["spec"]["egress"][0]["to"][0]["podSelector"]["matchLabels"] == {
+        "k8s-app": "kube-dns"
+    }
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        (("qaEphemeralPostgres.image=pgvector/pgvector:pg17",), "sha256 digest"),
+        (("qaEphemeralPostgres.uid=0",), "non-root UID"),
+        (("qaEphemeralPostgres.port=5432",), "qaEphemeralPostgres.port"),
+        (("qaEphemeralPostgres.port=41101",), "qaEphemeralPostgres.port"),
+        (("qaEphemeralPostgres.port=80",), "qaEphemeralPostgres.port"),
+        (("qaEphemeralPostgres.dataSizeLimit=",), "bounded emptyDir"),
+        (("trackerEgress.deniedCidrs=null",), "trackerEgress.deniedCidrs"),
+    ],
+)
+def test_ephemeral_postgres_unsafe_values_refuse_to_render(override, message):
+    result = _render(*_ON, "qaEphemeralPostgres.enabled=true", *override)
+    assert result.returncode != 0 and message in result.stderr
+
+
+def test_investigator_job_with_ephemeral_postgres_sidecar_passes_cel_policies():
+    docs = _docs(*_ON, "qaEphemeralPostgres.enabled=true")
+    job_with_pg = _good_job(ephemeral_postgres=ij.EphemeralPostgresSidecar())
+    assert _cel_admit(docs, "job", job_with_pg, _LAUNCHER) == []
+    assert _cel_admit(docs, "pod", _pod_of(job_with_pg), _CONTROLLER) == []
+    # A Job without the sidecar remains valid too.
+    job_without_pg = _good_job()
+    assert _cel_admit(docs, "job", job_without_pg, _LAUNCHER) == []
+    assert _cel_admit(docs, "pod", _pod_of(job_without_pg), _CONTROLLER) == []
+
+
+_INIT0 = (*_SPEC, "initContainers", 0)
+_BAD_EPHEMERAL_PG = [
+    (
+        "sidecar-wrong-image",
+        _mutate((*_INIT0, "image"), "evil.invalid/pg@sha256:" + "b" * 64),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-non-loopback-listen",
+        _mutate((*_INIT0, "args", 1), "listen_addresses=*"),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-duplicate-listen-override",
+        _mutate(
+            (*_INIT0, "args"),
+            ["-c", "listen_addresses=127.0.0.1", "-c", "port=5439", "-c", "listen_addresses=*"],
+        ),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-no-native-restart-policy",
+        _mutate((*_INIT0, "restartPolicy"), _DELETE),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-root-uid",
+        _mutate((*_INIT0, "securityContext", "runAsUser"), 0),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-writable-root",
+        _mutate((*_INIT0, "securityContext", "readOnlyRootFilesystem"), False),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-mounts-exchange-pvc",
+        _mutate(
+            (*_INIT0, "volumeMounts"),
+            [{"name": "exchange", "mountPath": "/workspace", "subPath": f"attempts/{_ATTEMPT}"}],
+        ),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "sidecar-unlisted-env",
+        _mutate((*_INIT0, "env"), [{"name": "AWS_SECRET_ACCESS_KEY", "value": "x"}]),
+        "ephemeral postgres sidecar",
+    ),
+    (
+        "investigator-tampered-remote-dsn",
+        _mutate(
+            (*_C0, "env"),
+            [{"name": "QA_EPHEMERAL_PG_DSN", "value": "postgresql://u:p@prod.db.internal:5432/db"}],
+        ),
+        "environment",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("case", "mutate", "fragment"), _BAD_EPHEMERAL_PG, ids=[b[0] for b in _BAD_EPHEMERAL_PG]
+)
+def test_investigator_ephemeral_postgres_sidecar_deviations_denied_by_cel(case, mutate, fragment):
+    docs = _docs(*_ON, "qaEphemeralPostgres.enabled=true")
+    job = _good_job(ephemeral_postgres=ij.EphemeralPostgresSidecar())
+    failures = _cel_admit(docs, "job", mutate(job), _LAUNCHER)
+    assert failures is not None and any(fragment in f for f in failures), (case, failures)

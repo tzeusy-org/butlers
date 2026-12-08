@@ -78,6 +78,10 @@ class JobIsolationSettings(BaseModel):
     exchange_claim: str = "butlers-qa-exchange"
     exchange_root: Path = Path("/var/lib/butlers/qa-exchange")
     model_proxy_url: str | None = None
+    ephemeral_postgres_enabled: bool = False
+    ephemeral_postgres_image: str = ij.EPHEMERAL_PG_DEFAULT_IMAGE
+    ephemeral_postgres_port: int = ij.EPHEMERAL_PG_DEFAULT_PORT
+    ephemeral_postgres_uid: int = ij.EPHEMERAL_PG_DEFAULT_UID
 
     @field_validator("image")
     @classmethod
@@ -109,6 +113,7 @@ class JobIsolation:
     runner: JobFleet
     model_proxy_url: str | None = None
     uid: int = ij.INVESTIGATOR_UID
+    ephemeral_postgres: ij.EphemeralPostgresSidecar | None = None
 
     def attempt_dir(self, attempt_id: uuid.UUID) -> Path:
         return self.exchange_root / ij.exchange_subpath(attempt_id)
@@ -141,6 +146,7 @@ class JobIsolation:
                 deadline_s=deadline_s,
                 model_proxy_url=self.model_proxy_url,
                 working_dir=f"{ij.WORKSPACE_MOUNT}/{CLONE_DIR}",
+                ephemeral_postgres=self.ephemeral_postgres,
             )
 
         return QaJobLaunch(

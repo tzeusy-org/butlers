@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final
+from urllib.parse import parse_qsl, urlsplit
 
 from butlers.core.git_env import isolated_git_env
 from butlers.core.qa.notes import is_test_module_path
@@ -94,12 +95,63 @@ def is_infra_file(path: str) -> bool:
     return False
 
 
+#: Env var carrying an explicit loopback-only ephemeral scratch Postgres DSN for
+#: the QA verifier and isolated investigator pods (bu-ejow5p.24). Kept outside
+#: ``_BLOCKED_VERIFIER_PREFIXES`` so sanitized verifier env assertions hold.
+QA_EPHEMERAL_PG_DSN_ENV: Final[str] = "QA_EPHEMERAL_PG_DSN"
+
+_LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"127.0.0.1", "localhost", "::1"})
+_FORBIDDEN_DSN_QUERY_KEYS: Final[frozenset[str]] = frozenset(
+    {"host", "hostaddr", "service", "passfile"}
+)
+
+
+def validate_ephemeral_pg_dsn(raw: str) -> str:
+    """Validate that *raw* is a loopback-only PostgreSQL DSN without host overrides.
+
+    Raises ``ValueError`` with a credential-free message if *raw* targets a
+    non-loopback host, uses an unsupported scheme, has an invalid port, omits a
+    username, or passes libpq host-override query parameters.
+    """
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise ValueError("ephemeral Postgres DSN must not contain control characters")
+    cleaned = raw.strip()
+    if not cleaned:
+        raise ValueError("ephemeral Postgres DSN must be non-empty printable text")
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in {"postgresql", "postgres"}:
+        raise ValueError("ephemeral Postgres DSN must use postgresql:// or postgres://")
+    host = (parsed.hostname or "").lower()
+    if host not in _LOOPBACK_HOSTS:
+        raise ValueError(
+            "ephemeral Postgres DSN must target a loopback host (127.0.0.1, localhost, or ::1)"
+        )
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("ephemeral Postgres DSN has an invalid port") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError("ephemeral Postgres DSN port must be between 1 and 65535")
+    if not parsed.username:
+        raise ValueError("ephemeral Postgres DSN must include a username")
+    for key, _ in parse_qsl(parsed.query, keep_blank_values=True):
+        if key.lower() in _FORBIDDEN_DSN_QUERY_KEYS:
+            raise ValueError(f"ephemeral Postgres DSN forbids query parameter {key!r}")
+    return cleaned
+
+
 def build_verifier_env(
     tree_dir: Path,
     *,
     base_env: Mapping[str, str] | None = None,
+    ephemeral_pg_dsn: str | None = None,
 ) -> dict[str, str]:
-    """Build sanitized verifier env from ``build_agent_env`` with ``PYTHONPATH`` pinned."""
+    """Build sanitized verifier env from ``build_agent_env`` with ``PYTHONPATH`` pinned.
+
+    Ambient ``QA_EPHEMERAL_PG_DSN`` values in *base_env* are stripped along with
+    every blocked prefix. The ephemeral scratch DSN is injected ONLY when
+    explicitly passed via *ephemeral_pg_dsn* and validated as loopback-only.
+    """
     if base_env is None:
         from butlers.core.qa.dispatch import build_agent_env
 
@@ -109,8 +161,13 @@ def build_verifier_env(
 
     for key in list(env):
         upper = key.upper()
-        if upper == "GH_TOKEN" or upper.startswith(_BLOCKED_VERIFIER_PREFIXES):
+        if upper in {"GH_TOKEN", QA_EPHEMERAL_PG_DSN_ENV} or upper.startswith(
+            _BLOCKED_VERIFIER_PREFIXES
+        ):
             del env[key]
+
+    if ephemeral_pg_dsn is not None and ephemeral_pg_dsn.strip():
+        env[QA_EPHEMERAL_PG_DSN_ENV] = validate_ephemeral_pg_dsn(ephemeral_pg_dsn)
 
     src_dir = tree_dir / "src"
     pythonpath_parts = [str(src_dir), str(tree_dir)] if src_dir.is_dir() else [str(tree_dir)]

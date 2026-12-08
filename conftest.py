@@ -262,7 +262,15 @@ if TYPE_CHECKING:
     from asyncpg.pool import Pool
     from testcontainers.postgres import PostgresContainer
 
-docker_available = shutil.which("docker") is not None
+from butlers.testing.ephemeral_pg import (  # noqa: E402
+    EphemeralPostgresServer,
+    drop_ephemeral_database,
+    ephemeral_pg_dsn_from_env,
+)
+
+docker_available = (
+    shutil.which("docker") is not None or ephemeral_pg_dsn_from_env(os.environ) is not None
+)
 logger = logging.getLogger(__name__)
 _TESTCONTAINER_START_LOCK_PATH = os.path.join(
     tempfile.gettempdir(), "butlers-testcontainers-start.lock"
@@ -690,15 +698,91 @@ def _unique_test_db_name() -> str:
     return f"test_{uuid.uuid4().hex[:12]}"
 
 
+def _is_docker_unavailable_skipif_mark(mark: pytest.Mark) -> bool:
+    return (
+        mark.name == "skipif"
+        and mark.kwargs.get("reason") == DOCKER_UNAVAILABLE_SKIP_REASON
+        and (mark.kwargs.get("condition") is True or (bool(mark.args) and mark.args[0] is True))
+    )
+
+
+def _item_uses_postgres_container(item: pytest.Item) -> bool:
+    fixtureinfo = getattr(item, "_fixtureinfo", None)
+    if fixtureinfo is not None:
+        closure = getattr(fixtureinfo, "names_closure", ())
+        if "postgres_container" in closure:
+            return True
+    return "postgres_container" in getattr(item, "fixturenames", ())
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(
+    config: pytest.Config,
+    items: list[pytest.Item],
+) -> None:
+    """Unskip ``postgres_container``-backed tests when a non-Docker ephemeral DSN is set.
+
+    Many existing DB tests guard themselves with a file-local
+    ``pytest.mark.skipif(not shutil.which("docker"), reason="Docker not available")``.
+    When an operator or QA verifier explicitly provides a validated loopback
+    ephemeral Postgres DSN on a Docker-less host, remove only that exact skip
+    from items that transitively depend on ``postgres_container`` while leaving
+    Docker-CLI tests untouched.
+    """
+    if shutil.which("docker") is not None or ephemeral_pg_dsn_from_env(os.environ) is None:
+        return
+
+    pg_items = [item for item in items if _item_uses_postgres_container(item)]
+    if not pg_items:
+        return
+
+    pg_item_set = set(pg_items)
+    ancestor_nodes: list[pytest.Node] = []
+    seen_ancestors: set[int] = set()
+    for item in pg_items:
+        for node in item.listchain()[:-1]:
+            if id(node) not in seen_ancestors:
+                seen_ancestors.add(id(node))
+                ancestor_nodes.append(node)
+
+    for ancestor in ancestor_nodes:
+        docker_marks = [m for m in ancestor.own_markers if _is_docker_unavailable_skipif_mark(m)]
+        if not docker_marks:
+            continue
+        ancestor.own_markers = [
+            m for m in ancestor.own_markers if not _is_docker_unavailable_skipif_mark(m)
+        ]
+        for item in items:
+            if item not in pg_item_set and ancestor in item.listchain():
+                for mark in docker_marks:
+                    item.own_markers.append(mark)
+
+    for item in pg_items:
+        item.own_markers = [
+            m for m in item.own_markers if not _is_docker_unavailable_skipif_mark(m)
+        ]
+
+
 @pytest.fixture(scope="session")
 def postgres_container(request: pytest.FixtureRequest) -> Iterator[PostgresContainer]:
-    """Shared Postgres testcontainer for all DB-backed tests in this pytest session.
+    """Shared Postgres server for all DB-backed tests in this pytest session.
 
-    Isolation contract:
-    - Shared: Docker container process and server instance (session scope).
-    - Reset per test fixture usage: each helper call provisions a new database with
-      a random name, so table rows/schemas never leak between tests.
+    Supports two backends:
+    - Opt-in non-Docker ephemeral Postgres (bu-ejow5p.24) when
+      ``BUTLERS_EPHEMERAL_PG_DSN`` or ``QA_EPHEMERAL_PG_DSN`` is set to a
+      validated loopback DSN. Teardown drops every test database created by this
+      worker via ``pytest_fixture_setup`` without touching Docker.
+    - Default Docker testcontainer (``pgvector/pgvector:pg17``), shared across
+      the session with per-test database isolation.
     """
+    ephemeral_dsn = ephemeral_pg_dsn_from_env(os.environ)
+    if ephemeral_dsn is not None:
+        # Intentionally do NOT stash _FIXTURE_OWNED_POSTGRES: pytest_fixture_setup
+        # registers drop_test_databases(server) so all databases created during
+        # this session are retired on teardown while the sidecar stays up.
+        yield EphemeralPostgresServer.from_dsn(ephemeral_dsn)  # type: ignore[misc]
+        return
+
     from testcontainers.postgres import PostgresContainer
 
     container = _configure_postgres_container(
@@ -808,6 +892,9 @@ def provisioned_postgres_pool(
             except BaseException:
                 pool.terminate()
                 raise
+            finally:
+                if isinstance(postgres_container, EphemeralPostgresServer):
+                    await asyncio.to_thread(drop_ephemeral_database, postgres_container, db.db_name)
 
     return _provision
 

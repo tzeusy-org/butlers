@@ -31,7 +31,7 @@ import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from butlers.core.qa.notes import validate_reproducer_nodes
 from butlers.core.qa.publication.export import SealedExport
@@ -50,6 +50,7 @@ from butlers.core.qa.verify.models import (
     persist_verification_receipt,
 )
 from butlers.core.qa.verify.tree import (
+    QA_EPHEMERAL_PG_DSN_ENV,
     _apply_sealed_export_onto_tree,
     _kill_process_group,
     _materialize_git_tree,
@@ -59,13 +60,24 @@ from butlers.core.qa.verify.tree import (
     build_verifier_env,
     is_infra_file,
     is_test_file,
+    validate_ephemeral_pg_dsn,
 )
 
 logger = logging.getLogger(__name__)
 
+#: Prebuilt dev-dependency venv baked into the container image (Dockerfile ``qa-verifier-venv``).
+PREBUILT_VERIFIER_VENV: Final[Path] = Path("/opt/butlers-verifier/.venv")
+PREBUILT_VERIFIER_PYTHON: Final[Path] = PREBUILT_VERIFIER_VENV / "bin" / "python"
+#: Optional env var override naming the verifier Python interpreter.
+QA_VERIFIER_PYTHON_ENV: Final[str] = "QA_VERIFIER_PYTHON"
+
 __all__ = [
     "DEFAULT_VERIFY_TIMEOUT_SECONDS",
     "MAX_OUTPUT_TAIL_CHARS",
+    "PREBUILT_VERIFIER_PYTHON",
+    "PREBUILT_VERIFIER_VENV",
+    "QA_EPHEMERAL_PG_DSN_ENV",
+    "QA_VERIFIER_PYTHON_ENV",
     "DiagnosisOutcome",
     "PytestOutcome",
     "PytestRunReceipt",
@@ -76,8 +88,52 @@ __all__ = [
     "is_infra_file",
     "is_test_file",
     "persist_verification_receipt",
+    "resolve_ephemeral_pg_dsn",
+    "resolve_verifier_python",
+    "validate_ephemeral_pg_dsn",
     "verify_patch",
 ]
+
+
+def resolve_verifier_python(
+    verifier_python: str | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    prebuilt_python: Path = PREBUILT_VERIFIER_PYTHON,
+) -> str:
+    """Resolve the Python interpreter for verifier subprocesses.
+
+    Precedence:
+    1. Explicit *verifier_python* argument (e.g. ``QaDispatchConfig.verify_python``).
+    2. ``QA_VERIFIER_PYTHON`` env var override when non-empty.
+    3. Prebuilt container dev-venv interpreter (``/opt/butlers-verifier/.venv/bin/python``)
+       when present and executable.
+    4. Current interpreter (``sys.executable``) for local dev/CI runs.
+    """
+    if verifier_python is not None and verifier_python.strip():
+        return verifier_python.strip()
+    source_env = os.environ if env is None else env
+    override = source_env.get(QA_VERIFIER_PYTHON_ENV, "").strip()
+    if override:
+        return override
+    if prebuilt_python.is_file() and os.access(prebuilt_python, os.X_OK):
+        return str(prebuilt_python)
+    return sys.executable
+
+
+def resolve_ephemeral_pg_dsn(
+    ephemeral_pg_dsn: str | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """Resolve and loopback-validate the optional ephemeral scratch Postgres DSN."""
+    if ephemeral_pg_dsn is not None and ephemeral_pg_dsn.strip():
+        return validate_ephemeral_pg_dsn(ephemeral_pg_dsn)
+    source_env = os.environ if env is None else env
+    configured = source_env.get(QA_EPHEMERAL_PG_DSN_ENV, "").strip()
+    if not configured:
+        return None
+    return validate_ephemeral_pg_dsn(configured)
 
 
 def _sanitize_output(raw: str, strip_paths: Sequence[Path]) -> str:
@@ -252,6 +308,7 @@ async def verify_patch(
     isolated: bool = False,
     existing_receipt: VerificationReceipt | Mapping[str, Any] | None = None,
     verifier_python: str | None = None,
+    ephemeral_pg_dsn: str | None = None,
     timeout_seconds: float = DEFAULT_VERIFY_TIMEOUT_SECONDS,
     base_env: Mapping[str, str] | None = None,
 ) -> VerificationReceipt:
@@ -340,9 +397,10 @@ async def verify_patch(
     if not validated_nodes:
         return _make_receipt("patch_unverified", "no_reproducer", nodes=[])
 
-    python_exe = verifier_python or sys.executable
+    python_exe = resolve_verifier_python(verifier_python)
 
     try:
+        resolved_ephemeral_dsn = resolve_ephemeral_pg_dsn(ephemeral_pg_dsn)
         with tempfile.TemporaryDirectory(prefix="qa-verify-") as tmp_str:
             tmp_dir = Path(tmp_str)
             base_dir = tmp_dir / "base"
@@ -361,7 +419,9 @@ async def verify_patch(
                 _overlay_test_files, base_dir, green_dir, red_dir, rev.changed_files
             )
 
-            red_env = build_verifier_env(red_dir, base_env=base_env)
+            red_env = build_verifier_env(
+                red_dir, base_env=base_env, ephemeral_pg_dsn=resolved_ephemeral_dsn
+            )
             red_receipt = await _run_pytest_phase(
                 phase="red",
                 tree_dir=red_dir,
@@ -381,7 +441,9 @@ async def verify_patch(
             if red_receipt.outcome != "fail":
                 return _make_receipt("patch_unverified", "red_uncertain", red=red_receipt)
 
-            green_env = build_verifier_env(green_dir, base_env=base_env)
+            green_env = build_verifier_env(
+                green_dir, base_env=base_env, ephemeral_pg_dsn=resolved_ephemeral_dsn
+            )
             green_receipt = await _run_pytest_phase(
                 phase="green",
                 tree_dir=green_dir,

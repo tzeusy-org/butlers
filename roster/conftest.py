@@ -18,7 +18,9 @@ import shutil
 
 import pytest
 
-_docker_available = shutil.which("docker") is not None
+from butlers.testing.ephemeral_pg import ephemeral_pg_dsn_from_env
+
+_docker_available = shutil.which("docker") is not None or ephemeral_pg_dsn_from_env() is not None
 
 _DOCKER_SKIPIF = pytest.mark.skipif(
     not _docker_available,

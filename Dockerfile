@@ -76,6 +76,31 @@ for extra in $EXTRAS; do set -- "$@" --extra "$extra"; done
 uv sync --frozen --offline --dev --no-install-project "$@"
 INSTALL
 
+# --- Prebuilt executor / QA verifier dev-venv (bu-ejow5p.24) -----------------
+# Standalone dev-dependency venv (--no-install-project) for QA executors and the
+# dispatcher's red/green verifier. Kept separate from /app/.venv so the sealed
+# production runtime stays dev-free, and built without the project installed so
+# PYTHONPATH=<materialized-tree>/src always imports the tree under test. Lock
+# inputs only, zero credentials, strictly offline against python-artifacts.
+FROM runtime-root AS qa-verifier-venv
+ARG EXTRAS=""
+WORKDIR /opt/butlers-verifier
+COPY pyproject.toml uv.lock ./
+COPY scripts/runtime_clis/python_entrypoint.py /opt/butlers-build/python_entrypoint.py
+RUN --network=none --mount=type=bind,from=python-artifacts,target=/opt/python-artifacts,rw <<'INSTALL'
+set -efu
+set --
+for extra in $EXTRAS; do set -- "$@" --extra "$extra"; done
+export UV_OFFLINE=1 UV_NO_INDEX=1 UV_PYTHON_DOWNLOADS=never \
+  UV_FIND_LINKS=/opt/python-artifacts/wheelhouse UV_CACHE_DIR=/opt/python-artifacts/uv-cache
+/usr/local/bin/python -I /opt/butlers-build/python_entrypoint.py verify-build \
+  --artifacts /opt/python-artifacts --project /opt/butlers-verifier --profile development "$@"
+uv sync --frozen --offline --dev --no-install-project "$@"
+test -x /opt/butlers-verifier/.venv/bin/python
+test -x /opt/butlers-verifier/.venv/bin/ruff
+/opt/butlers-verifier/.venv/bin/python -I -c "import pytest, pytest_asyncio, asyncpg"
+INSTALL
+
 # Final images retain source and the real environment, not wheels/cache/build
 # constraints. Editable /app/src supports mounted development source changes.
 # Layer order matters: the dependency venv sits directly on the checked root, so
@@ -87,6 +112,7 @@ INSTALL
 FROM runtime-root AS development
 ARG EXTRAS=""
 COPY --from=development-dependencies /app/.venv /app/.venv
+COPY --from=qa-verifier-venv /opt/butlers-verifier/.venv /opt/butlers-verifier/.venv
 COPY --from=go-builder /out/whatsapp-bridge /usr/local/bin/whatsapp-bridge
 COPY pyproject.toml uv.lock ./
 COPY src/ src/
@@ -113,10 +139,13 @@ ENV GIT_SHA=${GIT_SHA}
 ENTRYPOINT ["/usr/local/bin/python", "-I", "/app/scripts/runtime_clis/python_entrypoint.py", "butlers"]
 CMD ["run", "--config", "/etc/butler"]
 
-# The ordinary default target remains production, with no dev group installed.
+# The ordinary default target remains production, with no dev group installed in /app/.venv.
+# /opt/butlers-verifier/.venv is an isolated --no-install-project dev venv layer used only
+# by the QA verifier and executors (never on PATH, never imported by runtime daemons).
 FROM runtime-root AS production
 ARG EXTRAS=""
 COPY --from=production-dependencies /app/.venv /app/.venv
+COPY --from=qa-verifier-venv /opt/butlers-verifier/.venv /opt/butlers-verifier/.venv
 COPY --from=go-builder /out/whatsapp-bridge /usr/local/bin/whatsapp-bridge
 COPY pyproject.toml uv.lock ./
 COPY src/ src/

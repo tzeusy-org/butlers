@@ -201,6 +201,30 @@ qaInvestigator:
   # Admission policy action: Deny enforces; Audit only logs (for a first look on a cluster).
   admissionAction: Deny
 
+# bu-ejow5p.24: optional ephemeral, data-free Postgres sidecar for QA executors and
+# the dispatcher verifier (resolved owner decision 2026-11-22 on bu-ejow5p.14).
+# Dark by default. When enabled:
+# - butlers-up gets a loopback-only (127.0.0.1) pgvector/pgvector:pg17 sidecar backed
+#   strictly by bounded emptyDir storage with a dummy local-only scratch password
+#   (never any production DB secret or host) and QA_EPHEMERAL_PG_DSN for the verifier;
+# - when qaInvestigator.enabled is also true, the admission policy admits the same
+#   pinned loopback-only native sidecar (initContainer with restartPolicy: Always) on
+#   per-attempt investigator Jobs.
+# Zero changes to default-deny NetworkPolicies: all traffic stays on pod loopback.
+qaEphemeralPostgres:
+  enabled: false
+  # Digest-pinned pgvector/pgvector:pg17 (matches scripts/ci_test_images.py).
+  image: pgvector/pgvector@sha256:cd4ccfdaf62cbfeb5c6ee19ef0dd663406d4ed740c320b324d016a90e85385b3
+  # Loopback-only port inside the pod; never exposed by a Service or hostPort.
+  port: 5439
+  # Non-root postgres UID shipped in the pgvector/pgvector:pg17 image.
+  uid: 999
+  dataSizeLimit: 2Gi
+  tmpSizeLimit: 256Mi
+  resources:
+    requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 256Mi}
+    limits: {cpu: 1, memory: 1Gi, ephemeral-storage: 2Gi}
+
 # RFC 0038 D7 service-plane caller authentication: dark. When enabled (requires
 # butlersControl.enabled), butlers-control and butlers-up run under their own
 # ServiceAccounts and BUTLERS_SERVICE_PLANE_AUTH=1. butlers-control mounts a projected,

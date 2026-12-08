@@ -123,3 +123,47 @@ def test_empty_command_and_untagged_image_are_refused():
 def test_non_printable_proxy_url_is_refused():
     with pytest.raises(ij.InvestigatorJobError):
         _job(model_proxy_url="http://proxy.invalid\nX: y")
+
+
+def test_ephemeral_postgres_sidecar_attaches_native_sidecar_and_dsn():
+    pg = ij.EphemeralPostgresSidecar()
+    job = _job(ephemeral_postgres=pg)
+    pod = _pod(job)
+
+    init_containers = pod["initContainers"]
+    assert len(init_containers) == 1
+    sidecar = init_containers[0]
+    assert sidecar["name"] == ij.EPHEMERAL_PG_CONTAINER_NAME
+    assert sidecar["restartPolicy"] == "Always"
+    assert sidecar["image"] == ij.EPHEMERAL_PG_DEFAULT_IMAGE
+    assert sidecar["args"][:4] == ["-c", "listen_addresses=127.0.0.1", "-c", f"port={pg.port}"]
+    sc = sidecar["securityContext"]
+    assert sc["runAsNonRoot"] is True
+    assert sc["runAsUser"] == pg.uid
+    assert sc["runAsGroup"] == ij.INVESTIGATOR_UID
+    assert sc["allowPrivilegeEscalation"] is False
+    assert sc["readOnlyRootFilesystem"] is True
+    assert sc["capabilities"] == {"drop": ["ALL"]}
+    assert {m["name"] for m in sidecar["volumeMounts"]} == {"qa-pg-data", "qa-pg-run", "qa-pg-tmp"}
+
+    env = pod["containers"][0]["env"]
+    assert {"name": ij.EPHEMERAL_PG_DSN_ENV, "value": pg.dsn} in env
+    text = repr(job)
+    for forbidden in ("secretKeyRef", "secretName", "valueFrom", "hostPath", "envFrom"):
+        assert forbidden not in text
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"image": "pgvector/pgvector:pg17"},
+        {"uid": 0},
+        {"port": 5432},
+        {"port": 41100},
+        {"port": 80},
+        {"data_size_limit": ""},
+    ],
+)
+def test_ephemeral_postgres_sidecar_rejects_unsafe_config(kwargs):
+    with pytest.raises(ij.InvestigatorJobError):
+        _job(ephemeral_postgres=ij.EphemeralPostgresSidecar(**kwargs))
