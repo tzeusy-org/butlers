@@ -8,7 +8,7 @@ The `/spend` page is the operator's view into system cost: total spend, breakdow
 
 ### Requirement: Spend API
 - The dashboard SHALL expose the spend endpoints.
-- Named qualification of Spend totals, Spend breakdown, Spend forecast (naive estimator v1), and Historical requested-model attribution is labeled: joining an invoked catalog entry identifies the requested route and cannot alone prove the serving model. Existing aggregate ledger pricing, UTC periods, operational ceiling, compatibility field values and all other scenarios stay unchanged, but these values are labelled computed requested-route estimates unless independent response serving is proved. The API carries separate bounded served_breakdown and reported_cost_comparisons; they are diagnostic evidence, never added to compatibility totals or used to change routing/ceiling policy. Missing price, source error, cumulative or unsupported serving/cost stays unknown, not a zero or reconciled badge. The old 2026-07-10 historical note is retained and supplemented for unproven later serving; it is not silently deleted.
+- Named qualification of Spend totals, Spend breakdown, Spend forecast (naive estimator v1), and Historical requested-model attribution is labeled: joining an invoked catalog entry identifies the requested route and cannot alone prove the serving model. Aggregate ledger pricing, UTC periods, the operational ceiling and compatibility field values are computed requested-route estimates and are labelled as such unless independent response serving is proved. The API carries separate bounded served_breakdown and reported_cost_comparisons; they are diagnostic evidence, never added to compatibility totals or used to change routing/ceiling policy. Missing price, source error, cumulative or unsupported serving/cost stays unknown, not a zero or reconciled badge. The 2026-07-10 historical requested-model note applies, and serving after that date that is not proven carries the same qualification.
 
 ID: REQ-dashboard-spend-dashboard-004
 Source: bu-s11n0s.6 original outcome; protected 6cfc4eeac9003c0321a892d02b9865113cdccb72; serving protocol P1-P9
@@ -95,17 +95,15 @@ Scope: v1-mandatory
 - **AND** a condition MUST NOT set both `trigger` and `purpose` (they alias the same underlying value and could never legitimately hold two different values at once) — rejected at create/update time (`422`).
 
 #### Scenario: Spend rules CRUD
-- **WHEN** one of the existing GET, POST, PUT or DELETE spend-rule operations is called
-- **THEN** every corresponding conditional obligation below is preserved:
-- **AND** WHEN `GET /api/spend/rules` is called
-- **AND** THEN rules are returned ordered by `position ASC` (top-to-bottom evaluation order).
-- **AND** WHEN `POST /api/spend/rules` is called with `{condition, action, position?}`
-- **AND** THEN the rule is inserted at `position` (default: end), and existing rules at `position >= p` are shifted down by one inside the insert transaction.
+- **WHEN** `GET /api/spend/rules` is called
+- **THEN** rules are returned ordered by `position ASC` (top-to-bottom evaluation order).
+- **WHEN** `POST /api/spend/rules` is called with `{condition, action, position?}`
+- **THEN** the rule is inserted at `position` (default: end), and existing rules at `position >= p` are shifted down by one inside the insert transaction.
 - **AND** the call invokes `audit.append("spend.rule")`.
-- **AND** WHEN `PUT /api/spend/rules/{id}` is called
-- **AND** THEN the rule fields are updated atomically; if `position` changed, other rules' positions are shifted to maintain the order.
-- **AND** WHEN `DELETE /api/spend/rules/{id}` is called
-- **AND** THEN the rule is removed and remaining rules' positions are compacted (no gaps).
+- **WHEN** `PUT /api/spend/rules/{id}` is called
+- **THEN** the rule fields are updated atomically; if `position` changed, other rules' positions are shifted to maintain the order.
+- **WHEN** `DELETE /api/spend/rules/{id}` is called
+- **THEN** the rule is removed and remaining rules' positions are compacted (no gaps).
 - **AND** the insert-shift and the delete-compaction are exact inverses, which is what makes the restore in "Requirement: Routing Rule Deletion Safety" possible without a new endpoint, a tombstone table, or a migration.
 
 #### Scenario: Monthly ceiling
