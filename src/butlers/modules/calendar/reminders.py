@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -452,8 +452,13 @@ class RemindersMixin:
         until_at: datetime | None,
         recurrence_rule: str | None,
         enabled: bool | None,
+        in_transaction: Callable[[Any], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
-        """Update a calendar-native reminder owned by this butler."""
+        """Update a calendar-native reminder owned by this butler.
+
+        ``in_transaction`` runs with the transaction's connection after the row is written (also
+        when nothing needed writing), so a caller can commit related rows atomically with it.
+        """
         pool = getattr(self._db, "pool", None) if self._db is not None else None
         if pool is None:
             raise RuntimeError("Database pool is not available")
@@ -531,6 +536,8 @@ class RemindersMixin:
                     add("status", "confirmed" if enabled else "cancelled")
 
                 if not updates:
+                    if in_transaction is not None:
+                        await in_transaction(conn)
                     return existing
 
                 updated = await conn.fetchrow(
@@ -569,6 +576,8 @@ class RemindersMixin:
                             executor=conn,
                         )
 
+                if in_transaction is not None:
+                    await in_transaction(conn)
                 return result
 
     async def _delete_native_reminder_event(

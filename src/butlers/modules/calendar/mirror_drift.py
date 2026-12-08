@@ -71,6 +71,11 @@ def _iso(value: datetime | None) -> str | None:
     return _seconds(value).isoformat() if value is not None else None
 
 
+def iso_seconds(value: datetime) -> str:
+    """The whole-second UTC form every receipt records, so states compare equal."""
+    return _seconds(value).isoformat()
+
+
 def _seconds(value: datetime) -> datetime:
     """A whole-second UTC instant: Google stores seconds, the task may carry microseconds."""
     return value.astimezone(UTC).replace(microsecond=0)
@@ -196,13 +201,13 @@ def _line(payload: dict[str, Any], zone: Any = UTC) -> str:
     if payload.get("adopted"):
         if "deleted" in reasons:
             return f"{title} was deleted on Google. I followed your change and cancelled it here."
-        start = datetime.fromisoformat(payload["start"]).astimezone(zone)
+        start = _seconds(datetime.fromisoformat(payload["start"])).astimezone(zone)
         return (
             f"{title} was moved on Google. I followed your change: now {start:%a %d %b %H:%M %Z}."
         )
     if "deleted" in reasons:
         return f"{title} was deleted on Google. I put it back."
-    start = datetime.fromisoformat(payload["start"]).astimezone(zone)
+    start = _seconds(datetime.fromisoformat(payload["start"])).astimezone(zone)
     if "moved" in reasons:
         return f"{title} was moved on Google. I put it back at {start:%a %d %b %H:%M %Z}."
     return f"{title} was renamed on Google. I put the name back."

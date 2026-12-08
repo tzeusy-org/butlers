@@ -1,4 +1,4 @@
-"""Which edits on Google may be adopted as the owner's own (bu-5ii4gj.10 G3). Synthetic data."""
+"""Which edits on Google may be adopted as the owner's own (bu-5ii4gj.10 G3, REQ-module-calendar-065). Synthetic data."""
 
 from __future__ import annotations
 

@@ -1033,6 +1033,7 @@ async def _drag(pool, provider, hours: int = 4):
 
 
 async def test_the_owners_drag_on_a_sole_writer_calendar_is_adopted(db_pool, monkeypatch):
+    """REQ-module-calendar-065: a sole-writer owner's drag is adopted with a receipt."""
     from butlers.modules.calendar import mirror_drift
 
     taken: list[dict] = []
@@ -1198,3 +1199,92 @@ async def test_a_recurring_reminder_is_never_adopted(db_pool):
     assert provider.events[event_id].start_at == starts_at
     assert await _kinds(db_pool) == [("mirror_revert", "applied")]
     assert provider.acl_reads == 0, "a recurring item never even asks the ACL"
+
+
+async def test_a_pass_inside_the_throttle_window_leaves_the_owners_drag_alone(db_pool):
+    await _butlers_source(db_pool)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, starts_at = await _mirrored_reminder(db_pool, provider)
+    _forget_checks()
+    await mod._push_internal_events_to_provider()  # a clean read opens the throttle window
+    moved = starts_at + timedelta(hours=4)
+    provider.events[event_id] = provider.events[event_id].model_copy(
+        update={"start_at": moved, "end_at": moved + timedelta(minutes=30)}
+    )
+    updates = len(provider.update_calls)
+
+    await mod._push_internal_events_to_provider()  # inside the window, nothing due
+
+    assert len(provider.update_calls) == updates, "no PATCH went over the drag"
+    assert provider.events[event_id].start_at == moved
+    assert await _kinds(db_pool) == [], "not read yet, so neither adopted nor reverted"
+
+
+async def test_a_drag_and_a_butlers_change_in_one_pass_adopt_once_without_overwriting(
+    db_pool, monkeypatch
+):
+    from butlers.modules.calendar import mirror_drift
+
+    async def _broker(pool, receipt_id, payload, origin, now):
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _broker)
+    await _butlers_source(db_pool)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, starts_at, moved = await _drag(db_pool, provider)
+    await mod._update_native_reminder_event(
+        reminder_id=reminder_id,
+        title="Renamed in Butlers",
+        body=None,
+        start_at=None,
+        end_at=None,
+        timezone=None,
+        until_at=None,
+        recurrence_rule=None,
+        enabled=None,
+    )
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+    assert (
+        await db_pool.fetchval("SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id)
+        == moved
+    )
+    _forget_checks()
+    await mod._push_internal_events_to_provider()  # the rename goes out; the drag stands
+    assert provider.events[event_id].start_at == moved
+    assert provider.events[event_id].title == "Renamed in Butlers"
+    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+
+
+async def test_a_crash_after_the_row_write_leaves_neither_half_and_the_next_pass_finishes(
+    db_pool, monkeypatch
+):
+    from butlers.modules.calendar import owner_edit
+
+    await _butlers_source(db_pool)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, starts_at, moved = await _drag(db_pool, provider)
+    real = owner_edit.mark_applied
+
+    async def _crash(pool, receipt_id):
+        raise RuntimeError("crash after the row write")
+
+    monkeypatch.setattr(owner_edit, "mark_applied", _crash)
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert (
+        await db_pool.fetchval("SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id)
+        == starts_at
+    ), "the row write rolled back with the receipt"
+    assert await _kinds(db_pool) == [("owner_edit_adopted", "pending")]
+
+    monkeypatch.setattr(owner_edit, "mark_applied", real)
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+    assert (
+        await db_pool.fetchval("SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id)
+        == moved
+    )

@@ -919,3 +919,23 @@ async def test_a_failed_row_retry_inside_the_throttle_window_reads_before_it_wri
 
     assert len(await _receipts(db_pool)) == 1, "the delete was receipted before the retry wrote"
     assert event_id in provider.events and event_id not in provider.cancelled
+
+
+async def test_a_task_deleted_on_google_with_no_stored_view_is_receipted_not_silently_restored(
+    db_pool,
+):
+    task_id = await _task(db_pool)
+    provider = _Provider()
+    mod = _module(db_pool, provider)
+    await mod._push_internal_events_to_provider()
+    event_id = (await _row(db_pool, task_id))["calendar_event_id"]
+    await db_pool.execute(
+        "UPDATE scheduled_tasks SET mirror_fingerprint = NULL WHERE id = $1", task_id
+    )
+    provider.google_delete(event_id)
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert [r["action_status"] for r in await _receipts(db_pool)] == ["applied"]
+    assert event_id in provider.events and event_id not in provider.cancelled

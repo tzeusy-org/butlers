@@ -386,8 +386,8 @@ class InternalProjectionMixin:
         deleted = "deleted" in divergence["reasons"]
         pre_state = {
             "title": title,
-            "start": starts_at.astimezone(UTC).isoformat(),
-            "end": ends_at.astimezone(UTC).isoformat(),
+            "start": mirror_drift.iso_seconds(starts_at),
+            "end": mirror_drift.iso_seconds(ends_at),
             "status": str(record.get("status") or "confirmed"),
         }
         seen = divergence.get("seen") or {}
@@ -418,6 +418,33 @@ class InternalProjectionMixin:
             update_reminder = getattr(self, "_update_native_reminder_event", None)
             if update_reminder is None:
                 raise RuntimeError("native reminder updates are unavailable")
+
+            async def _commit_with_row(conn: Any) -> None:
+                # In the row's own transaction, so a crash leaves either all of it or none.
+                if deleted:
+                    # The provider copy is already gone: forget its id so nothing deletes it again.
+                    await conn.execute(
+                        "UPDATE calendar_events SET metadata = metadata - $1, updated_at = now() "
+                        "WHERE id = $2",
+                        NATIVE_REMINDER_PROVIDER_EVENT_ID_KEY,
+                        reminder_id,
+                    )
+                else:
+                    # What Google shows is now what the row says: the next due push compares
+                    # against this, not against the view from before the owner's move.
+                    await conn.execute(
+                        "UPDATE calendar_events SET metadata = jsonb_set(metadata, "
+                        "ARRAY[$1]::text[], to_jsonb($2::text), true) WHERE id = $3",
+                        _REMINDER_VIEW_KEY,
+                        mirror_drift.view_snapshot(
+                            str(seen.get("title") or title),
+                            datetime.fromisoformat(seen["start"]),
+                            datetime.fromisoformat(seen["end"]),
+                        ),
+                        reminder_id,
+                    )
+                await owner_edit.mark_applied(conn, receipt)
+
             await update_reminder(
                 reminder_id=reminder_id,
                 title=None,
@@ -428,16 +455,8 @@ class InternalProjectionMixin:
                 until_at=None,
                 recurrence_rule=None,
                 enabled=False if deleted else None,
+                in_transaction=_commit_with_row,
             )
-            if deleted:
-                # The provider copy is already gone: forget its id so nothing deletes it again.
-                await pool.execute(
-                    "UPDATE calendar_events SET metadata = metadata - $1, updated_at = now() "
-                    "WHERE id = $2",
-                    NATIVE_REMINDER_PROVIDER_EVENT_ID_KEY,
-                    reminder_id,
-                )
-            await owner_edit.mark_applied(pool, receipt)
         except Exception:
             # Neither revert nor push over an edit the owner may have made; retry next pass.
             logger.warning("Owner edit of reminder %s not adopted yet", reminder_id, exc_info=True)
