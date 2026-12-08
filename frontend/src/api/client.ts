@@ -5859,8 +5859,13 @@ export function disconnectSteamAccount(accountId: string): Promise<SteamDisconne
 // ---------------------------------------------------------------------------
 
 /** GET /api/qa/summary — QA staffer status, last patrol, 24h/all-time stats */
-export function getQaSummary(): Promise<ApiResponse<QaSummary>> {
-  return apiFetch<ApiResponse<QaSummary>>("/qa/summary");
+export function getQaSummary(params?: {
+  since?: "24h" | "7d" | "30d" | "all";
+}): Promise<ApiResponse<QaSummary>> {
+  const query = new URLSearchParams();
+  if (params?.since) query.set("since", params.since);
+  const qs = query.toString();
+  return apiFetch<ApiResponse<QaSummary>>(`/qa/summary${qs ? `?${qs}` : ""}`);
 }
 
 /** GET /api/qa/cases — paginated QA case summaries */
@@ -5966,12 +5971,19 @@ export function getQaCircuitBreaker(): Promise<ApiResponse<CircuitBreakerStatus>
 
 /** POST /api/qa/circuit-breaker/reset — reset a tripped circuit breaker */
 export function resetQaCircuitBreaker(
-  causeRef: string,
+  payload: string | { cause_ref: string; reason?: string },
 ): Promise<ApiResponse<CircuitBreakerResetResponse>> {
+  const body =
+    typeof payload === "string"
+      ? { cause_ref: payload }
+      : {
+          cause_ref: payload.cause_ref,
+          ...(payload.reason !== undefined ? { reason: payload.reason } : {}),
+        };
   return apiFetch<ApiResponse<CircuitBreakerResetResponse>>("/qa/circuit-breaker/reset", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cause_ref: causeRef }),
+    body: JSON.stringify(body),
   });
 }
 

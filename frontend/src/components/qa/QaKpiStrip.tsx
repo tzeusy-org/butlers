@@ -74,14 +74,34 @@ function formatMttrDelta(
  * Returns null when prior value is not available (no sample in that window).
  */
 function formatPctDelta(
-  current: number,
+  current: number | null | undefined,
   prior: number | null | undefined,
   window: string,
 ): string | null {
-  if (prior == null) return null;
+  if (current == null || prior == null) return null;
   const delta = Math.round(current) - Math.round(prior);
   const sign = delta >= 0 ? "+" : "−";
   return `${sign}${Math.abs(delta)}pp vs ${window}`;
+}
+
+function formatFailedSub(
+  kpis: QaKpiBlock | null | undefined,
+  failedDelta: string | null,
+): string {
+  if (kpis == null) return "summary unavailable";
+  if (kpis.failed_gated_24h != null || kpis.failed_crashed_24h != null) {
+    const gated = kpis.failed_gated_24h ?? 0;
+    const crashed = kpis.failed_crashed_24h ?? 0;
+    return `${gated} gated · ${crashed} crashed`;
+  }
+  return failedDelta ?? "terminal crashes in 24h";
+}
+
+function failedValueClassName(kpis: QaKpiBlock | null | undefined): string | undefined {
+  if (!kpis || kpis.failed_24h <= 0) return undefined;
+  const crashed = kpis.failed_crashed_24h ?? kpis.failed_24h;
+  if (crashed > 0) return "text-destructive";
+  return "text-[var(--amber-text)]";
 }
 
 export function QaKpiStrip({ kpis, active, className }: QaKpiStripProps) {
@@ -108,7 +128,7 @@ export function QaKpiStrip({ kpis, active, className }: QaKpiStripProps) {
       id: "prs-landed",
       label: "prs landed · 24h",
       value: kpis ? String(kpis.prs_landed_24h) : "—",
-      sub: prsLandedDelta ?? "24h window",
+      sub: kpis == null ? "summary unavailable" : (prsLandedDelta ?? "24h window"),
     },
     {
       id: "mttr",
@@ -128,7 +148,12 @@ export function QaKpiStrip({ kpis, active, className }: QaKpiStripProps) {
       id: "self-resolved",
       label: "self-resolved · 7d",
       value: formatPercent(kpis?.self_resolved_7d_pct),
-      sub: selfResolvedDelta ?? "7d window",
+      sub:
+        kpis == null
+          ? "summary unavailable"
+          : kpis.self_resolved_7d_pct == null
+          ? "no decided attempts"
+          : (selfResolvedDelta ?? "7d window"),
     },
     {
       id: "active-cases",
@@ -140,10 +165,9 @@ export function QaKpiStrip({ kpis, active, className }: QaKpiStripProps) {
       id: "failed",
       label: "failed · 24h",
       value: kpis ? String(kpis.failed_24h) : "—",
-      sub: failedDelta ?? "terminal crashes in 24h",
-      // Destructive tint only when there's something to be destructive about --
-      // a zero-crash day stays neutral, never manufacturing alarm.
-      valueClassName: kpis && kpis.failed_24h > 0 ? "text-destructive" : undefined,
+      sub: formatFailedSub(kpis, failedDelta),
+      // Destructive tint only for real crashes; gated-only failures tint amber.
+      valueClassName: failedValueClassName(kpis),
     },
   ];
 

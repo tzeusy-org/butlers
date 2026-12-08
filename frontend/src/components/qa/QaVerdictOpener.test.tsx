@@ -373,6 +373,76 @@ describe("QaVerdictOpener -- clauses", () => {
     expect(html).toContain('data-testid="qa-verdict-clauses"');
     expect(html).toContain("runtime CLI credential may be unhealthy: refresh token was revoked");
   });
+
+  it("renders publication disabled as an amber standing gate linking to unpublished cases", () => {
+    const summary: QaSummary = {
+      ...HEALTHY_SUMMARY,
+      publication: {
+        enabled: false,
+        state: "paused",
+        held_proposals: 6,
+        blocker: "bu-mc01y5.7",
+        reason: "Publication paused pending isolation (bu-mc01y5.7)",
+        since: "2026-07-04T05:00:00Z",
+      },
+    };
+    const html = render(<QaVerdictOpener summary={summaryQuery(summary)} />);
+    expect(html).toContain('data-testid="qa-verdict-clauses"');
+    expect(html).toContain("text-[var(--amber-text)]");
+    expect(html).toContain("publication disabled: 6 fixes drafted and held; fixes are committed, not published");
+    expect(html).toContain("/qa?state=unpublished&amp;since=all");
+    expect(html).not.toContain("text-destructive");
+  });
+
+  it("remaps a publication-only breaker trip to the amber standing gate", () => {
+    const summary: QaSummary = {
+      ...HEALTHY_SUMMARY,
+      staffer_status: "circuit_breaker_tripped",
+      circuit_breaker: {
+        tripped: true,
+        consecutive_failures: 5,
+        dominant_cause: "publisher_unconfigured",
+      },
+      publication: {
+        enabled: false,
+        state: "paused",
+        held_proposals: 5,
+        blocker: "bu-mc01y5.7",
+        reason: "Publication paused pending isolation (bu-mc01y5.7)",
+        since: null,
+      },
+    };
+    const html = render(<QaVerdictOpener summary={summaryQuery(summary)} />);
+    expect(html).toContain("text-[var(--amber-text)]");
+    expect(html).toContain("publication disabled: 5 fixes drafted and held");
+    expect(html).not.toContain("circuit breaker open");
+    expect(html).not.toContain("text-destructive");
+  });
+
+  it("ranks a genuine execution breaker trip before the amber paused-publication clause", () => {
+    const summary: QaSummary = {
+      ...HEALTHY_SUMMARY,
+      staffer_status: "circuit_breaker_tripped",
+      circuit_breaker: {
+        tripped: true,
+        consecutive_failures: 5,
+        dominant_cause: "execution_failure",
+      },
+      publication: {
+        enabled: false,
+        state: "paused",
+        held_proposals: 2,
+        blocker: "bu-mc01y5.7",
+        reason: "Publication paused pending isolation (bu-mc01y5.7)",
+        since: null,
+      },
+    };
+    const html = render(<QaVerdictOpener summary={summaryQuery(summary)} />);
+    const breakerIdx = html.indexOf("circuit breaker open: investigation failures");
+    const pubIdx = html.indexOf("publication disabled: 2 fixes drafted and held");
+    expect(breakerIdx).toBeGreaterThan(-1);
+    expect(pubIdx).toBeGreaterThan(breakerIdx);
+  });
 });
 
 describe("QaVerdictOpener -- isError-suppression contract", () => {

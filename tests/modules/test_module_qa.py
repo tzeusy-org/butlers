@@ -860,6 +860,7 @@ class TestNotifyMissingGhToken:
         assert call["channel"] == "telegram"
         assert call["priority"] == "high"
         assert "BUTLERS_QA_GH_READ_TOKEN" in call["message"]
+        assert "does not enable PR publication" in call["message"]
         assert "butler secrets set" in call["message"]
 
     async def test_noop_when_notify_fn_is_none(self):

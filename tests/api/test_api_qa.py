@@ -225,12 +225,25 @@ def _make_stats_row(
 
 
 def _make_pr_stats_row(
-    prs_merged: int = 0, prs_failed: int = 0, total_dispatched: int = 0
+    prs_merged: int = 0,
+    prs_failed: int = 0,
+    total_dispatched: int = 0,
+    *,
+    last_pr_opened_at: datetime | None = None,
+    last_pr_merged_at: datetime | None = None,
+    last_pr_merged_number: int | None = None,
+    held_proposals: int = 0,
+    held_oldest_at: datetime | None = None,
 ) -> dict[str, Any]:
     return {
         "prs_merged": prs_merged,
         "prs_failed": prs_failed,
         "total_dispatched": total_dispatched,
+        "last_pr_opened_at": last_pr_opened_at,
+        "last_pr_merged_at": last_pr_merged_at,
+        "last_pr_merged_number": last_pr_merged_number,
+        "held_proposals": held_proposals,
+        "held_oldest_at": held_oldest_at,
     }
 
 
@@ -240,6 +253,8 @@ def _make_kpi_row(
     self_resolved_7d_pct: float | None = None,
     active_cases_now: int = 0,
     failed_24h: int = 0,
+    failed_gated_24h: int = 0,
+    failed_crashed_24h: int = 0,
     prs_landed_prior_24h: int = 0,
     mttr_prior_24h_seconds: float | None = None,
     self_resolved_prior_7d_pct: float | None = None,
@@ -251,6 +266,8 @@ def _make_kpi_row(
         "self_resolved_7d_pct": self_resolved_7d_pct,
         "active_cases_now": active_cases_now,
         "failed_24h": failed_24h,
+        "failed_gated_24h": failed_gated_24h,
+        "failed_crashed_24h": failed_crashed_24h,
         "prs_landed_prior_24h": prs_landed_prior_24h,
         "mttr_prior_24h_seconds": mttr_prior_24h_seconds,
         "self_resolved_prior_7d_pct": self_resolved_prior_7d_pct,
@@ -282,6 +299,9 @@ def _build_summary_app(
     active_breakdown: dict[str, Any] | None = None,
     all_time_stats: dict[str, Any] | None = None,
     pr_stats: dict[str, Any] | None = None,
+    reset_history: dict[str, Any] | None = None,
+    publication_condition: dict[str, Any] | None = None,
+    funnel: dict[str, Any] | None = None,
     cb_rows: list[dict[str, Any]] | None = None,
     source_rows: list[dict[str, Any]] | None = None,
     staffer_info: dict[str, Any] | None = None,
@@ -292,15 +312,37 @@ def _build_summary_app(
     (the default), a no-op async callable is injected so that the existing DB-mock
     sequence is not disturbed by the standalone catalog query path.
     """
+    fetchrow_seq: list[Any] = [
+        _r(last_patrol) if last_patrol is not None else None,
+        _r(stats_24h or _make_stats_row()),
+        _r(kpis or _make_kpi_row()),
+        _r(active_breakdown or _make_active_breakdown_row()),
+        _r(all_time_stats or _make_stats_row()),
+        _r(pr_stats or _make_pr_stats_row()),
+        _r(
+            reset_history
+            or {
+                "resets_today": 0,
+                "last_reset_at": None,
+                "last_reset_by": None,
+                "last_reset_reason": None,
+            }
+        ),
+        _r(publication_condition) if publication_condition is not None else None,
+        _r(
+            funnel
+            or {
+                "findings": 0,
+                "novel": 0,
+                "dispatched": 0,
+                "fix_committed": 0,
+                "published": 0,
+                "merged": 0,
+            }
+        ),
+    ]
     app, pool = _build_app(
-        fetchrow_side_effect=[
-            _r(last_patrol) if last_patrol is not None else None,
-            _r(stats_24h or _make_stats_row()),
-            _r(kpis or _make_kpi_row()),
-            _r(active_breakdown or _make_active_breakdown_row()),
-            _r(all_time_stats or _make_stats_row()),
-            _r(pr_stats or _make_pr_stats_row()),
-        ],
+        fetchrow_side_effect=fetchrow_seq,
         fetchval_side_effect=[prs_opened_24h],
         fetch_side_effect=[
             [_r(row) for row in (cb_rows or [])],
@@ -466,9 +508,11 @@ class TestGetQaSummary:
         assert body["data"]["kpis"] == {
             "prs_landed_24h": 0,
             "mttr_24h_seconds": None,
-            "self_resolved_7d_pct": 0.0,
+            "self_resolved_7d_pct": None,
             "active_cases_now": 0,
             "failed_24h": 0,
+            "failed_gated_24h": 0,
+            "failed_crashed_24h": 0,
             "prs_landed_prior_24h": 0,
             "mttr_prior_24h_seconds": None,
             "self_resolved_prior_7d_pct": None,
@@ -512,6 +556,8 @@ class TestGetQaSummary:
             "self_resolved_7d_pct": 80.0,
             "active_cases_now": 6,
             "failed_24h": 2,
+            "failed_gated_24h": 0,
+            "failed_crashed_24h": 0,
             "prs_landed_prior_24h": 0,
             "mttr_prior_24h_seconds": None,
             "self_resolved_prior_7d_pct": None,
@@ -575,9 +621,104 @@ class TestGetQaSummary:
         body = (await _call(app, "get", "/api/qa/summary")).json()["data"]
 
         assert body["kpis"]["mttr_24h_seconds"] is None
-        assert body["kpis"]["self_resolved_7d_pct"] == 0.0
+        assert body["kpis"]["self_resolved_7d_pct"] is None
         assert body["kpis"]["active_cases_now"] == 3
         assert body["active_breakdown"] == {"awaiting_ci": 1, "escalated_open_cases": 0}
+
+    async def test_summary_publication_funnel_recency_and_reset_history(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """bu-ejow5p.6: publication gate, monotone funnel, recency timestamps, null self-resolved,
+        gated/crashed split, and reset history travel cleanly on GET /api/qa/summary."""
+        from butlers.core.qa import publisher_wiring
+
+        merged_at = _NOW - timedelta(days=81)
+        opened_at = _NOW - timedelta(days=3)
+        cond_since = _NOW - timedelta(hours=12)
+        app, _ = _build_summary_app(
+            kpis=_make_kpi_row(
+                self_resolved_7d_pct=None,
+                failed_24h=4,
+                failed_gated_24h=3,
+                failed_crashed_24h=1,
+            ),
+            pr_stats=_make_pr_stats_row(
+                prs_merged=1,
+                last_pr_opened_at=opened_at,
+                last_pr_merged_at=merged_at,
+                last_pr_merged_number=3957,
+                held_proposals=6,
+                held_oldest_at=cond_since,
+            ),
+            reset_history={
+                "resets_today": 3,
+                "last_reset_at": _NOW - timedelta(minutes=20),
+                "last_reset_by": "owner",
+                "last_reset_reason": "Testing publisher toggle",
+            },
+            publication_condition={
+                "source": "qa_publication_capability",
+                "first_detected_at": cond_since,
+                "metadata": {"held_proposals": 6, "blocker": "bu-mc01y5.7"},
+            },
+            funnel={
+                "findings": 20,
+                "novel": 10,
+                "dispatched": 8,
+                "fix_committed": 6,
+                "published": 1,
+                "merged": 1,
+            },
+        )
+        body = (await _call(app, "get", "/api/qa/summary?since=all")).json()["data"]
+        assert body["publication"] == {
+            "enabled": False,
+            "state": "paused",
+            "held_proposals": 6,
+            "blocker": "bu-mc01y5.7",
+            "reason": "Publication paused pending isolation (bu-mc01y5.7)",
+            "since": cond_since.isoformat().replace("+00:00", "Z"),
+        }
+        assert body["funnel"] == {
+            "window": "all",
+            "findings": 20,
+            "novel": 10,
+            "dispatched": 8,
+            "fix_committed": 6,
+            "published": 1,
+            "merged": 1,
+            "recovered": None,
+        }
+        assert body["last_pr_opened_at"] == opened_at.isoformat().replace("+00:00", "Z")
+        assert body["last_pr_merged_at"] == merged_at.isoformat().replace("+00:00", "Z")
+        assert body["last_pr_merged_number"] == 3957
+        assert body["kpis"]["self_resolved_7d_pct"] is None
+        assert body["kpis"]["failed_gated_24h"] == 3
+        assert body["kpis"]["failed_crashed_24h"] == 1
+        assert body["circuit_breaker"]["resets_today"] == 3
+        assert body["circuit_breaker"]["last_reset_by"] == "owner"
+        assert body["circuit_breaker"]["last_reset_reason"] == "Testing publisher toggle"
+
+        # Active publisher reports enabled=True, state='active'.
+        monkeypatch.setattr(publisher_wiring, "production_publisher_wired", lambda: True)
+        app_active, _ = _build_summary_app()
+        pub_active = (await _call(app_active, "get", "/api/qa/summary")).json()["data"][
+            "publication"
+        ]
+        assert pub_active["enabled"] is True
+        assert pub_active["state"] == "active"
+
+        # Unreadable capability probe reports enabled=None, state='unknown'.
+        def _broken_probe() -> bool:
+            raise RuntimeError("config unreadable")
+
+        monkeypatch.setattr(publisher_wiring, "production_publisher_wired", _broken_probe)
+        app_unknown, _ = _build_summary_app()
+        pub_unknown = (await _call(app_unknown, "get", "/api/qa/summary")).json()["data"][
+            "publication"
+        ]
+        assert pub_unknown["enabled"] is None
+        assert pub_unknown["state"] == "unknown"
 
     async def test_summary_kpi_sql_scopes_to_qa_origin_and_active_status_list(self) -> None:
         """The summary KPI query is QA-scoped and uses the active-status IN-list.
@@ -1990,3 +2131,80 @@ class TestKnownIssueLinks:
             app, "delete", f"/api/qa/known-issues/{self.FP}/link?tracker_ref=bu-2cgabc"
         )
         assert missing.status_code == 404
+
+
+class TestCircuitBreakerResetReasonAndAttribution:
+    """Component [2]: reset records server-derived reset_by and reason; preserves not-tripped."""
+
+    async def test_reset_persists_owner_principal_and_reason(self) -> None:
+        tripped_rows = [{"status": "failed", "error_detail": "agent crashed"} for _ in range(5)]
+        app, pool = _build_app(fetch_side_effect=[tripped_rows, tripped_rows])
+        resp = await _call(
+            app,
+            "post",
+            "/api/qa/circuit-breaker/reset",
+            json={
+                "cause_ref": "execution_failure:PR-99",
+                "reason": "Rolled back faulty runtime prompt",
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["reset"] is True
+        args = pool.execute.await_args.args
+        assert "INSERT INTO public.breaker_resets" in args[0]
+        assert args[1] == "owner"
+        assert args[2] == "Rolled back faulty runtime prompt"
+        assert args[3] == "execution_failure"
+        assert args[4] == "PR-99"
+
+    async def test_reset_refuses_blank_reason_and_records_refusal(self) -> None:
+        tripped_rows = [{"status": "failed", "error_detail": "agent crashed"} for _ in range(5)]
+        app, pool = _build_app(fetch_side_effect=[tripped_rows])
+        resp = await _call(
+            app,
+            "post",
+            "/api/qa/circuit-breaker/reset",
+            json={"cause_ref": "execution_failure:PR-99", "reason": "   "},
+        )
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert data["reset"] is False
+        assert data["refusal_reason"] == "reason_required"
+        # Refusal row is recorded with server-derived reset_by='owner'.
+        assert pool.execute.await_args.args[1] == "owner"
+
+    async def test_reset_not_tripped_path_unchanged(self) -> None:
+        app, pool = _build_app(fetch_side_effect=[[{"status": "failed"}]])
+        resp = await _call(
+            app,
+            "post",
+            "/api/qa/circuit-breaker/reset",
+            json={"cause_ref": "execution_failure:PR-99", "reason": "Manual check"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert data["reset"] is False
+        assert "not tripped" in data["message"]
+        pool.execute.assert_not_awaited()
+
+    async def test_reset_non_owner_is_refused_403(self) -> None:
+        app, pool = _build_app()
+        with patch(
+            "butlers.api.routers.qa.authenticated_principal",
+            side_effect=PermissionError("Authenticated owner principal is required"),
+        ):
+            resp = await _call(
+                app,
+                "post",
+                "/api/qa/circuit-breaker/reset",
+                json={"cause_ref": "execution_failure:PR-99", "reason": "Fix"},
+            )
+        assert resp.status_code == 403
+        pool.execute.assert_not_awaited()
+
+    @pytest.mark.parametrize("state", ["unpublished", "committed", "published"])
+    async def test_cases_accepts_funnel_and_unpublished_state_filters(self, state: str) -> None:
+        app, _ = _build_app(fetch_rows=[], fetchval_result=0)
+        resp = await _call(app, "get", f"/api/qa/cases?state={state}&since=all")
+        assert resp.status_code == 200
+        assert resp.json()["meta"]["total"] == 0

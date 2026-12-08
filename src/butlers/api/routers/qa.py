@@ -82,6 +82,7 @@ from butlers.core.healing.constants import (
 from butlers.core.healing.fingerprint import compute_fingerprint_from_report
 from butlers.core.logging import redact_text
 from butlers.core.model_routing import get_breaker_states
+from butlers.core.qa import publisher_wiring
 from butlers.core.qa.breaker_state import EXTRA_ROWS_FOR_BACKOFF, derive_breaker_state
 from butlers.core.qa.github_pr import GithubPrClient, get_pr_client, parse_pr_url
 from butlers.core.qa.known_issue_links import (
@@ -100,10 +101,18 @@ from butlers.core.qa.patrol_status import (
     is_valid_patrol_status,
     require_patrol_status,
 )
+from butlers.core.qa.publication_condition import (
+    HELD_PROPOSAL_PREDICATE_SQL,
+    PUBLICATION_PAUSE_BLOCKER,
+    PUBLICATION_PAUSE_REASON,
+    get_active_publication_condition,
+)
 from butlers.core.qa.remediation_liveness import (
     STREAK_SQL as _LOOP_STREAK_SQL,
 )
 from butlers.core.qa.remediation_liveness import (
+    STRUCTURAL_CAUSE_MARKERS,
+    ResetDecision,
     active_loop_conditions,
     classify_cause,
     evaluate_reset,
@@ -152,6 +161,20 @@ _QA_CASE_HUMAN_ACTION_SQL = (
     "OR a.error_detail ILIKE '%operator%' "
     "OR a.error_detail ILIKE '%escalat%'"
 )
+_PUBLISHED_PREDICATE_SQL = "(a.pr_url IS NOT NULL OR a.status IN ('pr_open', 'pr_merged'))"
+_FIX_COMMITTED_PREDICATE_SQL = (
+    f"({_PUBLISHED_PREDICATE_SQL}"
+    " OR EXISTS (SELECT 1 FROM public.qa_publication_exports x WHERE x.attempt_id = a.id)"
+    " OR EXISTS ("
+    "     SELECT 1 FROM public.qa_findings f"
+    "     WHERE f.healing_attempt_id = a.id"
+    "       AND jsonb_typeof(f.structured_evidence -> 'investigation_notes' -> 'diff_snapshot')"
+    "           = 'array'"
+    "       AND jsonb_array_length("
+    "           f.structured_evidence -> 'investigation_notes' -> 'diff_snapshot'"
+    "       ) > 0"
+    " ))"
+)
 _QA_CASE_STATE_SQL: dict[str, str] = {
     "detect": (
         "a.status NOT IN ('pr_merged', 'unfixable', 'pr_open', 'investigating', "
@@ -172,6 +195,12 @@ _QA_CASE_STATE_SQL: dict[str, str] = {
     "escalated": (
         f"a.status = 'unfixable' OR (a.status = 'failed' AND ({_QA_CASE_HUMAN_ACTION_SQL}))"
     ),
+    # Funnel and standing-gate filters (bu-ejow5p.6): share the exact SQL predicates
+    # used by GET /api/qa/summary so clicking a stage or held-proposal link opens
+    # the exact matching case set.
+    "unpublished": HELD_PROPOSAL_PREDICATE_SQL,
+    "committed": _FIX_COMMITTED_PREDICATE_SQL,
+    "published": _PUBLISHED_PREDICATE_SQL,
 }
 
 
@@ -488,12 +517,15 @@ class QaKpiBlock(BaseModel):
     # crashes and zero repairs read as a fast "MTTR" -- the number improved the
     # faster the staffer crashed (bu-hmdqz.9). See failed_24h for the crash count.
     mttr_24h_seconds: float | None = None
-    self_resolved_7d_pct: float
+    self_resolved_7d_pct: float | None = None
     active_cases_now: int
     # Count of terminal crashes (failed/timeout/anonymization_failed) closed in
     # the last 24h -- rendered beside MTTR with a destructive tint so a
     # crash-heavy day cannot masquerade as a fast-repair day.
     failed_24h: int = 0
+    # Cause split for failed_24h (bu-ejow5p.6): structural/capability gates vs execution crashes.
+    failed_gated_24h: int = 0
+    failed_crashed_24h: int = 0
     # Prior-period comparison values for delta sub-labels.
     # prs_landed_prior_24h: count in the 24h-48h window (prior 24h period).
     # mttr_prior_24h_seconds: average MTTR in the 24h-48h window; null when sample is empty.
@@ -624,6 +656,11 @@ class QaCircuitBreaker(BaseModel):
     # When the breaker tripped, and when the next half-open probe is admitted (None while closed).
     opened_at: datetime | None = None
     next_probe_at: datetime | None = None
+    # Recent manual reset audit summary (bu-ejow5p.6).
+    resets_today: int = 0
+    last_reset_at: datetime | None = None
+    last_reset_by: str | None = None
+    last_reset_reason: str | None = None
 
 
 class QaCredentialsStatus(BaseModel):
@@ -677,6 +714,30 @@ class QaLoopCondition(BaseModel):
     first_detected_at: datetime | None = None
 
 
+class QaPublicationStatus(BaseModel):
+    """Standing publication-capability gate state for QA remediation (bu-ejow5p.6)."""
+
+    enabled: bool | None = None
+    state: Literal["active", "paused", "unknown"] = "unknown"
+    held_proposals: int = 0
+    blocker: str | None = None
+    reason: str | None = None
+    since: datetime | None = None
+
+
+class QaFunnelStats(BaseModel):
+    """Monotone remediation funnel over the requested window (bu-ejow5p.6)."""
+
+    window: Literal["24h", "7d", "30d", "all"] = "7d"
+    findings: int = 0
+    novel: int = 0
+    dispatched: int = 0
+    fix_committed: int = 0
+    published: int = 0
+    merged: int = 0
+    recovered: int | None = None
+
+
 class QaSummary(BaseModel):
     """QA staffer status summary for the dashboard."""
 
@@ -691,6 +752,32 @@ class QaSummary(BaseModel):
     loop_conditions_known: bool = Field(
         default=True,
         description="False when the condition ledger could not be read; never read as none.",
+    )
+    publication: QaPublicationStatus = Field(
+        default_factory=QaPublicationStatus,
+        description=(
+            "Server-derived publication capability status: active, paused (with held "
+            "proposal count and blocker), or unknown when capability state cannot be read."
+        ),
+    )
+    funnel: QaFunnelStats | None = Field(
+        default=None,
+        description=(
+            "Single-statement monotone remediation funnel for the requested since window. "
+            "None when unavailable."
+        ),
+    )
+    last_pr_opened_at: datetime | None = Field(
+        default=None,
+        description="All-time most recent QA attempt timestamp with a published PR URL.",
+    )
+    last_pr_merged_at: datetime | None = Field(
+        default=None,
+        description="All-time most recent merged QA pull request timestamp.",
+    )
+    last_pr_merged_number: int | None = Field(
+        default=None,
+        description="Pull request number of the most recently merged QA fix, if known.",
     )
     last_patrol_at: datetime | None = None
     next_patrol_at: datetime | None = None
@@ -955,6 +1042,10 @@ class CircuitBreakerStatus(BaseModel):
     cause_counts: dict[str, int] = Field(default_factory=dict)
     opened_at: datetime | None = None
     next_probe_at: datetime | None = None
+    resets_today: int = 0
+    last_reset_at: datetime | None = None
+    last_reset_by: str | None = None
+    last_reset_reason: str | None = None
 
 
 class CircuitBreakerResetResponse(BaseModel):
@@ -966,11 +1057,16 @@ class CircuitBreakerResetResponse(BaseModel):
 
 
 class CircuitBreakerResetRequest(BaseModel):
-    """Body of a manual breaker reset: the cause it claims to address."""
+    """Body of a manual breaker reset: the cause it claims to address and operator reason."""
 
     cause_ref: str | None = Field(
         default=None,
         description="'<cause_code>:<reference>', for example 'publisher_unconfigured:PR-1234'.",
+    )
+    reason: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Operator-supplied reason persisted on the public.breaker_resets audit row.",
     )
 
 
@@ -1634,8 +1730,188 @@ async def _detect_runtime_credential_alert(pool: asyncpg.Pool) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+_RESET_HISTORY_SQL = """
+    WITH recent AS (
+        SELECT reset_at, reset_by, reason
+        FROM public.breaker_resets
+        WHERE breaker = 'qa'
+          AND outcome = 'reset'
+        ORDER BY reset_at DESC
+        LIMIT 1
+    )
+    SELECT
+        (
+            SELECT COUNT(*)
+            FROM public.breaker_resets
+            WHERE breaker = 'qa'
+              AND outcome = 'reset'
+              AND reset_at >= NOW() - INTERVAL '24 hours'
+        ) AS resets_today,
+        recent.reset_at AS last_reset_at,
+        recent.reset_by AS last_reset_by,
+        recent.reason AS last_reset_reason
+    FROM (SELECT 1) AS _one
+    LEFT JOIN recent ON TRUE
+"""
+
+
+async def _fetch_reset_history_stats(pool: asyncpg.Pool) -> dict[str, Any]:
+    """Read 24h reset count and latest accepted reset metadata (best-effort)."""
+    empty: dict[str, Any] = {
+        "resets_today": 0,
+        "last_reset_at": None,
+        "last_reset_by": None,
+        "last_reset_reason": None,
+    }
+    try:
+        row = await pool.fetchrow(_RESET_HISTORY_SQL)
+    except Exception:
+        return empty
+    if row is None or "resets_today" not in row:
+        return empty
+    return {
+        "resets_today": int(row["resets_today"] or 0),
+        "last_reset_at": row.get("last_reset_at"),
+        "last_reset_by": row.get("last_reset_by"),
+        "last_reset_reason": row.get("last_reset_reason"),
+    }
+
+
+async def _fetch_funnel_snapshot(
+    pool: asyncpg.Pool,
+    since: Literal["24h", "7d", "30d", "all"],
+) -> QaFunnelStats | None:
+    """Single-statement monotone remediation funnel snapshot for *since*."""
+    args: list[Any] = []
+    attempt_since_clause = ""
+    finding_since_clause = ""
+    if since != "all":
+        args.append(datetime.now(tz=UTC) - _QA_CASE_SINCE_DELTAS[since])
+        attempt_since_clause = "AND a.created_at >= $1"
+        finding_since_clause = "WHERE f.created_at >= $1"
+
+    sql = f"""
+        WITH attempts AS (
+            SELECT
+                a.id,
+                a.status,
+                a.pr_url,
+                ({_PUBLISHED_PREDICATE_SQL}) AS is_published,
+                ({_FIX_COMMITTED_PREDICATE_SQL}) AS is_fix_committed
+            FROM public.healing_attempts a
+            WHERE a.qa_patrol_id IS NOT NULL
+              {attempt_since_clause}
+        ),
+        attempt_agg AS (
+            SELECT
+                COUNT(*) AS dispatched,
+                COUNT(*) FILTER (WHERE is_fix_committed) AS fix_committed,
+                COUNT(*) FILTER (WHERE is_published) AS published,
+                COUNT(*) FILTER (WHERE status = 'pr_merged') AS merged
+            FROM attempts
+        ),
+        finding_agg AS (
+            SELECT
+                COUNT(*) AS raw_findings,
+                COUNT(*) FILTER (WHERE f.dedup_reason IS NULL) AS raw_novel
+            FROM public.qa_findings f
+            {finding_since_clause}
+        )
+        SELECT
+            GREATEST(
+                finding_agg.raw_findings,
+                GREATEST(finding_agg.raw_novel, attempt_agg.dispatched)
+            ) AS findings,
+            GREATEST(finding_agg.raw_novel, attempt_agg.dispatched) AS novel,
+            attempt_agg.dispatched,
+            attempt_agg.fix_committed,
+            attempt_agg.published,
+            attempt_agg.merged
+        FROM attempt_agg, finding_agg
+    """
+    try:
+        row = await pool.fetchrow(sql, *args)
+    except Exception:
+        return None
+    if row is None or "dispatched" not in row:
+        return None
+    merged = int(row["merged"] or 0)
+    published = max(int(row["published"] or 0), merged)
+    fix_committed = max(int(row["fix_committed"] or 0), published)
+    dispatched = max(int(row["dispatched"] or 0), fix_committed)
+    novel = max(int(row["novel"] or 0), dispatched)
+    findings = max(int(row["findings"] or 0), novel)
+    return QaFunnelStats(
+        window=since,
+        findings=findings,
+        novel=novel,
+        dispatched=dispatched,
+        fix_committed=fix_committed,
+        published=published,
+        merged=merged,
+        recovered=None,
+    )
+
+
+async def _build_publication_status(
+    pool: asyncpg.Pool,
+    *,
+    held_proposals: int,
+    held_oldest_at: datetime | None,
+) -> QaPublicationStatus:
+    """Derive publication capability status from live wiring + standing condition."""
+    try:
+        enabled = bool(publisher_wiring.production_publisher_wired())
+    except Exception:
+        logger.warning(
+            "get_qa_summary: publication capability probe failed; reporting unknown",
+            exc_info=True,
+        )
+        return QaPublicationStatus(enabled=None, state="unknown", held_proposals=0)
+
+    if enabled:
+        return QaPublicationStatus(
+            enabled=True,
+            state="active",
+            held_proposals=held_proposals,
+            blocker=None,
+            reason=None,
+            since=None,
+        )
+
+    since: datetime | None = held_oldest_at
+    blocker = PUBLICATION_PAUSE_BLOCKER
+    try:
+        active_cond = await get_active_publication_condition(pool)
+    except Exception:
+        active_cond = None
+    if active_cond is not None:
+        cond_since = active_cond.get("first_detected_at")
+        if isinstance(cond_since, datetime):
+            since = cond_since
+        meta = active_cond.get("metadata")
+        if isinstance(meta, dict):
+            if meta.get("blocker"):
+                blocker = str(meta["blocker"])
+            if held_proposals == 0 and isinstance(meta.get("held_proposals"), int):
+                held_proposals = int(meta["held_proposals"])
+
+    return QaPublicationStatus(
+        enabled=False,
+        state="paused",
+        held_proposals=held_proposals,
+        blocker=blocker,
+        reason=PUBLICATION_PAUSE_REASON,
+        since=since,
+    )
+
+
 @router.get("/summary", response_model=ApiResponse[QaSummary])
 async def get_qa_summary(
+    since: Literal["24h", "7d", "30d", "all"] = Query(
+        "7d",
+        description="Window for the remediation funnel",
+    ),
     *,
     db: Db,
     credentials_status_fn=Depends(_get_credentials_status_fn),
@@ -1704,7 +1980,7 @@ async def get_qa_summary(
     cutoff_48h = datetime.now(tz=UTC) - timedelta(hours=48)
     cutoff_14d = datetime.now(tz=UTC) - timedelta(days=14)
     kpis_row = await pool.fetchrow(
-        """
+        f"""
         SELECT
             -- Current-period KPIs
             COUNT(*) FILTER (
@@ -1725,7 +2001,9 @@ async def get_qa_summary(
                       AND closed_at >= $2
                 ) / NULLIF(
                     COUNT(*) FILTER (
-                        WHERE status IN ('pr_merged', 'unfixable', 'failed')
+                        WHERE ({QA_BREAKER_EFFECTIVE_STATUS_SQL}) IN (
+                            'pr_merged', 'unfixable', 'failed'
+                        )
                           AND closed_at >= $2
                     ),
                     0
@@ -1741,6 +2019,22 @@ async def get_qa_summary(
                 WHERE status IN ('failed', 'timeout', 'anonymization_failed')
                   AND closed_at >= $1
             ) AS failed_24h,
+            COUNT(*) FILTER (
+                WHERE status IN ('failed', 'timeout', 'anonymization_failed')
+                  AND closed_at >= $1
+                  AND EXISTS (
+                      SELECT 1 FROM unnest($5::text[]) AS p(prefix)
+                      WHERE starts_with(error_detail, p.prefix)
+                  )
+            ) AS failed_gated_24h,
+            COUNT(*) FILTER (
+                WHERE status IN ('failed', 'timeout', 'anonymization_failed')
+                  AND closed_at >= $1
+                  AND NOT EXISTS (
+                      SELECT 1 FROM unnest($5::text[]) AS p(prefix)
+                      WHERE starts_with(error_detail, p.prefix)
+                  )
+            ) AS failed_crashed_24h,
             -- Prior-period KPIs (for delta sub-labels)
             COUNT(*) FILTER (
                 WHERE status = 'pr_merged'
@@ -1759,7 +2053,9 @@ async def get_qa_summary(
                       AND closed_at < $2
                 ) / NULLIF(
                     COUNT(*) FILTER (
-                        WHERE status IN ('pr_merged', 'unfixable', 'failed')
+                        WHERE ({QA_BREAKER_EFFECTIVE_STATUS_SQL}) IN (
+                            'pr_merged', 'unfixable', 'failed'
+                        )
                           AND closed_at >= $4
                           AND closed_at < $2
                     ),
@@ -1782,6 +2078,7 @@ async def get_qa_summary(
         cutoff_7d,
         cutoff_48h,
         cutoff_14d,
+        list(STRUCTURAL_CAUSE_MARKERS.keys()),
     )
     kpis = QaKpiBlock(
         prs_landed_24h=int(kpis_row["prs_landed_24h"] or 0) if kpis_row else 0,
@@ -1793,10 +2090,12 @@ async def get_qa_summary(
         self_resolved_7d_pct=(
             round(float(kpis_row["self_resolved_7d_pct"]), 2)
             if kpis_row and kpis_row["self_resolved_7d_pct"] is not None
-            else 0.0
+            else None
         ),
         active_cases_now=int(kpis_row["active_cases_now"] or 0) if kpis_row else 0,
         failed_24h=int(kpis_row["failed_24h"] or 0) if kpis_row else 0,
+        failed_gated_24h=int(kpis_row.get("failed_gated_24h") or 0) if kpis_row else 0,
+        failed_crashed_24h=int(kpis_row.get("failed_crashed_24h") or 0) if kpis_row else 0,
         prs_landed_prior_24h=int(kpis_row["prs_landed_prior_24h"] or 0) if kpis_row else 0,
         mttr_prior_24h_seconds=(
             float(kpis_row["mttr_prior_24h_seconds"])
@@ -1848,20 +2147,41 @@ async def get_qa_summary(
     # 'unfixable' is intentionally excluded — it indicates "no fix is possible"
     # (a design decision), not a dispatch failure.
     pr_stats_row = await pool.fetchrow(
-        """
+        f"""
         SELECT
-            COUNT(*) FILTER (WHERE status = 'pr_merged') AS prs_merged,
+            COUNT(*) FILTER (WHERE a.status = 'pr_merged') AS prs_merged,
             COUNT(*) FILTER (
-                WHERE status IN ('failed', 'timeout', 'anonymization_failed')
+                WHERE a.status IN ('failed', 'timeout', 'anonymization_failed')
             ) AS prs_failed,
-            COUNT(*) FILTER (WHERE status != 'dispatch_pending') AS total_dispatched
-        FROM public.healing_attempts
-        WHERE qa_patrol_id IS NOT NULL
+            COUNT(*) FILTER (WHERE a.status != 'dispatch_pending') AS total_dispatched,
+            MAX(a.created_at) FILTER (WHERE a.pr_url IS NOT NULL) AS last_pr_opened_at,
+            MAX(a.closed_at) FILTER (WHERE a.status = 'pr_merged') AS last_pr_merged_at,
+            (
+                SELECT COALESCE(
+                    m.pr_number,
+                    NULLIF(substring(m.pr_url FROM '/pull/([0-9]+)$'), '')::int
+                )
+                FROM public.healing_attempts m
+                WHERE m.qa_patrol_id IS NOT NULL
+                  AND m.status = 'pr_merged'
+                ORDER BY m.closed_at DESC NULLS LAST, m.id DESC
+                LIMIT 1
+            ) AS last_pr_merged_number,
+            COUNT(*) FILTER (WHERE {HELD_PROPOSAL_PREDICATE_SQL}) AS held_proposals,
+            MIN(a.closed_at) FILTER (WHERE {HELD_PROPOSAL_PREDICATE_SQL}) AS held_oldest_at
+        FROM public.healing_attempts a
+        WHERE a.qa_patrol_id IS NOT NULL
         """
     )
     prs_merged = int(pr_stats_row["prs_merged"] or 0) if pr_stats_row else 0
     prs_failed = int(pr_stats_row["prs_failed"] or 0) if pr_stats_row else 0
     total_dispatched = int(pr_stats_row["total_dispatched"] or 0) if pr_stats_row else 0
+    last_pr_opened_at = pr_stats_row.get("last_pr_opened_at") if pr_stats_row else None
+    last_pr_merged_at = pr_stats_row.get("last_pr_merged_at") if pr_stats_row else None
+    raw_merged_num = pr_stats_row.get("last_pr_merged_number") if pr_stats_row else None
+    last_pr_merged_number = int(raw_merged_num) if raw_merged_num is not None else None
+    held_proposals = int(pr_stats_row.get("held_proposals") or 0) if pr_stats_row else 0
+    held_oldest_at = pr_stats_row.get("held_oldest_at") if pr_stats_row else None
     success_rate = (prs_merged / total_dispatched) if total_dispatched > 0 else 0.0
 
     stats_all_time = QaAllTimeStats(
@@ -1887,6 +2207,7 @@ async def get_qa_summary(
         threshold=_CIRCUIT_BREAKER_THRESHOLD,
     )
     cb_cause = _breaker_cause_fields(cb_rows, threshold=_CIRCUIT_BREAKER_THRESHOLD)
+    reset_history = await _fetch_reset_history_stats(pool)
     circuit_breaker = QaCircuitBreaker(
         tripped=cb_tripped,
         consecutive_failures=consecutive_failures,
@@ -1895,6 +2216,7 @@ async def get_qa_summary(
         cause_counts=cb_cause["cause_counts"],
         opened_at=cb_cause["opened_at"],
         next_probe_at=cb_cause["next_probe_at"],
+        **reset_history,
     )
 
     # Active sources — derive from the most recent patrols (last 10)
@@ -2006,6 +2328,14 @@ async def get_qa_summary(
         staffer_port, staffer_patrol_interval = _read_staffer_info_from_toml()
         staffer_model = await _fetch_model_from_catalog(pool)
 
+    # Publication capability + standing-gate status and windowed funnel (bu-ejow5p.6).
+    publication = await _build_publication_status(
+        pool,
+        held_proposals=held_proposals,
+        held_oldest_at=held_oldest_at,
+    )
+    funnel = await _fetch_funnel_snapshot(pool, since)
+
     # Runtime-CLI credential health — the watcher-death signal (bu-hmdqz.9).
     # staffer_status only ever looks at patrol-run status and the healing
     # circuit breaker; it has no path to notice that the QA staffer's own
@@ -2020,6 +2350,11 @@ async def get_qa_summary(
         staffer_status=staffer_status,
         loop_conditions=loop_conditions,
         loop_conditions_known=loop_rows is not None,
+        publication=publication,
+        funnel=funnel,
+        last_pr_opened_at=last_pr_opened_at,
+        last_pr_merged_at=last_pr_merged_at,
+        last_pr_merged_number=last_pr_merged_number,
         last_patrol_at=last_patrol_at,
         next_patrol_at=None,  # Requires scheduler integration; not available via DB
         last_patrol=last_patrol,
@@ -2274,7 +2609,18 @@ async def list_cases(
         "all",
         description="Filter by mapped case severity",
     ),
-    state: Literal["detect", "diagnose", "pr", "landed", "escalated", "failed", "all"] = Query(
+    state: Literal[
+        "detect",
+        "diagnose",
+        "pr",
+        "landed",
+        "escalated",
+        "failed",
+        "unpublished",
+        "committed",
+        "published",
+        "all",
+    ] = Query(
         "all",
         description="Filter by mapped QA case state",
     ),
@@ -3716,6 +4062,7 @@ async def get_circuit_breaker_status(
         threshold=_CIRCUIT_BREAKER_THRESHOLD,
     )
     cause = _breaker_cause_fields(detail_rows, threshold=_CIRCUIT_BREAKER_THRESHOLD)
+    reset_history = await _fetch_reset_history_stats(pool)
 
     return ApiResponse(
         data=CircuitBreakerStatus(
@@ -3733,6 +4080,7 @@ async def get_circuit_breaker_status(
                 for row in rows
             ],
             **cause,
+            **reset_history,
         ),
         meta=ApiMeta(),
     )
@@ -3752,13 +4100,18 @@ async def reset_circuit_breaker(
     reference that already bought a reset followed by the same structural failure is refused
     (REQ-qa-remediation-liveness-003).
 
-    Writes one ``public.breaker_resets`` row (who/when/why). The dispatch
-    admission gate and every dashboard breaker query only count investigation
-    attempts that closed *after* the latest reset, so this clears the
-    consecutive-failure chain and re-admits dispatches — WITHOUT fabricating a
-    clean patrol or a fake attempt. The real failure history (patrols, attempts,
-    all-time stats, ``staffer_status``) therefore stays visible and truthful.
+    Writes one ``public.breaker_resets`` row (who/when/why), deriving ``reset_by`` from the
+    authenticated owner principal. The dispatch admission gate and every dashboard breaker
+    query only count investigation attempts that closed *after* the latest reset, so this
+    clears the consecutive-failure chain and re-admits dispatches — WITHOUT fabricating a
+    clean patrol or a fake attempt. The real failure history (patrols, attempts, all-time
+    stats, ``staffer_status``) therefore stays visible and truthful.
     """
+    try:
+        reset_by = authenticated_principal()
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
     pool = _shared_pool(db)
 
     # Verify it's actually tripped before resetting
@@ -3780,6 +4133,22 @@ async def reset_circuit_breaker(
             meta=ApiMeta(),
         )
 
+    raw_reason = body.reason if body is not None else None
+    if raw_reason is not None and not raw_reason.strip():
+        decision = ResetDecision(False, reason="reason_required")
+        logger.warning("QA circuit breaker reset refused (reason=%s)", decision.reason)
+        await record_reset_refusal(pool, decision, reset_by=reset_by)
+        return ApiResponse(
+            data=CircuitBreakerResetResponse(
+                reset=False,
+                message=(
+                    "Reset refused: provide a non-empty reason for resetting the circuit breaker."
+                ),
+                refusal_reason=decision.reason,
+            ),
+            meta=ApiMeta(),
+        )
+
     streak = await pool.fetch(_LOOP_STREAK_SQL, _CIRCUIT_BREAKER_THRESHOLD)
     decision = await evaluate_reset(
         pool,
@@ -3788,7 +4157,7 @@ async def reset_circuit_breaker(
     )
     if not decision.allowed:
         logger.warning("QA circuit breaker reset refused (reason=%s)", decision.reason)
-        await record_reset_refusal(pool, decision, reset_by="dashboard")
+        await record_reset_refusal(pool, decision, reset_by=reset_by)
         return ApiResponse(
             data=CircuitBreakerResetResponse(
                 reset=False,
@@ -3801,13 +4170,20 @@ async def reset_circuit_breaker(
             meta=ApiMeta(),
         )
 
+    recorded_reason = (
+        raw_reason.strip()
+        if raw_reason is not None and raw_reason.strip()
+        else f"{decision.cause_code}:{decision.cause_ref}"
+    )
+
     await pool.execute(
         """
         INSERT INTO public.breaker_resets
             (breaker, reset_by, reason, cause_code, cause_ref, refusal_reason)
-        VALUES ('qa', 'dashboard', $1, $2, $3, $4)
+        VALUES ('qa', $1, $2, $3, $4, $5)
         """,
-        "Manual reset via QA dashboard",
+        reset_by,
+        recorded_reason,
         decision.cause_code,
         decision.cause_ref,
         # 'unprobed' marks a reset accepted with no live probe of its cause (outcome stays 'reset').

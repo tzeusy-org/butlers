@@ -261,4 +261,124 @@ describe("QaOverviewPage -- circuit breaker reset", () => {
     expect(mutate).toHaveBeenCalledOnce();
     expect(mutate.mock.calls[0][0]).toBe("publisher_unconfigured:PR-1234");
   });
+
+  it("gates reset behind acknowledge and free-text reason when publication is disabled", () => {
+    const mutate = vi.fn();
+    renderPage({
+      summary: {
+        ...MOCK_SUMMARY,
+        staffer_status: "circuit_breaker_tripped",
+        circuit_breaker: {
+          tripped: true,
+          consecutive_failures: 5,
+          dominant_cause: "publisher_unconfigured",
+          resets_today: 3,
+          last_reset_reason: "Prior test",
+        },
+        publication: {
+          enabled: false,
+          state: "paused",
+          held_proposals: 6,
+          blocker: "bu-mc01y5.7",
+          reason: "Publication paused pending isolation (bu-mc01y5.7)",
+          since: null,
+        },
+      } as AnyMock,
+      resetCircuitBreaker: { mutate, isPending: false },
+      circuitBreaker: {
+        ...MOCK_BREAKER_TRIPPED,
+        dominant_cause: "publisher_unconfigured",
+      } as AnyMock,
+    });
+
+    expect(screen.getByTestId("qa-breaker-reset-history").textContent).toContain("reset 3x today");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset QA circuit breaker" }));
+    expect(screen.getByTestId("qa-breaker-reset-publication-gate").textContent).toContain(
+      "Resetting re-trips in ~30 min",
+    );
+
+    const confirm = screen.getByTestId("qa-breaker-reset-confirm") as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+
+    // Cause ref alone is NOT enough under the publication gate.
+    fireEvent.change(screen.getByTestId("qa-breaker-reset-cause"), {
+      target: { value: "publisher_unconfigured:PR-5000" },
+    });
+    expect(confirm.disabled).toBe(true);
+
+    // Reason without acknowledge is STILL disabled.
+    fireEvent.change(screen.getByTestId("qa-breaker-reset-reason-input"), {
+      target: { value: "Enabling publisher right after deploy" },
+    });
+    expect(confirm.disabled).toBe(true);
+
+    // Checking acknowledge enables confirm and submits both cause_ref and reason.
+    fireEvent.click(screen.getByTestId("qa-breaker-reset-ack"));
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(mutate.mock.calls[0][0]).toEqual({
+      cause_ref: "publisher_unconfigured:PR-5000",
+      reason: "Enabling publisher right after deploy",
+    });
+  });
+
+  it("withholds reset when publication capability state is unknown", () => {
+    renderPage({
+      summary: {
+        ...MOCK_SUMMARY,
+        circuit_breaker: { tripped: true, consecutive_failures: 5 },
+        publication: {
+          enabled: null,
+          state: "unknown",
+          held_proposals: 0,
+          blocker: null,
+          reason: null,
+          since: null,
+        },
+      } as AnyMock,
+      circuitBreaker: MOCK_BREAKER_TRIPPED,
+    });
+
+    const button = screen.getByRole("button", {
+      name: "QA circuit breaker state unknown",
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+  });
+
+  it("clicking a funnel stage navigates to the matching state filter and queries matching cases", () => {
+    renderPage({
+      summary: {
+        ...MOCK_SUMMARY,
+        funnel: {
+          window: "7d",
+          findings: 12,
+          novel: 6,
+          dispatched: 4,
+          fix_committed: 1,
+          published: 0,
+          merged: 0,
+          recovered: null,
+        },
+        publication: {
+          enabled: false,
+          state: "paused",
+          held_proposals: 1,
+          blocker: "bu-mc01y5.7",
+          reason: "Publication paused pending isolation (bu-mc01y5.7)",
+          since: null,
+        },
+      } as AnyMock,
+    });
+
+    fireEvent.click(screen.getByTestId("qa-funnel-fix-committed-link"));
+
+    const lastCallArgs = (useQaCases as AnyMock).mock.calls.at(-1)?.[0];
+    expect(lastCallArgs).toMatchObject({ state: "committed", since: "7d" });
+    const stateSelect = screen.getByLabelText("Filter by state") as HTMLSelectElement;
+    expect(stateSelect.value).toBe("committed");
+    expect(screen.getAllByTestId(/^qa-case-row-/)).toHaveLength(1);
+  });
 });

@@ -165,6 +165,13 @@ interface ContractScenario {
     circuit_breaker_tripped?: boolean;
     circuit_breaker_consecutive_failures?: number;
     circuit_breaker_dominant_cause?: string;
+    publication_paused?: {
+      enabled: boolean;
+      state: "active" | "paused" | "unknown";
+      held_proposals: number;
+      blocker: string | null;
+      since?: string | null;
+    };
   } | null;
   expect: {
     backend_state_class: string;
@@ -225,6 +232,18 @@ describe("attention contract (bu-gcz9e.2, shared fixtures)", () => {
                   scenario.qa.circuit_breaker_consecutive_failures ?? 0,
                 dominant_cause: scenario.qa.circuit_breaker_dominant_cause ?? null,
               },
+              ...(scenario.qa.publication_paused
+                ? {
+                    publication: {
+                      enabled: scenario.qa.publication_paused.enabled,
+                      state: scenario.qa.publication_paused.state,
+                      held_proposals: scenario.qa.publication_paused.held_proposals,
+                      blocker: scenario.qa.publication_paused.blocker,
+                      reason: null,
+                      since: scenario.qa.publication_paused.since ?? null,
+                    },
+                  }
+                : {}),
               last_patrol: {
                 id: "patrol-contract-1",
                 started_at: "2026-07-12T10:00:00.000Z",

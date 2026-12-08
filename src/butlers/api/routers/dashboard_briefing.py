@@ -86,6 +86,12 @@ from butlers.core.general_settings import load_general_settings
 from butlers.core.pricing import PricingConfig
 from butlers.core.qa.breaker_state import cause_label
 from butlers.core.qa.patrol_status import is_valid_patrol_status
+from butlers.core.qa.publication_condition import (
+    PUBLICATION_PAUSE_BLOCKER,
+    format_publication_paused_summary,
+    get_active_publication_condition,
+    is_publication_disabled_cause,
+)
 from butlers.credential_store import CredentialStore
 
 logger = logging.getLogger(__name__)
@@ -314,9 +320,7 @@ async def _fetch_dashboard_state(
             }
         )
 
-    qa_item = _qa_attention_item(qa_state)
-    if qa_item is not None:
-        attention_items.append(qa_item)
+    attention_items.extend(_qa_attention_items(qa_state))
 
     attention_items.extend(projection_attention)
 
@@ -650,6 +654,34 @@ async def _fetch_qa_state(db: DatabaseManager) -> tuple[dict | None, bool]:
             logger.warning("Could not fetch QA circuit breaker state for briefing: %s", exc)
             degraded = True
 
+    # Standing publication-capability condition (bu-ejow5p.6): read from the
+    # durable infra_conditions ledger. A ledger query failure degrades the 'qa'
+    # source so the briefing never reads as calmly healthy over a blind read.
+    publication_paused: dict[str, Any] | None = None
+    try:
+        pub_cond = await get_active_publication_condition(pool)
+        if pub_cond is not None:
+            meta = pub_cond.get("metadata")
+            meta_dict = meta if isinstance(meta, dict) else {}
+            first_detected = pub_cond.get("first_detected_at")
+            publication_paused = {
+                "enabled": False,
+                "state": "paused",
+                "held_proposals": int(meta_dict.get("held_proposals") or 0),
+                "blocker": str(meta_dict.get("blocker") or PUBLICATION_PAUSE_BLOCKER),
+                "since": (
+                    first_detected.isoformat()
+                    if isinstance(first_detected, datetime)
+                    else first_detected
+                ),
+            }
+    except Exception as exc:
+        if _is_missing_relation_error(exc, "infra_conditions"):
+            pass
+        else:
+            logger.warning("Could not fetch QA publication condition for briefing: %s", exc)
+            degraded = True
+
     last_patrol_status = str(last_patrol["status"]) if last_patrol is not None else None
     last_patrol_status_unknown = bool(
         last_patrol_status is not None and not is_valid_patrol_status(last_patrol_status)
@@ -666,29 +698,50 @@ async def _fetch_qa_state(db: DatabaseManager) -> tuple[dict | None, bool]:
             # Preserve the raw persisted value for the patrol API; this derived
             # marker only prevents an aggregate briefing from becoming calm.
             **({"last_patrol_status_unknown": True} if last_patrol_status_unknown else {}),
+            **(
+                {"publication_paused": publication_paused} if publication_paused is not None else {}
+            ),
             "active_cases_now": int(active_cases_now or 0),
         },
         degraded,
     )
 
 
-def _qa_attention_item(qa_state: dict | None) -> dict | None:
-    """Return an attention item for QA state, or None.
+def _qa_attention_items(qa_state: dict | None) -> list[dict]:
+    """Return ordered attention items for QA state.
 
-    Mirrors frontend/src/components/overview/model.ts::summarizeQaState's
-    priority order exactly (circuit-breaker tripped > unknown patrol status >
-    recent failed patrol > active investigations), so the briefing and the
-    attention list agree on when QA needs a look. A tripped breaker means the
-    QA staffer has stopped dispatching entirely after repeated consecutive
-    failures -- more severe than a single failed patrol run, so it is checked
-    FIRST (bu-y2xqi).
+    Mirrors ``frontend/src/components/overview/model.ts::qaAttentionRows``:
+    genuine circuit-breaker trip > unknown patrol status > recent failed patrol >
+    standing paused-publication gate > active investigations.
+
+    When a genuine execution breaker trip and a paused-publication condition are
+    both present, the breaker item ranks first and the paused item still appears
+    second. When publication is paused and the breaker is tripped ONLY on a
+    publication-disabled cause, the standing amber gate replaces the critical
+    breaker row.
     """
     if qa_state is None:
-        return None
+        return []
 
-    if qa_state.get("circuit_breaker_tripped"):
+    pub = qa_state.get("publication_paused") or qa_state.get("publication")
+    pub_paused = bool(
+        isinstance(pub, dict) and (pub.get("state") == "paused" or pub.get("enabled") is False)
+    )
+    dominant_cause = qa_state.get("circuit_breaker_dominant_cause")
+    is_pub_only_trip = bool(
+        qa_state.get("circuit_breaker_tripped")
+        and pub_paused
+        and is_publication_disabled_cause(dominant_cause)
+    )
+    has_genuine_breaker_trip = bool(
+        qa_state.get("circuit_breaker_tripped") and not is_pub_only_trip
+    )
+
+    items: list[dict] = []
+
+    if has_genuine_breaker_trip:
         n = qa_state.get("circuit_breaker_consecutive_failures", 0)
-        cause = cause_label(qa_state.get("circuit_breaker_dominant_cause"))
+        cause = cause_label(dominant_cause)
         failures = f"{n} consecutive failure{'' if n == 1 else 's'}"
         # severity="high" -- the briefing's attention-item vocabulary tops
         # out at "high" (no "critical" tier); this mirrors
@@ -696,53 +749,85 @@ def _qa_attention_item(qa_state: dict | None) -> dict | None:
         # high for display" convention. The Overview attention list's own
         # row for this same signal renders its finer "critical" severity
         # directly from summarizeQaState.
-        return {
-            "severity": "high",
-            "type": "qa",
-            "butler": "qa",
-            "description": (
-                f"QA circuit breaker open: {cause} ({failures})"
-                if cause
-                else f"QA circuit breaker tripped ({failures})"
-            ),
-            "link": "/qa",
-            "occurrences": n,
-            "source": "qa",
-        }
+        items.append(
+            {
+                "severity": "high",
+                "type": "qa",
+                "butler": "qa",
+                "description": (
+                    f"QA circuit breaker open: {cause} ({failures})"
+                    if cause
+                    else f"QA circuit breaker tripped ({failures})"
+                ),
+                "link": "/qa",
+                "occurrences": n,
+                "source": "qa",
+            }
+        )
+    elif qa_state.get("last_patrol_status_unknown"):
+        items.append(
+            {
+                "severity": "high",
+                "type": "qa",
+                "butler": "qa",
+                "description": "QA patrol status unknown",
+                "link": "/qa",
+                "source": "qa",
+            }
+        )
+    elif qa_state.get("last_patrol_failed"):
+        items.append(
+            {
+                "severity": "high",
+                "type": "qa",
+                "butler": "qa",
+                "description": "QA patrol failed",
+                "link": "/qa",
+                "source": "qa",
+            }
+        )
 
-    if qa_state.get("last_patrol_status_unknown"):
-        return {
-            "severity": "high",
-            "type": "qa",
-            "butler": "qa",
-            "description": "QA patrol status unknown",
-            "link": "/qa",
-            "source": "qa",
-        }
-
-    if qa_state["last_patrol_failed"]:
-        return {
-            "severity": "high",
-            "type": "qa",
-            "butler": "qa",
-            "description": "QA patrol failed",
-            "link": "/qa",
-            "source": "qa",
-        }
-
-    if qa_state.get("active_cases_now", 0) > 0:
-        n = qa_state["active_cases_now"]
-        return {
+    if pub_paused and isinstance(pub, dict):
+        held = int(pub.get("held_proposals") or 0)
+        blocker = str(pub.get("blocker") or PUBLICATION_PAUSE_BLOCKER)
+        paused_item: dict[str, Any] = {
             "severity": "medium",
             "type": "qa",
             "butler": "qa",
-            "description": f"{n} active QA investigation{'' if n == 1 else 's'}",
-            "link": "/qa",
-            "occurrences": n,
+            "description": format_publication_paused_summary(
+                held,
+                blocker=blocker,
+                executions_healthy=not has_genuine_breaker_trip,
+            ),
+            "link": "/qa?state=unpublished&since=all",
             "source": "qa",
         }
+        if held > 0:
+            paused_item["occurrences"] = held
+        items.append(paused_item)
+        return items
 
-    return None
+    if not items and qa_state.get("active_cases_now", 0) > 0:
+        n = qa_state["active_cases_now"]
+        items.append(
+            {
+                "severity": "medium",
+                "type": "qa",
+                "butler": "qa",
+                "description": f"{n} active QA investigation{'' if n == 1 else 's'}",
+                "link": "/qa",
+                "occurrences": n,
+                "source": "qa",
+            }
+        )
+
+    return items
+
+
+def _qa_attention_item(qa_state: dict | None) -> dict | None:
+    """Return the highest-priority attention item for QA state, or None."""
+    items = _qa_attention_items(qa_state)
+    return items[0] if items else None
 
 
 async def _owner_local_now(pool: Any, *, utc_now: datetime | None = None) -> datetime:

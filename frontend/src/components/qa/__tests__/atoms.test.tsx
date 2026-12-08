@@ -10,7 +10,7 @@ import type {
   QaCaseSummary,
   QaKpiBlock,
 } from "@/api/types";
-import { CaseDossierHeader, CaseList, QaKpiStrip, StateTrack } from "@/components/qa";
+import { CaseDossierHeader, CaseList, QaFunnel, QaKpiStrip, StateTrack } from "@/components/qa";
 
 const qaHookMocks = vi.hoisted(() => ({
   removeDismissalMutate: vi.fn(),
@@ -119,9 +119,123 @@ describe("QA dossier atoms", () => {
     render(<QaKpiStrip kpis={undefined} active={undefined} />);
 
     expect(screen.getByTestId("qa-kpi-mttr-value").textContent).toBe("—");
+    expect(screen.getByTestId("qa-kpi-self-resolved-value").textContent).toBe("—");
     expect(screen.queryByText("no repairs merged in 24h")).toBeNull();
-    expect(screen.getAllByText("summary unavailable")).toHaveLength(2);
+    expect(screen.getAllByText("summary unavailable")).toHaveLength(5);
     expect(screen.queryByText("0 awaiting CI · 0 escalated")).toBeNull();
+  });
+
+  it("renders null self-resolved as an em dash with 'no decided attempts', never 0%", () => {
+    render(
+      <QaKpiStrip
+        kpis={{
+          ...kpisWithNullMttr,
+          self_resolved_7d_pct: null,
+          failed_24h: 4,
+          failed_gated_24h: 3,
+          failed_crashed_24h: 1,
+        }}
+        active={activeBreakdown}
+      />,
+    );
+
+    expect(screen.getByTestId("qa-kpi-self-resolved-value").textContent).toBe("—");
+    expect(screen.getByText("no decided attempts")).toBeTruthy();
+    expect(screen.queryByText("0%")).toBeNull();
+    expect(screen.getByText("3 gated · 1 crashed")).toBeTruthy();
+  });
+
+  it("renders QaFunnel with recency headline, unreachable publication-off stages, and filtered links", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-21T12:00:00Z"));
+    try {
+      render(
+        <MemoryRouter>
+          <QaFunnel
+            funnel={{
+              window: "7d",
+              findings: 24,
+              novel: 12,
+              dispatched: 8,
+              fix_committed: 6,
+              published: 0,
+              merged: 0,
+              recovered: null,
+            }}
+            publication={{
+              enabled: false,
+              state: "paused",
+              held_proposals: 6,
+              blocker: "bu-mc01y5.7",
+              reason: "Publication paused pending isolation (bu-mc01y5.7)",
+              since: null,
+            }}
+            lastPrMergedAt="2026-09-01T12:00:00Z"
+            lastPrMergedNumber={3957}
+            since="7d"
+          />
+        </MemoryRouter>,
+      );
+
+      expect(screen.getByTestId("qa-funnel-last-fix").textContent).toBe(
+        "last fix landed 81 days ago (#3957)",
+      );
+      expect(screen.getByTestId("qa-funnel-fix-committed-value").textContent).toBe("6");
+      expect(
+        screen.getByTestId("qa-funnel-fix-committed-link").getAttribute("href"),
+      ).toBe("/qa?state=committed");
+      expect(screen.getByTestId("qa-funnel-published-value").textContent).toBe("n/a");
+      expect(screen.getByTestId("qa-funnel-merged-value").textContent).toBe("n/a");
+      expect(screen.getAllByText("publication off")).toHaveLength(2);
+      expect(screen.getByTestId("qa-funnel-recovered-value").textContent).toBe("n/a");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders 'last fix landed: never' when no PR has ever merged, and '—' when summary is unavailable", () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <QaFunnel
+          funnel={{
+            window: "30d",
+            findings: 5,
+            novel: 3,
+            dispatched: 2,
+            fix_committed: 1,
+            published: 1,
+            merged: 0,
+            recovered: null,
+          }}
+          publication={{
+            enabled: true,
+            state: "active",
+            held_proposals: 0,
+            blocker: null,
+            reason: null,
+            since: null,
+          }}
+          lastPrMergedAt={null}
+          since="30d"
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("qa-funnel-last-fix").textContent).toBe("last fix landed: never");
+    expect(screen.getByTestId("qa-funnel-published-link").getAttribute("href")).toBe(
+      "/qa?since=30d&state=published",
+    );
+    expect(screen.getByTestId("qa-funnel-merged-link").getAttribute("href")).toBe(
+      "/qa?since=30d&state=landed",
+    );
+
+    rerender(
+      <MemoryRouter>
+        <QaFunnel funnel={null} unavailable />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("qa-funnel-findings-value").textContent).toBe("—");
+    expect(screen.getAllByText("summary unavailable").length).toBeGreaterThanOrEqual(7);
   });
 
   it("renders active breakdown with awaiting CI and escalated open cases", () => {

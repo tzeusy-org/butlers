@@ -48,11 +48,15 @@ const STALE_TIME = 30_000;
 // Summary
 // ---------------------------------------------------------------------------
 
-/** Fetch QA staffer summary (last patrol, 24h stats, all-time stats). */
-export function useQaSummary(options?: { enabled?: boolean }) {
+/** Fetch QA staffer summary (last patrol, 24h stats, all-time stats, funnel). */
+export function useQaSummary(options?: {
+  enabled?: boolean;
+  since?: "24h" | "7d" | "30d" | "all";
+}) {
+  const since = options?.since;
   return useQuery({
-    queryKey: ["qa-summary"],
-    queryFn: () => getQaSummary(),
+    queryKey: since ? ["qa-summary", since] : ["qa-summary"],
+    queryFn: () => getQaSummary(since ? { since } : undefined),
     staleTime: STALE_TIME,
     refetchInterval: STALE_TIME,
     enabled: options?.enabled ?? true,
@@ -209,7 +213,8 @@ export function useQaCircuitBreaker() {
 export function useResetQaCircuitBreaker() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (causeRef: string) => resetQaCircuitBreaker(causeRef),
+    mutationFn: (payload: string | { cause_ref: string; reason?: string }) =>
+      resetQaCircuitBreaker(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["qa-circuit-breaker"] });
       queryClient.invalidateQueries({ queryKey: ["qa-investigations"] });

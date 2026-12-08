@@ -63,6 +63,12 @@ from butlers.core.qa.patrol_status import (
     require_patrol_status,
 )
 from butlers.core.qa.publication.retention import prune_retained_exports
+from butlers.core.qa.publication_condition import (
+    format_publication_paused_summary,
+    get_active_publication_condition,
+    reconcile_publication_capability,
+    should_notify_publication_transition,
+)
 from butlers.core.qa.repo_clone import ManagedRepoClone
 from butlers.core.qa.repo_whitelist import RepoWhitelist
 from butlers.core.qa.sources.butler_reports import ButlerReportsSource
@@ -1481,6 +1487,17 @@ class QaModule(Module):
             # Phase 6: Metric snapshots (non-fatal)
             await self._record_investigation_metrics(pool)
 
+            # Phase 7: Standing publication-capability condition (non-fatal).
+            # Reconciled on every patrol; only a complete discovery pass without
+            # patrol errors may resolve an active episode by absence.
+            await self._reconcile_publication_capability(
+                pool,
+                publisher_enabled=dispatch_config.publisher is not None,
+                snapshot_complete=(
+                    error_detail is None and len(sources_polled) == len(self._sources)
+                ),
+            )
+
             # Determine final patrol status.
             # "suppressed" means findings were found but all were filtered out
             # by cooldown or severity threshold (novel_count > 0 but nothing
@@ -1999,6 +2016,62 @@ class QaModule(Module):
         except Exception:
             logger.warning("QaModule: check_open_pr_statuses failed (non-fatal)", exc_info=True)
 
+    async def _reconcile_publication_capability(
+        self,
+        pool: Any,
+        *,
+        publisher_enabled: bool,
+        snapshot_complete: bool,
+    ) -> None:
+        """Reconcile the ``qa_publication_capability`` standing condition (non-fatal).
+
+        External notification fires only when a paused episode opens, reopens, or
+        reaches ``escalation_due`` (2026-11-22 owner decision); routine confirmations
+        and resolutions remain dashboard-only.
+        """
+        try:
+            transitions = await reconcile_publication_capability(
+                pool,
+                publisher_enabled=publisher_enabled,
+                snapshot_complete=snapshot_complete,
+            )
+        except Exception:
+            logger.warning(
+                "QaModule: publication capability condition reconcile failed (non-fatal)",
+                exc_info=True,
+            )
+            return
+
+        if self._notify_fn is None:
+            return
+        notifiable = [t for t in transitions if should_notify_publication_transition(t)]
+        if not notifiable:
+            return
+        summary = format_publication_paused_summary(0)
+        try:
+            active = await get_active_publication_condition(pool)
+            if active is not None and active.get("summary"):
+                summary = str(active["summary"])
+        except Exception:
+            logger.debug(
+                "QaModule: could not read active publication condition summary (non-fatal)",
+                exc_info=True,
+            )
+        for transition in notifiable:
+            try:
+                await self._notify_fn(
+                    channel="telegram",
+                    message=summary,
+                    priority="normal",
+                )
+            except Exception:
+                logger.warning(
+                    "QaModule: failed to send publication-paused notification "
+                    "(transition=%s, non-fatal)",
+                    transition.transition,
+                    exc_info=True,
+                )
+
     # ------------------------------------------------------------------
     # Missing-token notification
     # ------------------------------------------------------------------
@@ -2029,7 +2102,8 @@ class QaModule(Module):
 
         logger.warning(
             "QaModule: BUTLERS_QA_GH_READ_TOKEN is missing — PR status polling is skipped and "
-            "PR state stays unknown. Provision a fine-grained read-only token via: "
+            "PR state stays unknown (this read-only token does not enable PR publication). "
+            "Provision a fine-grained read-only token via: "
             "butler secrets set BUTLERS_QA_GH_READ_TOKEN <token>"
         )
 
@@ -2038,7 +2112,9 @@ class QaModule(Module):
 
         message = (
             "QA Staffer alert: the read-only GitHub polling token is missing.\n\n"
-            "Pull request status stays unknown until the credential is provisioned.\n\n"
+            "Pull request status stays unknown until the credential is provisioned. "
+            "This token is for PR status polling only and does not enable PR publication "
+            "while automated publication is paused.\n\n"
             "To fix, provision the secret via the butler CLI or dashboard:\n"
             "  butler secrets set BUTLERS_QA_GH_READ_TOKEN <your-read-only-token>\n\n"
             "Use a fine-grained token with Pull requests, Commit statuses and Metadata read "

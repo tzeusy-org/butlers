@@ -15,7 +15,7 @@ import {
   isSuccessfulMaintenanceEvent,
 } from "@/lib/timeline-machine-class";
 import { formatOwnerDateTime } from "@/components/ui/time";
-import { breakerCauseLabel } from "@/lib/qa-breaker-cause";
+import { breakerCauseLabel, isPublicationDisabledCause } from "@/lib/qa-breaker-cause";
 
 export type OverviewSeverity = "critical" | "high" | "medium" | "low" | "info";
 
@@ -840,19 +840,82 @@ function qaAttentionRows(
   now: Date,
 ): OverviewAttentionRow[] {
   if (!summary) return [];
-  const qaState = summarizeQaState(summary, now);
-  if (!qaState) return [];
-  return [
-    {
+
+  const rows: OverviewAttentionRow[] = [];
+  const pub = summary.publication;
+  const pubPaused = pub != null && (pub.state === "paused" || pub.enabled === false);
+  const isPubOnlyTrip =
+    summary.circuit_breaker.tripped &&
+    pubPaused &&
+    isPublicationDisabledCause(summary.circuit_breaker.dominant_cause);
+  const hasGenuineBreakerTrip = summary.circuit_breaker.tripped && !isPubOnlyTrip;
+
+  if (hasGenuineBreakerTrip) {
+    const cause = breakerCauseLabel(summary.circuit_breaker.dominant_cause);
+    rows.push({
       id: "qa:attention",
       kind: "qa",
-      severity: qaState.severity,
-      title: qaState.title,
-      detail: qaState.detail,
+      severity: "critical",
+      title: cause ? `QA circuit breaker open: ${cause}` : "QA circuit breaker tripped",
+      detail: `${summary.circuit_breaker.consecutive_failures} consecutive failures -- QA staffer stopped dispatching.`,
       href: "/qa",
-      count: qaState.count,
-    },
-  ];
+    });
+  } else if (summary.staffer_status === "unknown_patrol_status") {
+    rows.push({
+      id: "qa:attention",
+      kind: "qa",
+      severity: "high",
+      title: "QA patrol status unknown",
+      detail: "Latest QA patrol reported an unrecognized status. Inspect the patrol details.",
+      href: "/qa",
+    });
+  } else if (hasRecentQaPatrolFailure(summary, now)) {
+    rows.push({
+      id: "qa:attention",
+      kind: "qa",
+      severity: "high",
+      title: "QA patrol failed",
+      detail: summary.last_patrol?.error_detail ?? "Last patrol ended in a failed state.",
+      href: "/qa",
+    });
+  }
+
+  if (pubPaused) {
+    const held = pub.held_proposals ?? 0;
+    const blocker = pub.blocker ?? "bu-mc01y5.7";
+    const tail = hasGenuineBreakerTrip ? "circuit breaker open" : "executions healthy";
+    const title =
+      held > 0
+        ? `QA: ${held} ${held === 1 ? "fix" : "fixes"} drafted and held`
+        : "QA: publication paused";
+    rows.push({
+      id: rows.length === 0 ? "qa:attention" : "qa:publication-paused",
+      kind: "qa",
+      severity: "medium",
+      title,
+      detail: `Publication paused pending isolation (${blocker}); ${tail}.`,
+      href: "/qa?state=unpublished&since=all",
+      ...(held > 0 ? { count: held } : {}),
+    });
+    return rows;
+  }
+
+  if (rows.length === 0) {
+    const qaState = summarizeQaState(summary, now);
+    if (qaState) {
+      rows.push({
+        id: "qa:attention",
+        kind: "qa",
+        severity: qaState.severity,
+        title: qaState.title,
+        detail: qaState.detail,
+        href: qaState.href ?? "/qa",
+        count: qaState.count,
+      });
+    }
+  }
+
+  return rows;
 }
 
 function deriveNowRows(
@@ -913,7 +976,7 @@ function deriveNowRows(
         kind: "qa",
         label: qaState.title,
         detail: qaState.detail,
-        href: "/qa",
+        href: qaState.href ?? "/qa",
         count: qaState.count,
       });
     } else {
@@ -1046,19 +1109,24 @@ function summarizeQaState(
   title: string;
   detail: string;
   severity: OverviewSeverity;
+  href?: string;
   count?: number;
 } | null {
   if (!summary) return null;
 
-  // Circuit-breaker tripped takes precedence over every other QA state --
+  const pub = summary.publication;
+  const pubPaused = pub != null && (pub.state === "paused" || pub.enabled === false);
+  const isPubOnlyTrip =
+    summary.circuit_breaker.tripped &&
+    pubPaused &&
+    isPublicationDisabledCause(summary.circuit_breaker.dominant_cause);
+
+  // Genuine circuit-breaker trip takes precedence over every other QA state --
   // mirrors QaVerdictOpener.tsx's buildClauses ordering (breaker checked
-  // first), which already proved this data exists on the response
-  // (bu-gcz9e.3: this function previously never read `circuit_breaker` at
-  // all). A tripped breaker means the QA staffer has stopped dispatching
-  // entirely after repeated consecutive failures -- more severe than a
-  // single failed patrol run, so it outranks the "last patrol failed" branch
-  // below.
-  if (summary.circuit_breaker.tripped) {
+  // first). When publication is disabled and the breaker only tripped on a
+  // publication-disabled cause, the amber standing gate below replaces the
+  // critical breaker row.
+  if (summary.circuit_breaker.tripped && !isPubOnlyTrip) {
     const cause = breakerCauseLabel(summary.circuit_breaker.dominant_cause);
     return {
       title: cause ? `QA circuit breaker open: ${cause}` : "QA circuit breaker tripped",
@@ -1082,6 +1150,21 @@ function summarizeQaState(
         summary.last_patrol?.error_detail ??
         "Last patrol ended in a failed state.",
       severity: "high",
+    };
+  }
+
+  if (pubPaused) {
+    const held = pub.held_proposals ?? 0;
+    const blocker = pub.blocker ?? "bu-mc01y5.7";
+    return {
+      title:
+        held > 0
+          ? `QA: ${held} ${held === 1 ? "fix" : "fixes"} drafted and held`
+          : "QA: publication paused",
+      detail: `Publication paused pending isolation (${blocker}); executions healthy.`,
+      severity: "medium",
+      href: "/qa?state=unpublished&since=all",
+      ...(held > 0 ? { count: held } : {}),
     };
   }
 

@@ -12,7 +12,12 @@
 import type { QaSummary } from "@/api/types";
 import { DispatchVerdict, type VerdictClause } from "@/components/ui/dispatch-verdict";
 import { formatRelativeCompact } from "@/components/ui/time";
-import { breakerCauseLabel, breakerProbeIsDue, haltReasonLabel } from "@/lib/qa-breaker-cause";
+import {
+  breakerCauseLabel,
+  breakerProbeIsDue,
+  haltReasonLabel,
+  isPublicationDisabledCause,
+} from "@/lib/qa-breaker-cause";
 import type { useQaSummary } from "@/hooks/use-qa";
 
 // Mirrors qa.py's _CIRCUIT_BREAKER_THRESHOLD default (5), used only as a
@@ -26,8 +31,16 @@ const DEFAULT_CIRCUIT_BREAKER_THRESHOLD = 5;
 // unknown-patrol condition from persisted patrol data instead.
 function buildClauses(summary: QaSummary): VerdictClause[] {
   const clauses: VerdictClause[] = [];
+  const pub = summary.publication;
+  const pubPaused = pub != null && (pub.state === "paused" || pub.enabled === false);
+  const pubUnknown = pub != null && pub.state === "unknown";
+  const isPubOnlyTrip =
+    summary.circuit_breaker.tripped &&
+    pubPaused &&
+    isPublicationDisabledCause(summary.circuit_breaker.dominant_cause);
+  const hasGenuineBreakerTrip = summary.circuit_breaker.tripped && !isPubOnlyTrip;
 
-  if (summary.circuit_breaker.tripped) {
+  if (hasGenuineBreakerTrip) {
     const cause = breakerCauseLabel(summary.circuit_breaker.dominant_cause);
     const probeAt = summary.circuit_breaker.next_probe_at;
     const probe =
@@ -40,11 +53,12 @@ function buildClauses(summary: QaSummary): VerdictClause[] {
         : "";
     clauses.push({
       key: "breaker-tripped",
+      className: "text-destructive",
       text: cause
         ? `circuit breaker open: ${cause}${probe}`
         : `circuit breaker tripped after ${summary.circuit_breaker.consecutive_failures} consecutive failures`,
     });
-  } else {
+  } else if (!isPubOnlyTrip) {
     // A pre-trip streak is worth naming BEFORE the breaker actually opens --
     // "the breaker is about to trip" is itself an early-warning verdict, not
     // just a post-mortem after it already has (bu-hmdqz.9).
@@ -86,6 +100,25 @@ function buildClauses(summary: QaSummary): VerdictClause[] {
         clauses.push({ key: "no-patrol-history", text: "no patrol history yet" });
       }
     }
+  }
+
+  if (pubPaused) {
+    const held = pub.held_proposals ?? 0;
+    const blocker = pub.blocker ?? "bu-mc01y5.7";
+    const heldClause =
+      held > 0 ? `${held} ${held === 1 ? "fix" : "fixes"} drafted and held; ` : "";
+    clauses.push({
+      key: "publication-paused",
+      className: "text-[var(--amber-text)]",
+      text: `publication disabled: ${heldClause}fixes are committed, not published (pending ${blocker})`,
+      href: "/qa?state=unpublished&since=all",
+    });
+  } else if (pubUnknown) {
+    clauses.push({
+      key: "publication-unknown",
+      className: "text-[var(--amber-text)]",
+      text: "publication capability state unknown",
+    });
   }
 
   if (summary.loop_conditions_known === false) {

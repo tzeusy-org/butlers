@@ -228,6 +228,35 @@
       }
     },
     {
+      "name": "mild-qa-publication-paused-amber-gate",
+      "board_rows": [],
+      "board_source_error": false,
+      "approvals_pending": 0,
+      "failed_notifications": 0,
+      "notifications_source_available": true,
+      "qa": {
+        "last_patrol_failed": false,
+        "novel_findings": 0,
+        "dispatched_investigations": 0,
+        "circuit_breaker_tripped": false,
+        "circuit_breaker_consecutive_failures": 0,
+        "publication_paused": {
+          "enabled": false,
+          "state": "paused",
+          "held_proposals": 6,
+          "blocker": "bu-mc01y5.7"
+        }
+      },
+      "expect": {
+        "backend_state_class": "mild",
+        "min_attention_rows": 1,
+        "max_attention_rows": 1,
+        "min_top_severity_rank": "medium",
+        "max_severity_rank": "medium",
+        "qa_attention_text_contains": "bu-mc01y5.7"
+      }
+    },
+    {
       "name": "degraded-board-source-error",
       "board_rows": [],
       "board_source_error": true,

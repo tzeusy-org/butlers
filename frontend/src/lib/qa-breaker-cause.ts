@@ -13,6 +13,16 @@ const HALT_REASON_LABELS: Record<string, string> = {
   concurrency_cap: "concurrency cap reached",
 };
 
+const PUBLICATION_DISABLED_CAUSES = new Set([
+  "publisher_unconfigured",
+  "publication_disabled",
+]);
+
+/** True when a breaker cause reflects deliberately disabled automated publication. */
+export function isPublicationDisabledCause(cause: string | null | undefined): boolean {
+  return cause != null && PUBLICATION_DISABLED_CAUSES.has(cause);
+}
+
 /** Plain-words cause; an unknown code is shown as its own text, never dropped. */
 export function breakerCauseLabel(cause: string | null | undefined): string | null {
   if (!cause) return null;

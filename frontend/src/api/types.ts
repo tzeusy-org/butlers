@@ -6885,10 +6885,14 @@ export interface QaKpiBlock {
   prs_landed_24h: number;
   /** pr_merged closures ONLY — 'time to repair', never a terminal crash. */
   mttr_24h_seconds: number | null;
-  self_resolved_7d_pct: number;
+  /** Null when no decided attempts exist in the 7d window (never coerced to 0%). */
+  self_resolved_7d_pct: number | null;
   active_cases_now: number;
-  /** Terminal crashes (failed/timeout/anonymization_failed) closed in the last 24h. */
+  /** Terminal crashes/failures (failed/timeout/anonymization_failed) closed in the last 24h. */
   failed_24h: number;
+  /** Cause split for failed_24h: structural/capability gates vs execution crashes. */
+  failed_gated_24h?: number;
+  failed_crashed_24h?: number;
   /** Prior-period comparison values for delta sub-labels. */
   prs_landed_prior_24h: number;
   mttr_prior_24h_seconds: number | null;
@@ -6910,11 +6914,43 @@ export interface QaLoopCondition {
   first_detected_at: string | null;
 }
 
+/** Standing publication-capability gate status — GET /api/qa/summary */
+export interface QaPublicationStatus {
+  enabled: boolean | null;
+  state: "active" | "paused" | "unknown";
+  held_proposals: number;
+  blocker: string | null;
+  reason: string | null;
+  since: string | null;
+}
+
+/** Monotone remediation funnel for a requested window — GET /api/qa/summary */
+export interface QaFunnelStats {
+  window: "24h" | "7d" | "30d" | "all";
+  findings: number;
+  novel: number;
+  dispatched: number;
+  fix_committed: number;
+  published: number;
+  merged: number;
+  recovered: number | null;
+}
+
 export interface QaSummary {
   staffer_status: string;
   /** Active remediation-loop liveness conditions; non-empty means never "healthy". */
   loop_conditions?: QaLoopCondition[];
   loop_conditions_known?: boolean;
+  /** Publication capability & standing-gate state (active / paused / unknown). */
+  publication?: QaPublicationStatus;
+  /** Single-statement monotone remediation funnel for the requested since window. */
+  funnel?: QaFunnelStats | null;
+  /** All-time most recent QA attempt timestamp with a PR URL. */
+  last_pr_opened_at?: string | null;
+  /** All-time most recent merged QA PR timestamp. */
+  last_pr_merged_at?: string | null;
+  /** PR number of the most recently merged QA fix, if known. */
+  last_pr_merged_number?: number | null;
   last_patrol_at: string | null;
   next_patrol_at: string | null;
   last_patrol: QaPatrolSummary | null;
@@ -6934,6 +6970,11 @@ export interface QaSummary {
     cause_counts?: Record<string, number>;
     /** When the next half-open probe is admitted; null while closed. */
     next_probe_at?: string | null;
+    /** Number of accepted manual resets in the last 24h. */
+    resets_today?: number;
+    last_reset_at?: string | null;
+    last_reset_by?: string | null;
+    last_reset_reason?: string | null;
   };
   credentials_status: {
     gh_token_present: boolean | null;
@@ -7078,7 +7119,7 @@ export interface QaCaseDossier {
 /** Params for listing QA cases */
 export interface QaCasesParams {
   sev?: "high" | "medium" | "low" | "all";
-  state?: QaCaseSummary["state"] | "all";
+  state?: QaCaseSummary["state"] | "unpublished" | "committed" | "published" | "all";
   since?: "24h" | "7d" | "30d" | "all";
   butler?: string | string[];
   offset?: number;
@@ -7155,6 +7196,16 @@ export interface CircuitBreakerStatus {
   cause_counts?: Record<string, number>;
   opened_at?: string | null;
   next_probe_at?: string | null;
+  resets_today?: number;
+  last_reset_at?: string | null;
+  last_reset_by?: string | null;
+  last_reset_reason?: string | null;
+}
+
+/** Request payload for POST /api/qa/circuit-breaker/reset */
+export interface CircuitBreakerResetPayload {
+  cause_ref: string;
+  reason?: string;
 }
 
 /** Response from POST /api/qa/circuit-breaker/reset */

@@ -1595,6 +1595,92 @@ describe("deriveOverviewTriageModel — severity-first stable ordering (bu-gcz9e
     expect(model.attentionRows.some((row) => row.kind === "qa")).toBe(false);
   });
 
+  it("surfaces a calm medium (amber) standing row when publication is paused with held fixes", () => {
+    const model = deriveOverviewTriageModel({
+      qaSummary: qaSummary({
+        circuit_breaker: { tripped: false, consecutive_failures: 0 },
+        publication: {
+          enabled: false,
+          state: "paused",
+          held_proposals: 6,
+          blocker: "bu-mc01y5.7",
+          reason: "Publication paused pending isolation (bu-mc01y5.7)",
+          since: "2026-05-13T10:00:00.000Z",
+        },
+      }),
+    });
+
+    const qaRows = model.attentionRows.filter((row) => row.kind === "qa");
+    expect(qaRows).toHaveLength(1);
+    expect(qaRows[0]).toMatchObject({
+      severity: "medium",
+      title: "QA: 6 fixes drafted and held",
+      href: "/qa?state=unpublished&since=all",
+      count: 6,
+    });
+    expect(qaRows[0]?.detail).toContain("bu-mc01y5.7");
+    expect(qaRows[0]?.detail).toContain("executions healthy");
+  });
+
+  it("ranks a genuine execution breaker trip above paused publication and keeps both rows", () => {
+    const model = deriveOverviewTriageModel({
+      qaSummary: qaSummary({
+        circuit_breaker: {
+          tripped: true,
+          consecutive_failures: 5,
+          dominant_cause: "execution_failure",
+        },
+        publication: {
+          enabled: false,
+          state: "paused",
+          held_proposals: 3,
+          blocker: "bu-mc01y5.7",
+          reason: "Publication paused pending isolation (bu-mc01y5.7)",
+          since: null,
+        },
+      }),
+    });
+
+    const qaRows = model.attentionRows.filter((row) => row.kind === "qa");
+    expect(qaRows).toHaveLength(2);
+    expect(qaRows[0]).toMatchObject({
+      severity: "critical",
+      title: "QA circuit breaker open: investigation failures",
+    });
+    expect(qaRows[1]).toMatchObject({
+      severity: "medium",
+      title: "QA: 3 fixes drafted and held",
+      href: "/qa?state=unpublished&since=all",
+    });
+  });
+
+  it("remaps a publication-only breaker trip while paused into one medium standing gate", () => {
+    const model = deriveOverviewTriageModel({
+      qaSummary: qaSummary({
+        circuit_breaker: {
+          tripped: true,
+          consecutive_failures: 5,
+          dominant_cause: "publisher_unconfigured",
+        },
+        publication: {
+          enabled: false,
+          state: "paused",
+          held_proposals: 4,
+          blocker: "bu-mc01y5.7",
+          reason: "Publication paused pending isolation (bu-mc01y5.7)",
+          since: null,
+        },
+      }),
+    });
+
+    const qaRows = model.attentionRows.filter((row) => row.kind === "qa");
+    expect(qaRows).toHaveLength(1);
+    expect(qaRows[0]).toMatchObject({
+      severity: "medium",
+      title: "QA: 4 fixes drafted and held",
+    });
+  });
+
   it("surfaces a degraded attention row when notifications source_available is false", () => {
     const model = deriveOverviewTriageModel({
       notificationStats: notificationStats({

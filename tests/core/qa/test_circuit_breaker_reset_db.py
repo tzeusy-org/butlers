@@ -92,7 +92,7 @@ async def test_reset_records_ledger_row_and_admits_without_fabrication(db_pool) 
     reset_rows = await pool.fetch("SELECT breaker, reset_by, reason FROM public.breaker_resets")
     assert len(reset_rows) == 1
     assert reset_rows[0]["breaker"] == "qa"
-    assert reset_rows[0]["reset_by"] == "dashboard"
+    assert reset_rows[0]["reset_by"] == "owner"
     assert reset_rows[0]["reason"]
 
     # NO fabricated history: no synthetic clean patrol, no manual_reset attempt.

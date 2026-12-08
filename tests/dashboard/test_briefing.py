@@ -48,6 +48,7 @@ from butlers.api.routers.dashboard_briefing import (
     _map_board_rows,
     _owner_local_now,
     _qa_attention_item,
+    _qa_attention_items,
     get_cache,
     get_dashboard_briefing,
 )
@@ -831,6 +832,59 @@ class TestFetchQaState:
         # stronger signal.
         pool.fetch.assert_awaited_once()
 
+    async def test_active_publication_paused_condition_populates_qa_state(self):
+        """bu-ejow5p.6: active qa_publication_capability condition surfaces in qa_state."""
+        db = MagicMock()
+        pool = AsyncMock()
+        since = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+        pool.fetchrow = AsyncMock(
+            side_effect=[
+                Record({"status": "clean", "error_detail": None}),
+                Record(
+                    {
+                        "source": "qa_publication_capability",
+                        "first_detected_at": since,
+                        "metadata": {"held_proposals": 6, "blocker": "bu-mc01y5.7"},
+                    }
+                ),
+            ]
+        )
+        pool.fetch = AsyncMock(return_value=[])
+        pool.fetchval = AsyncMock(return_value=0)
+        db.credential_shared_pool.return_value = pool
+
+        qa_state, degraded = await _fetch_qa_state(db)
+
+        assert degraded is False
+        assert qa_state is not None
+        assert qa_state["publication_paused"] == {
+            "enabled": False,
+            "state": "paused",
+            "held_proposals": 6,
+            "blocker": "bu-mc01y5.7",
+            "since": since.isoformat(),
+        }
+
+    async def test_publication_condition_ledger_failure_marks_qa_degraded(self):
+        """bu-ejow5p.6: an unreadable infra_conditions ledger yields degraded_sources=['qa']."""
+        db = MagicMock()
+        pool = AsyncMock()
+        pool.fetchrow = AsyncMock(
+            side_effect=[
+                Record({"status": "clean", "error_detail": None}),
+                RuntimeError("infra_conditions read failed"),
+            ]
+        )
+        pool.fetch = AsyncMock(return_value=[])
+        pool.fetchval = AsyncMock(return_value=0)
+        db.credential_shared_pool.return_value = pool
+
+        qa_state, degraded = await _fetch_qa_state(db)
+
+        assert degraded is True
+        assert qa_state is not None
+        assert "publication_paused" not in qa_state
+
 
 # ---------------------------------------------------------------------------
 # _qa_attention_item: mirrors model.ts::summarizeQaState's priority order
@@ -976,6 +1030,67 @@ class TestQaAttentionItem:
             "active_cases_now": 0,
         }
         assert _qa_attention_item(state) is None
+
+    def test_paused_publication_yields_one_amber_item_with_held_count_and_blocker(self):
+        state = {
+            "circuit_breaker_tripped": False,
+            "last_patrol_failed": False,
+            "active_cases_now": 0,
+            "publication_paused": {
+                "enabled": False,
+                "state": "paused",
+                "held_proposals": 6,
+                "blocker": "bu-mc01y5.7",
+            },
+        }
+        items = _qa_attention_items(state)
+        assert len(items) == 1
+        item = items[0]
+        assert item["severity"] == "medium"
+        assert "6 fixes drafted and held" in item["description"]
+        assert "bu-mc01y5.7" in item["description"]
+        assert "executions healthy" in item["description"]
+        assert item["link"] == "/qa?state=unpublished&since=all"
+        assert item["occurrences"] == 6
+
+    def test_genuine_breaker_trip_ranks_above_paused_publication_and_both_show(self):
+        state = {
+            "circuit_breaker_tripped": True,
+            "circuit_breaker_consecutive_failures": 5,
+            "circuit_breaker_dominant_cause": "execution_failure",
+            "last_patrol_failed": False,
+            "publication_paused": {
+                "enabled": False,
+                "state": "paused",
+                "held_proposals": 4,
+                "blocker": "bu-mc01y5.7",
+            },
+        }
+        items = _qa_attention_items(state)
+        assert len(items) == 2
+        assert items[0]["severity"] == "high"
+        assert "circuit breaker open" in items[0]["description"]
+        assert items[1]["severity"] == "medium"
+        assert "4 fixes drafted and held" in items[1]["description"]
+        assert "bu-mc01y5.7" in items[1]["description"]
+
+    def test_publication_only_trip_while_paused_remaps_to_single_amber_gate(self):
+        state = {
+            "circuit_breaker_tripped": True,
+            "circuit_breaker_consecutive_failures": 5,
+            "circuit_breaker_dominant_cause": "publisher_unconfigured",
+            "last_patrol_failed": False,
+            "publication_paused": {
+                "enabled": False,
+                "state": "paused",
+                "held_proposals": 5,
+                "blocker": "bu-mc01y5.7",
+            },
+        }
+        items = _qa_attention_items(state)
+        assert len(items) == 1
+        assert items[0]["severity"] == "medium"
+        assert "5 fixes drafted and held" in items[0]["description"]
 
 
 # ---------------------------------------------------------------------------

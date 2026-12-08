@@ -26,7 +26,7 @@ import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import type { CircuitBreakerAttempt, QaCaseSummary } from "@/api/types";
-import { CaseDossier, CaseList, QaKpiStrip, QaVerdictOpener } from "@/components/qa";
+import { CaseDossier, CaseList, QaFunnel, QaKpiStrip, QaVerdictOpener } from "@/components/qa";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -58,6 +58,7 @@ import {
   breakerCauseLabel,
   breakerProbeIsDue,
   breakerResetForecast,
+  isPublicationDisabledCause,
 } from "@/lib/qa-breaker-cause";
 import { getQaPatrolStatusPresentation } from "@/lib/qa-patrol-status";
 import { usePageSubject } from "@/lib/page-context.tsx";
@@ -84,12 +85,15 @@ const SINCE_OPTIONS: Array<{ value: SinceFilter; label: string }> = [
   { value: "all", label: "All" },
 ];
 
-type StateFilter = "all" | QaCaseSummary["state"];
+type StateFilter = "all" | QaCaseSummary["state"] | "unpublished" | "committed" | "published";
 
 const STATE_OPTIONS: Array<{ value: StateFilter; label: string }> = [
   { value: "all", label: "All states" },
   { value: "detect", label: "Detect" },
   { value: "diagnose", label: "Diagnose" },
+  { value: "committed", label: "Fix committed" },
+  { value: "unpublished", label: "Unpublished" },
+  { value: "published", label: "Published" },
   { value: "pr", label: "PR open" },
   { value: "landed", label: "Landed" },
   { value: "failed", label: "Failed" },
@@ -122,11 +126,13 @@ type BreakerState = "closed" | "tripped" | "unknown";
 function deriveBreakerState({
   isError,
   tripped,
+  publicationState,
 }: {
   isError: boolean;
   tripped: boolean | undefined;
+  publicationState?: "active" | "paused" | "unknown";
 }): BreakerState {
-  if (isError || tripped === undefined) return "unknown";
+  if (isError || tripped === undefined || publicationState === "unknown") return "unknown";
   return tripped ? "tripped" : "closed";
 }
 
@@ -145,6 +151,9 @@ function StickyTopBar({
   onToggleButler,
   butlerOptions,
   breakerState,
+  publicationGate,
+  resetsToday,
+  lastResetReason,
   onResetCircuitBreaker,
   resetCircuitBreakerPending,
   onForcePatrol,
@@ -160,6 +169,9 @@ function StickyTopBar({
   onToggleButler: (name: string) => void;
   butlerOptions: string[];
   breakerState: BreakerState;
+  publicationGate?: boolean;
+  resetsToday?: number;
+  lastResetReason?: string | null;
   onResetCircuitBreaker: () => void;
   resetCircuitBreakerPending: boolean;
   onForcePatrol: () => void;
@@ -177,7 +189,9 @@ function StickyTopBar({
   const circuitBreakerButtonClass = [
     "rounded border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.1em] transition-colors duration-fast focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus",
     breakerTripped
-      ? "border-destructive/50 text-destructive hover:border-destructive hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+      ? publicationGate
+        ? "border-[var(--amber)]/50 text-[var(--amber-text)] hover:border-[var(--amber)] disabled:cursor-not-allowed disabled:opacity-50"
+        : "border-destructive/50 text-destructive hover:border-destructive hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
       : breakerUnknown
         ? "border-[var(--amber)]/50 text-[var(--amber-text)] disabled:cursor-default disabled:opacity-100"
         : "border-border/60 text-muted-foreground disabled:cursor-default disabled:opacity-100",
@@ -290,6 +304,15 @@ function StickyTopBar({
       </div>
 
       <div className="flex items-center gap-3">
+        {resetsToday != null && resetsToday > 0 && (
+          <span
+            data-testid="qa-breaker-reset-history"
+            title={lastResetReason ?? undefined}
+            className="font-mono text-[10px] text-muted-foreground tnum"
+          >
+            reset {resetsToday}x today
+          </span>
+        )}
         <button
           type="button"
           onClick={breakerTripped ? onResetCircuitBreaker : undefined}
@@ -343,6 +366,7 @@ function ResetBreakerDialog({
   attempts,
   attemptsAvailable,
   dominantCause,
+  publicationEnabled,
   nextProbeAt,
   threshold,
   onConfirm,
@@ -353,27 +377,61 @@ function ResetBreakerDialog({
   attempts: CircuitBreakerAttempt[];
   attemptsAvailable: boolean;
   dominantCause: string | null;
+  publicationEnabled?: boolean | null;
   nextProbeAt: string | null;
   threshold: number;
-  onConfirm: (causeRef: string) => void;
+  onConfirm: (payload: string | { cause_ref: string; reason?: string }) => void;
   pending: boolean;
 }) {
   // The reset must name the cause it addresses (REQ-qa-remediation-liveness-003).
+  // When publication is disabled and the breaker opened on a publication-disabled
+  // cause, resetting is gated behind an explicit acknowledgment plus a free-text
+  // reason so the operator does not blindly re-trip the breaker every ~30 min.
   const [causeRef, setCauseRef] = useState("");
+  const [reason, setReason] = useState("");
+  const [acknowledged, setAcknowledged] = useState(false);
   const causeRefValid = /^[^:\s][^:]*:\s*\S.*$/.test(causeRef.trim());
+  const isPublicationGate =
+    publicationEnabled === false && isPublicationDisabledCause(dominantCause);
+  const canConfirm = isPublicationGate
+    ? causeRefValid && acknowledged && reason.trim().length > 0
+    : causeRefValid;
   const causeLabel = breakerCauseLabel(dominantCause);
   const forecast = breakerResetForecast(dominantCause, threshold);
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      setCauseRef("");
+      setReason("");
+      setAcknowledged(false);
+    }
+    onOpenChange(nextOpen);
+  }
+
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent data-testid="qa-breaker-reset-dialog">
         <AlertDialogHeader>
-          <AlertDialogTitle>Reset the QA circuit breaker?</AlertDialogTitle>
+          <AlertDialogTitle>
+            {isPublicationGate
+              ? "Publication is disabled; reset QA breaker?"
+              : "Reset the QA circuit breaker?"}
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            The breaker tripped after {attempts.length > 0 ? "these" : "five"} consecutive
-            investigation failures. Resetting re-admits new dispatches. The failure history stays
-            recorded and un-fabricated.
+            {isPublicationGate
+              ? "Publication is paused while automated isolation is pending. Resetting re-admits dispatches that still cannot publish."
+              : `The breaker tripped after ${attempts.length > 0 ? "these" : "five"} consecutive investigation failures. Resetting re-admits new dispatches. The failure history stays recorded and un-fabricated.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
+
+        {isPublicationGate && (
+          <div
+            data-testid="qa-breaker-reset-publication-gate"
+            className="rounded border border-[var(--amber)]/50 bg-[var(--amber)]/5 px-3 py-2 font-mono text-[11px] text-[var(--amber-text)]"
+          >
+            Resetting re-trips in ~30 min; reset only if you are about to enable publication.
+          </div>
+        )}
 
         {causeLabel && (
           <p
@@ -460,20 +518,57 @@ function ResetBreakerDialog({
           />
         </label>
 
+        <label className="block font-mono text-[11px] text-muted-foreground">
+          {isPublicationGate
+            ? "Reason for resetting (required)"
+            : "Reason (optional, recorded in reset audit log)"}
+          <input
+            data-testid="qa-breaker-reset-reason-input"
+            className="mt-1 w-full border border-border/60 bg-transparent px-2 py-1 text-foreground"
+            value={reason}
+            maxLength={500}
+            placeholder={
+              isPublicationGate
+                ? "Why reset while publication is disabled?"
+                : "What changed before re-admitting dispatch?"
+            }
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </label>
+
+        {isPublicationGate && (
+          <label className="flex items-start gap-2 font-mono text-[11px] text-foreground">
+            <input
+              type="checkbox"
+              data-testid="qa-breaker-reset-ack"
+              checked={acknowledged}
+              onChange={(event) => setAcknowledged(event.target.checked)}
+              className="mt-0.5"
+            />
+            <span>I understand resetting will re-trip until publication is enabled.</span>
+          </label>
+        )}
+
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
-            disabled={pending || !causeRefValid}
+            variant={isPublicationGate ? "outline" : "destructive"}
+            disabled={pending || !canConfirm}
             data-testid="qa-breaker-reset-confirm"
             onClick={(event) => {
               // Keep the dialog mounted through the mutation so its pending
               // state is visible; the caller closes it on settle.
               event.preventDefault();
-              onConfirm(causeRef.trim());
+              const trimmedCause = causeRef.trim();
+              const trimmedReason = reason.trim();
+              onConfirm(
+                trimmedReason.length > 0
+                  ? { cause_ref: trimmedCause, reason: trimmedReason }
+                  : trimmedCause,
+              );
             }}
           >
-            {pending ? "Resetting…" : "Reset breaker"}
+            {pending ? "Resetting…" : isPublicationGate ? "Reset anyway" : "Reset breaker"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -643,7 +738,7 @@ export default function QaOverviewPage() {
     });
   }, [severity, since, state, selectedButlers, setPageSubject]);
 
-  const summary = useQaSummary();
+  const summary = useQaSummary({ since });
   const forcePatrol = useForceQaPatrol();
   const resetCircuitBreaker = useResetQaCircuitBreaker();
   // The five failing attempts that tripped the breaker — shown as evidence in
@@ -731,13 +826,20 @@ export default function QaOverviewPage() {
     setResetDialogOpen(true);
   }
 
-  function confirmResetCircuitBreaker(causeRef: string) {
+  function confirmResetCircuitBreaker(
+    payload: string | { cause_ref: string; reason?: string },
+  ) {
     if (resetCircuitBreaker.isPending) return;
-    resetCircuitBreaker.mutate(causeRef, {
+    resetCircuitBreaker.mutate(payload, {
       onSuccess: (res) => {
         if (res.data?.reset === false) {
           const reason = res.data.refusal_reason;
-          toast.error(reason ? `${res.data.message} (${reason})` : res.data.message);
+          if (reason) {
+            toast.error(`${res.data.message} (${reason})`);
+          } else {
+            // Concurrency / already-closed guard: show as warning, never success.
+            toast.warning(res.data.message);
+          }
           return;
         }
         toast.success(res.data?.message ?? "Circuit breaker reset");
@@ -752,13 +854,27 @@ export default function QaOverviewPage() {
   }
 
   // Breaker tri-state derived from the summary query (its feed for the
-  // toolbar). Loading/error → unknown; never the calm default `closed`
-  // (bu-533qx.2).
+  // toolbar). Loading/error or unreadable publication capability → unknown;
+  // never the calm default `closed` (bu-533qx.2, bu-ejow5p.6).
   const summaryData = summary.data?.data;
   const breakerState = deriveBreakerState({
     isError: summary.isError,
     tripped: summaryData?.circuit_breaker.tripped,
+    publicationState: summaryData?.publication?.state,
   });
+  const effectiveDominantCause =
+    (circuitBreaker.isError ? null : circuitBreaker.data?.data.dominant_cause) ??
+    summaryData?.circuit_breaker.dominant_cause ??
+    null;
+  const publicationGate =
+    summaryData?.publication?.enabled === false &&
+    isPublicationDisabledCause(effectiveDominantCause);
+  const resetsToday =
+    summaryData?.circuit_breaker.resets_today ??
+    (circuitBreaker.isError ? undefined : circuitBreaker.data?.data.resets_today);
+  const lastResetReason =
+    summaryData?.circuit_breaker.last_reset_reason ??
+    (circuitBreaker.isError ? undefined : circuitBreaker.data?.data.last_reset_reason);
 
   // Palette verbs (bu-t64p2 -- reachability sweep, bu-qvnce.11 slice 5).
   // "Force patrol" reuses the sticky top bar's handler. "Reset circuit breaker"
@@ -850,6 +966,9 @@ export default function QaOverviewPage() {
         onToggleButler={handleToggleButler}
         butlerOptions={butlerOptions}
         breakerState={breakerState}
+        publicationGate={publicationGate}
+        resetsToday={resetsToday}
+        lastResetReason={lastResetReason}
         onResetCircuitBreaker={handleResetCircuitBreaker}
         resetCircuitBreakerPending={resetCircuitBreaker.isPending}
         onForcePatrol={handleForcePatrol}
@@ -866,7 +985,8 @@ export default function QaOverviewPage() {
         attempts={circuitBreaker.isError ? [] : (circuitBreaker.data?.data.recent_attempts ?? [])}
         attemptsAvailable={!circuitBreaker.isError}
         threshold={circuitBreaker.data?.data.threshold ?? 5}
-        dominantCause={circuitBreaker.isError ? null : (circuitBreaker.data?.data.dominant_cause ?? null)}
+        dominantCause={effectiveDominantCause}
+        publicationEnabled={summaryData?.publication?.enabled ?? null}
         nextProbeAt={circuitBreaker.isError ? null : (circuitBreaker.data?.data.next_probe_at ?? null)}
         onConfirm={confirmResetCircuitBreaker}
         pending={resetCircuitBreaker.isPending}
@@ -901,6 +1021,22 @@ export default function QaOverviewPage() {
       <div className="border-b border-border/60 px-6 py-4">
         <FetchingDim isFetching={summary.isFetching && !summary.isLoading && !summary.isError}>
           <QaKpiStrip kpis={summaryData?.kpis} active={summaryData?.active_breakdown} />
+        </FetchingDim>
+      </div>
+
+      {/* Remediation funnel + recency strip */}
+      <div className="border-b border-border/60 px-6 py-3">
+        <FetchingDim isFetching={summary.isFetching && !summary.isLoading && !summary.isError}>
+          <QaFunnel
+            funnel={summary.isError ? null : summaryData?.funnel}
+            publication={summary.isError ? null : summaryData?.publication}
+            lastPrOpenedAt={summary.isError ? null : summaryData?.last_pr_opened_at}
+            lastPrMergedAt={summary.isError ? null : summaryData?.last_pr_merged_at}
+            lastPrMergedNumber={summary.isError ? null : summaryData?.last_pr_merged_number}
+            since={since}
+            activeState={state}
+            unavailable={summary.isError || summaryData == null}
+          />
         </FetchingDim>
       </div>
 

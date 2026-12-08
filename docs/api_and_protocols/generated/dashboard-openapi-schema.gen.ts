@@ -11074,12 +11074,12 @@ export interface paths {
          *     reference that already bought a reset followed by the same structural failure is refused
          *     (REQ-qa-remediation-liveness-003).
          *
-         *     Writes one ``public.breaker_resets`` row (who/when/why). The dispatch
-         *     admission gate and every dashboard breaker query only count investigation
-         *     attempts that closed *after* the latest reset, so this clears the
-         *     consecutive-failure chain and re-admits dispatches — WITHOUT fabricating a
-         *     clean patrol or a fake attempt. The real failure history (patrols, attempts,
-         *     all-time stats, ``staffer_status``) therefore stays visible and truthful.
+         *     Writes one ``public.breaker_resets`` row (who/when/why), deriving ``reset_by`` from the
+         *     authenticated owner principal. The dispatch admission gate and every dashboard breaker
+         *     query only count investigation attempts that closed *after* the latest reset, so this
+         *     clears the consecutive-failure chain and re-admits dispatches — WITHOUT fabricating a
+         *     clean patrol or a fake attempt. The real failure history (patrols, attempts, all-time
+         *     stats, ``staffer_status``) therefore stays visible and truthful.
          */
         post: operations["reset_circuit_breaker_api_qa_circuit_breaker_reset_post"];
         delete?: never;
@@ -21703,6 +21703,12 @@ export interface components {
             };
             /** Dominant Cause */
             dominant_cause?: string | null;
+            /** Last Reset At */
+            last_reset_at?: string | null;
+            /** Last Reset By */
+            last_reset_by?: string | null;
+            /** Last Reset Reason */
+            last_reset_reason?: string | null;
             /** Next Probe At */
             next_probe_at?: string | null;
             /** Opened At */
@@ -21711,6 +21717,11 @@ export interface components {
             recent_attempts: components["schemas"]["CircuitBreakerAttempt"][];
             /** Recent Statuses */
             recent_statuses: string[];
+            /**
+             * Resets Today
+             * @default 0
+             */
+            resets_today?: number;
             /** Threshold */
             threshold: number;
             /** Tripped */
@@ -23577,7 +23588,7 @@ export interface components {
         };
         /**
          * CircuitBreakerResetRequest
-         * @description Body of a manual breaker reset: the cause it claims to address.
+         * @description Body of a manual breaker reset: the cause it claims to address and operator reason.
          */
         CircuitBreakerResetRequest: {
             /**
@@ -23585,6 +23596,11 @@ export interface components {
              * @description '<cause_code>:<reference>', for example 'publisher_unconfigured:PR-1234'.
              */
             cause_ref?: string | null;
+            /**
+             * Reason
+             * @description Operator-supplied reason persisted on the public.breaker_resets audit row.
+             */
+            reason?: string | null;
         };
         /**
          * CircuitBreakerResetResponse
@@ -35995,10 +36011,21 @@ export interface components {
             consecutive_failures: number;
             /** Dominant Cause */
             dominant_cause?: string | null;
+            /** Last Reset At */
+            last_reset_at?: string | null;
+            /** Last Reset By */
+            last_reset_by?: string | null;
+            /** Last Reset Reason */
+            last_reset_reason?: string | null;
             /** Next Probe At */
             next_probe_at?: string | null;
             /** Opened At */
             opened_at?: string | null;
+            /**
+             * Resets Today
+             * @default 0
+             */
+            resets_today?: number;
             /**
              * Threshold
              * @default 5
@@ -36104,6 +36131,50 @@ export interface components {
             structured_evidence?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * QaFunnelStats
+         * @description Monotone remediation funnel over the requested window (bu-ejow5p.6).
+         */
+        QaFunnelStats: {
+            /**
+             * Dispatched
+             * @default 0
+             */
+            dispatched?: number;
+            /**
+             * Findings
+             * @default 0
+             */
+            findings?: number;
+            /**
+             * Fix Committed
+             * @default 0
+             */
+            fix_committed?: number;
+            /**
+             * Merged
+             * @default 0
+             */
+            merged?: number;
+            /**
+             * Novel
+             * @default 0
+             */
+            novel?: number;
+            /**
+             * Published
+             * @default 0
+             */
+            published?: number;
+            /** Recovered */
+            recovered?: number | null;
+            /**
+             * Window
+             * @default 7d
+             * @enum {string}
+             */
+            window?: "24h" | "7d" | "30d" | "all";
         };
         /**
          * QaGitAuthorStatus
@@ -36287,6 +36358,16 @@ export interface components {
              */
             failed_24h?: number;
             /**
+             * Failed Crashed 24H
+             * @default 0
+             */
+            failed_crashed_24h?: number;
+            /**
+             * Failed Gated 24H
+             * @default 0
+             */
+            failed_gated_24h?: number;
+            /**
              * Failed Prior 24H
              * @default 0
              */
@@ -36303,7 +36384,7 @@ export interface components {
              */
             prs_landed_prior_24h?: number;
             /** Self Resolved 7D Pct */
-            self_resolved_7d_pct: number;
+            self_resolved_7d_pct?: number | null;
             /** Self Resolved Prior 7D Pct */
             self_resolved_prior_7d_pct?: number | null;
         };
@@ -36481,6 +36562,31 @@ export interface components {
             url: string;
         };
         /**
+         * QaPublicationStatus
+         * @description Standing publication-capability gate state for QA remediation (bu-ejow5p.6).
+         */
+        QaPublicationStatus: {
+            /** Blocker */
+            blocker?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /**
+             * Held Proposals
+             * @default 0
+             */
+            held_proposals?: number;
+            /** Reason */
+            reason?: string | null;
+            /** Since */
+            since?: string | null;
+            /**
+             * State
+             * @default unknown
+             * @enum {string}
+             */
+            state?: "active" | "paused" | "unknown";
+        };
+        /**
          * QaRepoConfig
          * @description Current QA repository configuration.
          */
@@ -36567,10 +36673,27 @@ export interface components {
             circuit_breaker?: components["schemas"]["QaCircuitBreaker"];
             /** @description GH token and credential availability for QA investigations. */
             credentials_status?: components["schemas"]["QaCredentialsStatus"];
+            /** @description Single-statement monotone remediation funnel for the requested since window. None when unavailable. */
+            funnel?: components["schemas"]["QaFunnelStats"] | null;
             kpis: components["schemas"]["QaKpiBlock"];
             last_patrol?: components["schemas"]["QaPatrolSummary"] | null;
             /** Last Patrol At */
             last_patrol_at?: string | null;
+            /**
+             * Last Pr Merged At
+             * @description All-time most recent merged QA pull request timestamp.
+             */
+            last_pr_merged_at?: string | null;
+            /**
+             * Last Pr Merged Number
+             * @description Pull request number of the most recently merged QA fix, if known.
+             */
+            last_pr_merged_number?: number | null;
+            /**
+             * Last Pr Opened At
+             * @description All-time most recent QA attempt timestamp with a published PR URL.
+             */
+            last_pr_opened_at?: string | null;
             /**
              * Loop Conditions
              * @description Active remediation-loop liveness conditions. A non-empty list means staffer_status is never 'healthy'.
@@ -36599,6 +36722,8 @@ export interface components {
              * @description Daemon listen port of the QA staffer butler.
              */
             port?: number | null;
+            /** @description Server-derived publication capability status: active, paused (with held proposal count and blocker), or unknown when capability state cannot be read. */
+            publication?: components["schemas"]["QaPublicationStatus"];
             /**
              * Runtime Credential Alert
              * @description Non-null when the QA staffer's own workhorse-tier model has an open dispatch-outcome circuit breaker (public.model_dispatch_attempts; see butlers.core.model_routing.get_breaker_states) whose most recent runtime_failure text looks credential/auth-related. Surfaces the watcher's own broken runtime CLI instead of reporting staffer_status='healthy' over a dead credential (bu-hmdqz.9).
@@ -58691,7 +58816,7 @@ export interface operations {
                 /** @description Only include attempts created within this window */
                 since?: "24h" | "7d" | "30d" | "all";
                 /** @description Filter by mapped QA case state */
-                state?: "detect" | "diagnose" | "pr" | "landed" | "escalated" | "failed" | "all";
+                state?: "detect" | "diagnose" | "pr" | "landed" | "escalated" | "failed" | "unpublished" | "committed" | "published" | "all";
             };
             header?: never;
             path?: never;
@@ -59557,7 +59682,10 @@ export interface operations {
     };
     get_qa_summary_api_qa_summary_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Window for the remediation funnel */
+                since?: "24h" | "7d" | "30d" | "all";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -59571,6 +59699,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiResponse_QaSummary_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

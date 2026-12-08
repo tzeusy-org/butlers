@@ -11,6 +11,7 @@ export { EvidenceLog } from "./EvidenceLog";
 export { PatrolJournal } from "./PatrolJournal";
 export { PRPanel } from "./PRPanel";
 export { SessionDoors } from "./SessionDoors";
+export { QaFunnel } from "./QaFunnel";
 export { QaKpiStrip } from "./QaKpiStrip";
 export { QaVerdictOpener } from "./QaVerdictOpener";
 export { StateTrack } from "./StateTrack";
