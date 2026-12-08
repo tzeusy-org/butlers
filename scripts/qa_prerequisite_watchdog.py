@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Engineering-side stall watchdog for QA's prerequisite work items (bu-ejow5p.8, bu-ejow5p.19).
 
-QA cannot read Beads (RFC 0025 runtime-to-tracker deny) and cannot investigate itself (RFC 0015
+QA cannot read Beads (the runtime-to-tracker deny) and cannot investigate itself (RFC 0015
 D3), so a prerequisite that is blocked or unowned for too long has to be noticed where ``bd``
 access already exists. This script reads a ``bd export`` JSONL file (or invokes ``bd export`` into
 a private temporary directory when ``--export-from-bd`` is passed), never the runtime and never

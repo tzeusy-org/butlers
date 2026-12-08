@@ -6,8 +6,8 @@ removes engineering tracker tooling from the personal-assistant product.
 The Helm exporter/applier, dashboard pages, API operations, backend snapshot
 reader, decision jobs and schedules, Telegram decision transport, deployment
 export materialization and Compose export mounts are retired in source.
-The former bridge and projection contracts are withdrawn in RFC 0025 and
-RFC 0007 Amendment 2; historical designs remain in Git history.
+The former bridge and projection contracts are withdrawn; their designs
+remain in Git history.
 
 Engineering choices remain in local `bd` or an owner session. The Dolt workflow,
 `make lint-decision-beads` and the engineering decision-bead convention remain.

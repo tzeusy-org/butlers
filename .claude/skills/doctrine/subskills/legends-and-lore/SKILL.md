@@ -50,7 +50,6 @@ The `about/legends-and-lore/` directory is the HOW pillar of the Butlers knowled
 | 0022 | `about/legends-and-lore/rfcs/0022-cross-process-event-transport.md` | Touching the NOTIFY/LISTEN fleet event bridge or cross-process event delivery |
 | 0023 | `about/legends-and-lore/rfcs/0023-durable-approval-delivery-intent-recovery.md` | Working on durable approval delivery intents or fenced Messenger recovery |
 | 0024 | `about/legends-and-lore/rfcs/0024-messenger-private-email-correspondence-ledger.md` | Working on Messenger outbound email evidence or aggregate Relationship correspondence enrichment |
-| 0025 | `about/legends-and-lore/rfcs/0025-tracker-host-beads-projection-exporter.md` | Revisiting a tracker/beads product bridge (withdrawn) |
 | 0026 | `about/legends-and-lore/rfcs/0026-commitment-lifecycle.md` | Working on commitment resolution, closure receipts, escalation, or lifecycle evidence |
 | 0027 | `about/legends-and-lore/rfcs/0027-runtime-tool-surface-discovery.md` | Changing runtime Tool Search, deferred schema loading, or tool exposure policy |
 | 0028 | `about/legends-and-lore/rfcs/0028-home-physical-actuation-contract.md` | Touching Home Assistant actuation, its risk map, attempt receipts, or post-condition proof |

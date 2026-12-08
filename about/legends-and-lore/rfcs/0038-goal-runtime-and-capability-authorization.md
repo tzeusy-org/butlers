@@ -1602,7 +1602,6 @@ invocation lineage.
 | 0022 Cross-process event transport | Remains; events from effects carry goal lineage for caused admissions. |
 | 0023 Approval delivery intent recovery | Remains as the transport queue (claims, leases, attempts); its delivery identity and callback tokens map to S6 subjects, presentations and `od1` tokens through `public.owner_delivery_source_map` (bu-dhloi1.13; `docs/api_and_protocols/owner-delivery.md`). |
 | 0024 Messenger correspondence ledger (proposed) | Independent. |
-| 0025 Beads projection exporter (draft) | Independent. |
 | 0026 Commitment lifecycle (draft) | Commitments that need reasoning become obligations (D5). |
 | 0027 Runtime tool surface discovery | Extended: one grant-scoped corpus per invocation with D4 metadata. Discovery, adapter fail-closed, no-replay and canonical-listing rules remain. |
 | 0028 Home physical actuation | Remains; lineage comes from the verified assertion. |
