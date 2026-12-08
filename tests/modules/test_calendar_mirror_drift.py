@@ -17,7 +17,7 @@ import pytest
 from butlers.modules.calendar import CalendarEvent, CalendarModule
 from butlers.modules.calendar.errors import CalendarRequestError
 from butlers.modules.calendar.internal_projection import _mirror_fingerprint
-from butlers.modules.calendar.mirror_drift import view_digest
+from butlers.modules.calendar.mirror_drift import view_snapshot
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 START = NOW + timedelta(days=1)
@@ -131,7 +131,7 @@ def _event(**changes: Any) -> CalendarEvent:
 
 def _record() -> dict[str, Any]:
     fingerprint = _mirror_fingerprint("Synthetic block", START, END, "UTC", None, None)
-    fingerprint = f"{fingerprint}:{view_digest('Synthetic block', START, END)}"
+    fingerprint = f"{fingerprint}:{view_snapshot('Synthetic block', START, END)}"
     return {
         "id": TASK_ID,
         "name": "synthetic",

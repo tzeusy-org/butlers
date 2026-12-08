@@ -49,7 +49,7 @@ CANDIDATE_CATEGORY = "calendar_reminder"
 _UNANNOUNCED_SQL = """
 SELECT id, action_payload, action_result
 FROM calendar_action_log
-WHERE action_type = 'mirror_revert'
+WHERE action_type IN ('mirror_revert', 'owner_edit_adopted')
   AND action_status = 'applied'
   AND COALESCE(action_result ->> 'announced', 'false') = 'false'
   AND COALESCE((action_result ->> 'attempts')::int, 0) < $1
@@ -102,27 +102,31 @@ def find_divergence(
     return {"reasons": reasons, "seen": seen, "revision": revision}
 
 
-def view_digest(title: str, start: datetime, end: datetime) -> str:
-    """What the owner sees of an event (title, start, end), as a digest of what was last pushed."""
-    return hashlib.sha256(json.dumps([title.strip(), _iso(start), _iso(end)]).encode()).hexdigest()
+def view_snapshot(title: str, start: datetime, end: datetime) -> str:
+    """What the owner sees of an event (title, start, end), as last pushed, as a compact string."""
+    return json.dumps([title.strip(), _iso(start), _iso(end)], separators=(",", ":"))
 
 
 def find_edit(remote: CalendarEvent | None, *, stored_view: str | None) -> dict[str, Any] | None:
     """An edit on Google relative to what the last landed push sent, before the next push.
 
     Used when Butlers' own terms changed, so the provider copy legitimately differs from them:
-    the copy is compared with the *view digest of the last push* instead. A copy that is gone is
-    always a divergence; without a stored digest (an older row) only deletion is detectable.
+    the copy is compared with the *view of the last push* (:func:`view_snapshot`) instead, which
+    yields the same reasons as :func:`find_divergence`. A copy that is gone is always a
+    divergence; without a readable stored view (a first pass) only deletion is detectable.
     """
     if remote is None or remote.status == EventStatus.cancelled:
         return find_divergence(remote, title="", start=_EPOCH, end=_EPOCH)
-    if stored_view is None:
+    try:
+        title, start, end = json.loads(stored_view or "")
+        return find_divergence(
+            remote,
+            title=str(title),
+            start=datetime.fromisoformat(start),
+            end=datetime.fromisoformat(end),
+        )
+    except (ValueError, TypeError):
         return None
-    if view_digest(remote.title or "", remote.start_at, remote.end_at) == stored_view:
-        return None
-    seen = {"title": remote.title, "start": _iso(remote.start_at), "end": _iso(remote.end_at)}
-    revision = remote.etag or hashlib.sha256(json.dumps(seen).encode()).hexdigest()
-    return {"reasons": ["edited"], "seen": seen, "revision": revision}
 
 
 async def read_remote(
@@ -189,10 +193,15 @@ def _line(payload: dict[str, Any], zone: Any = UTC) -> str:
 
     title = inert_text(payload.get("title"), 80) or "your event"
     reasons = payload.get("reasons") or []
+    if payload.get("adopted"):
+        if "deleted" in reasons:
+            return f"{title} was deleted on Google. I followed your change and cancelled it here."
+        start = datetime.fromisoformat(payload["start"]).astimezone(zone)
+        return (
+            f"{title} was moved on Google. I followed your change: now {start:%a %d %b %H:%M %Z}."
+        )
     if "deleted" in reasons:
         return f"{title} was deleted on Google. I put it back."
-    if "edited" in reasons:
-        return f"{title} was changed on Google. I put it back as it was."
     start = datetime.fromisoformat(payload["start"]).astimezone(zone)
     if "moved" in reasons:
         return f"{title} was moved on Google. I put it back at {start:%a %d %b %H:%M %Z}."

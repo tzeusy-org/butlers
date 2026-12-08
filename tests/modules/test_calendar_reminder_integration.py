@@ -66,6 +66,17 @@ class _ReminderProviderDouble(CalendarProvider):
         self.delete_calls: list[str] = []
         # Deleted on Google: a cancelled tombstone that keeps its id, like the real provider.
         self.cancelled: dict[str, CalendarEvent] = {}
+        # The Butlers calendar's ACL: just the owner by default (synthetic addresses).
+        self.acl: list[dict] | Exception = [
+            {"role": "owner", "scope": {"type": "user", "value": "owner@example.test"}}
+        ]
+        self.acl_reads = 0
+
+    async def get_calendar_acl(self, *, calendar_id):
+        self.acl_reads += 1
+        if isinstance(self.acl, Exception):
+            raise self.acl
+        return list(self.acl)
 
     def google_delete(self, event_id: str) -> None:
         self.cancelled[event_id] = self.events.pop(event_id)
@@ -990,3 +1001,200 @@ async def test_a_reminder_deleted_on_google_with_no_stored_fingerprint_is_receip
 
     assert await _receipt_statuses(db_pool) == ["applied"], "put back with a receipt, not silently"
     assert event_id in provider.events and event_id not in provider.cancelled
+
+
+_WRITER = {"role": "writer", "scope": {"type": "user", "value": "other@example.test"}}
+
+
+async def _butlers_source(pool) -> None:
+    await pool.execute(
+        "INSERT INTO calendar_sources (source_key, source_kind, lane, provider, calendar_id, "
+        "metadata) VALUES ('provider:google:butlers-calendar', 'provider_sync', 'user', "
+        "'google', 'butlers-calendar', $1::text::jsonb) ON CONFLICT (source_key) DO NOTHING",
+        '{"account_email": "owner@example.test"}',
+    )
+
+
+async def _kinds(pool) -> list[tuple[str, str]]:
+    rows = await pool.fetch(
+        "SELECT action_type, action_status FROM calendar_action_log "
+        "WHERE action_type IN ('mirror_revert', 'owner_edit_adopted') ORDER BY created_at"
+    )
+    return [(r["action_type"], r["action_status"]) for r in rows]
+
+
+async def _drag(pool, provider, hours: int = 4):
+    mod, reminder_id, event_id, starts_at = await _mirrored_reminder(pool, provider)
+    moved = starts_at + timedelta(hours=hours)
+    provider.events[event_id] = provider.events[event_id].model_copy(
+        update={"start_at": moved, "end_at": moved + timedelta(minutes=30)}
+    )
+    return mod, reminder_id, event_id, starts_at, moved
+
+
+async def test_the_owners_drag_on_a_sole_writer_calendar_is_adopted(db_pool, monkeypatch):
+    from butlers.modules.calendar import mirror_drift
+
+    taken: list[dict] = []
+
+    async def _broker(pool, receipt_id, payload, origin, now):
+        taken.append(payload)
+        return "accepted"
+
+    monkeypatch.setattr(mirror_drift, "announce", _broker)
+    await _butlers_source(db_pool)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, starts_at, moved = await _drag(db_pool, provider)
+    updates_before = len(provider.update_calls)
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    row = await db_pool.fetchrow(
+        "SELECT starts_at, ends_at FROM calendar_events WHERE id = $1", reminder_id
+    )
+    assert row["starts_at"] == moved and row["ends_at"] == moved + timedelta(minutes=30)
+    assert len(provider.update_calls) == updates_before, "nothing reverted the owner's drag"
+    assert provider.events[event_id].start_at == moved
+    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+    receipt = await db_pool.fetchrow(
+        "SELECT action_payload FROM calendar_action_log WHERE action_type = 'owner_edit_adopted'"
+    )
+    payload = receipt["action_payload"]
+    if isinstance(payload, str):
+        import json
+
+        payload = json.loads(payload)
+    assert payload["pre_state"]["start"] == starts_at.isoformat()
+    assert payload["post_state"]["start"] == moved.isoformat()
+    assert len(payload["acl_snapshot_hash"]) == 64
+    assert len(taken) == 1 and taken[0]["adopted"] is True
+    cached = await db_pool.fetchval(
+        "SELECT metadata -> 'acl_sole_writer' ->> 'sole_writer' FROM calendar_sources "
+        "WHERE source_key = 'provider:google:butlers-calendar'"
+    )
+    assert cached == "true"
+
+    # A replay adds nothing: the row already follows Google.
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+    assert len(taken) == 1
+
+
+async def test_a_second_writer_means_the_drag_is_reverted_with_a_receipt(db_pool):
+    await _butlers_source(db_pool)
+    provider = _ReminderProviderDouble()
+    provider.acl = [*provider.acl, _WRITER]
+    mod, reminder_id, event_id, starts_at, _moved = await _drag(db_pool, provider)
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert provider.events[event_id].start_at == starts_at
+    assert (
+        await db_pool.fetchval("SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id)
+        == starts_at
+    )
+    assert await _kinds(db_pool) == [("mirror_revert", "applied")]
+
+
+@pytest.mark.parametrize(
+    "unknown",
+    [CalendarRequestError(status_code=403, message="forbidden"), RuntimeError("network")],
+)
+async def test_an_unknown_acl_never_adopts(db_pool, unknown):
+    await _butlers_source(db_pool)
+    provider = _ReminderProviderDouble()
+    provider.acl = unknown
+    mod, _reminder_id, event_id, starts_at, _moved = await _drag(db_pool, provider)
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert provider.events[event_id].start_at == starts_at
+    assert await _kinds(db_pool) == [("mirror_revert", "applied")]
+    assert (
+        await db_pool.fetchval(
+            "SELECT metadata ? 'acl_sole_writer' FROM calendar_sources "
+            "WHERE source_key = 'provider:google:butlers-calendar'"
+        )
+        is False
+    )
+
+
+async def test_the_acl_is_read_once_inside_its_hour_and_the_cache_is_persisted(db_pool):
+    await _butlers_source(db_pool)
+    provider = _ReminderProviderDouble()
+    mod, _reminder_id, event_id, _starts_at, moved = await _drag(db_pool, provider)
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert provider.acl_reads == 1
+
+    again = moved + timedelta(hours=2)
+    provider.events[event_id] = provider.events[event_id].model_copy(
+        update={"start_at": again, "end_at": again + timedelta(minutes=30)}
+    )
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert provider.acl_reads == 1, "the cached read under an hour old is used"
+    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")] * 2
+
+
+async def test_the_owners_delete_on_a_sole_writer_calendar_is_adopted(db_pool):
+    await _butlers_source(db_pool)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, _starts_at = await _mirrored_reminder(db_pool, provider)
+    provider.google_delete(event_id)
+    updates_before = len(provider.update_calls)
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    row = await db_pool.fetchrow(
+        "SELECT status, metadata ? 'provider_event_id' AS linked FROM calendar_events "
+        "WHERE id = $1",
+        reminder_id,
+    )
+    assert row["status"] == "cancelled" and row["linked"] is False
+    assert len(provider.update_calls) == updates_before and provider.delete_calls == []
+    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+
+
+async def test_a_recurring_reminder_is_never_adopted(db_pool):
+    await _butlers_source(db_pool)
+    provider = _ReminderProviderDouble()
+    mod = _make_module(db_pool, butler_name="finance")
+    mod._provider = provider
+    mod._resolved_calendar_id = "butlers-calendar"
+    starts_at = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
+    reminder_id, _ = await mod._insert_reminder_to_calendar_events(
+        title="Synthetic recurring",
+        body=None,
+        description=None,
+        location=None,
+        starts_at=starts_at,
+        ends_at=starts_at + timedelta(minutes=30),
+        timezone="UTC",
+        recurrence_rule="RRULE:FREQ=WEEKLY",
+        entity_ids=[],
+    )
+    await mod._push_internal_events_to_provider()
+    event_id = await db_pool.fetchval(
+        "SELECT metadata->>'provider_event_id' FROM calendar_events WHERE id = $1", reminder_id
+    )
+    moved = starts_at + timedelta(hours=3)
+    provider.events[event_id] = provider.events[event_id].model_copy(
+        update={"start_at": moved, "end_at": moved + timedelta(minutes=30)}
+    )
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+
+    assert provider.events[event_id].start_at == starts_at
+    assert await _kinds(db_pool) == [("mirror_revert", "applied")]
+    assert provider.acl_reads == 0, "a recurring item never even asks the ACL"
