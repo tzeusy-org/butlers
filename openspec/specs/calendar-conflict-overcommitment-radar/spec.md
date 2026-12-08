@@ -8,9 +8,7 @@ and overloaded days — and surfaces them in the calendar workspace as a radar
 banner and amber-edged grid entries. The scan is a pure read: it runs off the
 projected `calendar_event_instances` store, makes no provider API call and no LLM
 call at request time, and fails open (degraded mode is silent). Detected issues
-carry any `pending` fix proposals from the shared `calendar_event_proposals`
-store so the UI can offer one-tap fixes, rendering an empty/informational state
-until a proposal producer runs.
+are informational and carry no fix proposals.
 
 ## Requirements
 
@@ -46,12 +44,6 @@ default strategy with no overrides (fail-open) rather than failing the scan.
   - `summary`: a human-readable one-liner (e.g. "Design review and 1:1 overlap by 30 min")
   - `severity: "warning"`
   - `events`: the two overlapping `ConflictEventRef` objects
-  - `proposal_ids`: UUIDs of any `pending` proposals in `calendar_event_proposals`
-    whose `source_event_id` matches the canonical overlap-pair id (deterministic
-    UUID5 of the sorted pair of the two entries' provider identities, so it does not
-    rotate when a resync makes another butler schema's copy survive the dedup) or,
-    for proposals stored before that keying, the legacy UUID5 of the sorted
-    `entry_id` pair
 - **AND** `issues_available: true`
 
 #### Scenario: Back-to-back density detected
@@ -164,7 +156,6 @@ ConflictIssue {
   summary: str                   # human-readable one-liner
   severity: "info" | "warning"
   events: ConflictEventRef[]     # events contributing to the issue
-  proposal_ids: str[]            # UUIDs of pending fix proposals (empty list when none)
   reasons: str[]                 # outside_declared_hours only (see Events Outside the Owner's Declared Hours Are Flagged); empty for every other kind
 }
 
@@ -178,24 +169,13 @@ ConflictEventRef {
 }
 ```
 
-`proposal_ids` MUST reference only `pending` rows in `calendar_event_proposals`;
-accepted or dismissed proposals MUST NOT appear in this list.
+A `ConflictIssue` carries no reference to `calendar_event_proposals` rows: the response has no
+`proposal_ids` field.
 
-#### Scenario: Response includes proposal_ids for pending proposals
+#### Scenario: Issues carry no proposal reference
 
-- **GIVEN** a `pending` row in `calendar_event_proposals` whose `source_event_id`
-  equals the canonical overlap-pair id for two events in the window
-- **WHEN** `GET /api/calendar/workspace/conflicts` is called for a window
-  containing those events
-- **THEN** the matching `ConflictIssue` includes that proposal's UUID in `proposal_ids`
-- **AND** the proposal UUID is NOT included if its status is `accepted` or `dismissed`
-
-#### Scenario: Proposal stays attached when a resync rotates the surviving copy
-
-- **GIVEN** a `pending` proposal stored under an overlap's canonical pair id
-- **WHEN** a resync makes another butler schema's copy of one event survive the dedup,
-  changing that event's `entry_id`
-- **THEN** the overlap issue still includes that proposal's UUID in `proposal_ids`
+- **WHEN** `GET /api/calendar/workspace/conflicts` is called for a window containing an overlap
+- **THEN** the overlap `ConflictIssue` has no `proposal_ids` field
 
 ### Requirement: FE Radar Banner
 
@@ -206,9 +186,7 @@ visible window and MUST render a radar banner above the calendar grid when
 The banner MUST:
 - Show a condensed one-liner summarising issues by day (e.g.
   "Tue has 2 overlaps · Wed has 8.5h of meetings").
-- Expand to per-issue cards on click; each card shows contributing event titles
-  and, when `proposal_ids` is non-empty, a fix action backed by the existing
-  proposals accept/dismiss surface.
+- Expand to per-issue cards on click; each card shows contributing event titles.
 - Include a dismiss control that hides the banner for the current browser session
   (client-side only; not persisted server-side; reappears on next page load).
 - Not render at all when `issues_available: false`; degraded mode SHALL be silent.
@@ -220,19 +198,6 @@ The banner MUST:
   and the response contains an `overlap` issue dated Tuesday
 - **THEN** a radar banner appears above the grid: "Tue has 2 overlaps"
 - **AND** expanding the banner shows the two event titles
-
-#### Scenario: Fix card with proposal
-
-- **GIVEN** the overlap issue has a non-empty `proposal_ids` list
-- **WHEN** the fix card is expanded
-- **THEN** it shows a "Fix" action backed by `POST /proposals/{id}/accept` and
-  `POST /proposals/{id}/dismiss` (the existing proposals surface)
-
-#### Scenario: Fix card without proposal (LLM session not yet run)
-
-- **GIVEN** `proposal_ids` is empty for an issue (session not yet run)
-- **WHEN** the fix card is shown
-- **THEN** the card is informational only (issue and events shown, no action button)
 
 #### Scenario: No banner in degraded mode
 
