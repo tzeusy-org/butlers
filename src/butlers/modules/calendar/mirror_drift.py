@@ -209,7 +209,10 @@ def _line(payload: dict[str, Any], zone: Any = UTC) -> str:
         return f"{title} was deleted on Google. I put it back."
     start = _seconds(datetime.fromisoformat(payload["start"])).astimezone(zone)
     if "moved" in reasons:
-        return f"{title} was moved on Google. I put it back at {start:%a %d %b %H:%M %Z}."
+        line = f"{title} was moved on Google. I put it back at {start:%a %d %b %H:%M %Z}."
+        if payload.get("kind") == "task":
+            line += " A task's schedule owns its time; change the schedule to move it."
+        return line
     return f"{title} was renamed on Google. I put the name back."
 
 

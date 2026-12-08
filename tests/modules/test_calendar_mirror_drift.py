@@ -481,3 +481,11 @@ async def test_a_due_push_with_no_edit_on_google_writes_no_receipt() -> None:
 
 async def mod_pass(mod, provider, pool, record, at=NOW):
     return await mod._mirror_one_task(provider, pool, "cal", record, at)
+
+
+def test_a_reverted_task_move_says_the_schedule_owns_its_time() -> None:
+    from butlers.modules.calendar.mirror_drift import _line
+
+    payload = {"title": "Synthetic block", "reasons": ["moved"], "start": START.isoformat()}
+    assert "schedule owns its time" in _line({**payload, "kind": "task"})
+    assert "schedule owns its time" not in _line({**payload, "kind": "reminder"})
