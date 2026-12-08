@@ -349,4 +349,4 @@ async def test_supervised_loop_list_in_spec_matches_registered_loops():
     unconditional = names(text[start:split])
     conditional = names(text[split:end])
     assert unconditional == _ALWAYS_ON_LOOP_NAMES
-    assert conditional == {"capability_health", "calendar_rsvp_docket", _EXTERNAL_DEADMAN_LOOP_NAME}
+    assert conditional == {"capability_health", _EXTERNAL_DEADMAN_LOOP_NAME}
