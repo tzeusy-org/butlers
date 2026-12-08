@@ -1,28 +1,9 @@
 # RFC 0038: Goal Runtime and Capability Authorization
 
-**Status:** Accepted (2026-10-14). Successor contract for the adopted
+**Status:** Accepted. Successor contract for the adopted
 [generalist-lead doctrine](../decisions/2026-10-14-doctrine-focused-delegation.md).
-The owner signed off the full design on 2026-10-14 with four amendments,
-recorded as owner decisions 8 to 11: `transact` is disabled, communication with
-anyone other than the owner always needs owner approval, the RFC corpus is
-rewritten after the switch, and the dashboard is redesigned around one mind
-with specialized regions. The owner confirmed the author-added detail in the
-2026-10-14/15 walkthrough recorded in `bu-4m4e42`: `recipient_params` and the
-recipient rules in D4, the
-reclassification of calendar-invitation answers from `transact` to
-`communicate`, the Messenger delivery carve-out in D7, the D19 direction
-bullets, the proposed RFC organization, and gaps closed while writing the
-baseline deltas (service-plane relays, memory consolidation and episodes,
-session notes, credential flows and staging, reply delivery accounting,
-runtime-failure relaunch, deterministic ingestion, device-feed origin,
-model-catalog probes as model functions, the template-pinned definition, the
-approvals `cancelled` status, and, from the second review, fail-closed exposure
-for admission input without lineage, `administer` scheduling tools, named
-relay endpoints, inert-link delivery flags and per-group consolidation goals).
-All five answers are recorded in [Author-detail confirmation](#author-detail-confirmation).
 D19's detailed experience contract remains in the dashboard change.
 **Date:** 2026-10-14
-**Tracking:** `bu-7p9ll5`
 **Supersedes at cutover:** the contracts listed in
 [Disposition of existing RFCs](#disposition-of-existing-rfcs).
 
@@ -67,8 +48,8 @@ which both systems serve the owner.
 
 ## Context: today's boundary
 
-A code survey of `main` at `b747a55a5` (2026-10-13) found that the isolation
-`security.md` described is mostly configuration and prompt instruction:
+A code survey of `main` found that the isolation
+`security.md` describes is mostly configuration and prompt instruction:
 
 - Every butler daemon runs in one process and container (`butlers up`). MCP
   servers bind inside it without caller authentication; RFC 0027 rejected
@@ -97,10 +78,9 @@ failover's no-replay rule. The goal runtime therefore does not trade away a
 strong boundary for flexibility. It builds the boundary that the current
 design only described.
 
-The freeze still admits security fixes. The live gaps are tracked in
-`bu-qtxebm` (generic `route` proxy), `bu-13itjw` (Messenger credentials in a
-shell-capable session) and `bu-m2zcah` (query-string session id inheriting
-owner authority).
+The freeze still admits security fixes. The live gaps are the generic `route`
+proxy, Messenger credentials in a shell-capable session, and a query-string
+session id inheriting owner authority.
 
 ## Goals and non-goals
 
@@ -231,7 +211,7 @@ second ingress.
 ### D2. Domain butlers become capability services
 
 A domain daemon keeps its MCP server, modules, schema, schedules, event
-subscriptions, obligations, manifesto and domain guidance. It no longer spawns
+subscriptions, obligations, manifesto and domain guidance. It does not spawn
 reasoning sessions. Where today a scheduled job carries a prompt, the daemon
 submits an **obligation admission** to the control plane instead (D5). Where a
 domain-event subscription today wakes a session, the subscriber submits a
@@ -326,21 +306,21 @@ recipient_params      argument names that identify parties a call delivers conte
                       class; or "undeterminable" when arguments cannot name them
 ```
 
-Effect classes and their default under exposure (owner decision 3):
+Effect classes and their default under exposure:
 
 | Class | Examples | Under exposure |
 |---|---|---|
 | `read` | search memory, list transactions, read calendar, brokered `web_research` | allowed; `web_research` runs cached under exposure (D20) |
 | `record` | log a measurement, store an attributed fact, propose an insight | allowed and tainted (D6), unless `owner_authority`, which is refused |
 | `communicate` | send email, reply on Telegram, notify a third party, answer a calendar invitation | per-event approval for every call, except `notify` to the owner with link previews disabled and URLs rendered inert, and standing rules whose recipient is the owner or that are template-pinned (D13) |
-| `transact` | spend, pay, book | disabled for every goal (owner decision 8) |
+| `transact` | spend, pay, book | disabled for every goal |
 | `actuate` | Home Assistant services | RFC 0028 risk map; consequential and protected always per-event approval |
 | `administer` | change schedules, rules, permissions, module state, create obligations | per-event approval; never delegable to a child |
 
 Two owner rules apply to every origin, grant and exposure state, lead or child:
 
-- **Communication with anyone other than the owner needs owner approval**
-  (owner decision 9). Every capability whose call can deliver content to, or
+- **Communication with anyone other than the owner needs owner approval.**
+  Every capability whose call can deliver content to, or
   invite, another party declares those arguments in `recipient_params`,
   whatever its effect class: message recipients, calendar attendees and
   invitees, update notifications, invitation answers and shares. The broker
@@ -355,22 +335,21 @@ Two owner rules apply to every origin, grant and exposure state, lead or child:
   communication only under per-event owner approval or a matching standing
   rule the owner created (RFC 0021, D13). Today `core-notify` and the gated
   channel tools enforce this rule; calendar writes that invite or update
-  non-owner attendees are not gated today and become gated. The rule also
+  non-owner attendees become gated. The rule also
   binds senders outside goals: Messenger's delivery gate (D7) is the
   enforcement point for deterministic service-plane senders that call
   Switchboard `deliver()`, and defense in depth for goal sends.
-- **`transact` is disabled** (owner decision 8). The catalog still classifies
+- **`transact` is disabled.** The catalog still classifies
   spending, paying and booking tools as `transact`, but the broker grants them
   to no goal, not even park-only, and lists them to no invocation. Enabling
   `transact` requires a new owner decision recorded as an amendment to this
-  RFC or its successor. A survey of `main` at `b747a55a5` found no
-  model-reachable tool that spends, pays or books. Answering a calendar
-  invitation (`calendar_respond`), which the reviewed design listed as
-  `transact`, is `communicate` and stays approval-gated under the rule above.
+  RFC or its successor. No model-reachable tool on `main` spends, pays or
+  books. Answering a calendar invitation (`calendar_respond`) is `communicate`
+  and stays approval-gated under the rule above.
   This keeps today's behavior rather than enabling anything new:
   `calendar_respond` exists on `main` as an approval-gated tool on Messenger
   and Relationship, and it spends, pays and books nothing; classing it
-  `transact` would have removed it.
+  `transact` would remove it.
   A generic gateway takes the most consequential class among the targets it
   can reach: Home Assistant's service gateway is `actuate`, under the RFC 0028
   risk map in which unknown services are protected.
@@ -442,7 +421,7 @@ output.
 |---|---|---|
 | `owner` | RFC 0017 owner-channel authorization, or the dashboard's existing owner authentication | all grantable capabilities, subject to each tool's approval policy and the two owner rules in D4 |
 | `obligation` | a schedule, subscription or commitment declared in git, or created at runtime by an `administer` effect | the declared capability set; default owner domain `read` and `record` plus owner `notify`. A runtime-created obligation's set is at most its creator's grant at creation. |
-| `third_party` | inbound content whose sender is not the verified owner | `read`, non-steering `record`, owner `notify`, and **park-only** `communicate` (owner decision 7); never `transact`, `actuate` or `administer`, and never web research (D20) |
+| `third_party` | inbound content whose sender is not the verified owner | `read`, non-steering `record`, owner `notify`, and **park-only** `communicate`; never `transact`, `actuate` or `administer`, and never web research (D20) |
 | `staffer` | a staffer's infrastructure contract (QA triage, Concierge answer) | the capability set declared in that contract |
 
 Rules:
@@ -546,15 +525,15 @@ proposal is parked, never from arguments. The owner's approval confirms the
 fact but does not change its authority stamp, so reads return it as stamped
 non-owner-authority content: a goal that reads it becomes exposed, and it never
 becomes steering memory. The approvals module's producer `origin` is not
-widened for it. Once the taint stamp lands (`bu-pkuny2`), the apply also marks
-the fact tainted; once the S1 labels land (`bu-dhloi1.6`), it carries
+widened for it. Once the taint stamp lands, the apply also marks
+the fact tainted; once the S1 labels land, it carries
 principal kind `external` with an opaque registered identity.
 
 While exposed, the broker applies the "under exposure" column of D4 regardless
 of origin. This implements the rule that a session holding untrusted input,
 private data and external effect authority together needs a human in the loop.
-Approvals are no longer only a property of individual tools; they are a
-property of what the session has read.
+Approvals are a property of what the session has read, not only of
+individual tools.
 
 Unexposed owner goals keep today's approval behavior, including standing
 rules; communication with anyone other than the owner still needs owner
@@ -590,8 +569,8 @@ Retries and fallback cannot raise urgency. Record the classification/cause
 without message content. A verified suppression exception does not bypass
 capability, recipient, category, grant, approval, Stop, mode or health rules;
 it changes only the quiet/sleep hold that the owner authorized. Pre-switch
-notify enforcement belongs to .3, and first-switch `deliver()` enforcement to
-.22; neither changes this authority boundary.
+notify enforcement and first-switch `deliver()` enforcement do not change this
+authority boundary.
 
 **Session tokens.** Sessions reach the broker over MCP streamable HTTP on the
 session listener's goal endpoint. The runner writes the invocation's MCP config
@@ -754,7 +733,7 @@ the `delegate_*` tools are deleted at cutover; prompt-mode `schedule_create`
 becomes obligation creation, an `administer` capability, as do `schedule_trigger`
 and prompt-mode update, delete and toggle, and a trigger a goal makes is a
 caused admission (D5); `cancel_session`
-becomes owner-only Stop. `public.permissions` no longer governs sessions.
+becomes owner-only Stop. `public.permissions` does not govern sessions.
 Messenger's `notify.v1` delivery termination, which today shares the
 `route.execute` tool name, survives as a deterministic service-plane endpoint:
 not LLM-presentable, not on the session listener, and meant to be called only
@@ -767,7 +746,7 @@ the deleted session-dispatch role; the baseline deltas call it Messenger's
 service-plane delivery endpoint.
 
 **Signing key.** `GOAL_BROKER_SIGNING_KEY` is the second named use of the
-security.md process-bound deployment control key exception (owner decision 6):
+security.md process-bound deployment control key exception:
 
 - provisioned as a file-backed deployment secret mounted only into
   `butlers-control`, never through an environment value, `CredentialStore`,
@@ -838,7 +817,7 @@ Each goal has a budget row: maximum invocations including lead replacements
 and escalations, maximum concurrent children, maximum tool calls, maximum model
 tokens and spend, and a deadline. Each invocation has maximum turns and tokens.
 Defaults per origin live in `runtime_config` as operational tuning; they bound
-work, not authority (owner decision 5).
+work, not authority.
 
 Admission reserves the budget. `goal.delegate` and every call decrement it in
 the D7 transaction, so concurrent children cannot overspend. The runner meters
@@ -984,12 +963,11 @@ The per-event approval is the owner's approval of the parked call or of the
 owner's edit, the owner's own submit on the owner surface, or one "Approve all"
 tap on a decision set that shows every item's exact call and recipients with
 per-item untick; an approved wait envelope never pre-approves a later call.
-The mode adds nothing to any ceiling. `calendar_respond` declares it
-(author-detail item 3), and so do
+The mode adds nothing to any ceiling. `calendar_respond` declares it, and so do
 capabilities whose effects must always be the owner's own act, such as
 confirming an owner checklist revision.
 
-**Calendar replan exception (bu-qlx055 q12 = B).** A goal may move, without a
+**Calendar replan exception.** A goal may move, without a
 park, only an owner-only block that Butlers created. The broker judges the call
 and the calendar domain judges the event. The broker offers the domain a
 conditional dispatch for a call that would otherwise park with standing rules
@@ -1010,8 +988,7 @@ the marker existed count as owner-created. `calendar_respond` keeps
 to the rest of the calendar: an event created in the new slot between the
 overlap check and the write is not caught, and the undo receipt is the remedy.
 
-**Gmail exposure rule (the owner's rule on `bu-kqme7f.5`, reaffirmed
-2026-10-20).** `gmail_modify_threads` changes labels in the owner's own
+**Gmail exposure rule.** `gmail_modify_threads` changes labels in the owner's own
 mailbox (archive, mark read, star, user labels) and is a `record` capability,
 so D4 would let an exposed goal run it. Injected mail must not archive, mark
 read or relabel other mail, so for this one capability the broker narrows
@@ -1104,7 +1081,7 @@ D18 outside-goal function. It has the distinct D20 profile and eligibility
 proof; version 1 supports Codex research only.
 Because D3 to D7 do not depend on model behavior, a fast or small model is a
 quality and cost decision, never a security one. Replay evaluation, not this
-RFC, sets the assignments (owner decision 4). Starting defaults:
+RFC, sets the assignments. Starting defaults:
 
 | Role | Default class | Why |
 |---|---|---|
@@ -1159,7 +1136,7 @@ through its model calls:
   They have no tools; any consequence comes from the deterministic code that
   reads their typed output, and their output entering a goal is third-party
   content except for the narrow authorship-preserving transform below.
-- **Dashboard fast answers** (later owner decision `bu-u5euwb.21`). A narrow
+- **Dashboard fast answers.** A narrow
   path that answers the owner's dashboard question from live data without a
   goal. Its model calls are model functions; what sets the kind apart is that
   deterministic code reads data between them and the result is an
@@ -1257,7 +1234,7 @@ budget accounting; it is not an additional outside-goal kind, a new admission
 path or a child and receives no invocation token, grant or MCP tools. Adding a
 kind to the outside-goal list requires an RFC amendment.
 `define-dashboard-fast-answer-runtime` is re-scoped to the dashboard
-fast-answer kind above (`bu-u5euwb.28`) before approval. Any other pending
+fast-answer kind above before approval. Any other pending
 OpenSpec change that adds a model path must still be re-scoped as goals or as a
 named outside-goal kind here before approval. D20 supplies no exception for
 those paths.
@@ -1266,7 +1243,7 @@ those paths.
 
 The dashboard stops presenting butlers as separate agents and presents
 Butlers as one assistant whose domains are specialized regions of a single
-mind (owner decision 11). The direction:
+mind. The direction:
 
 - **Goals are the unit of activity.** The owner sees goals, not sessions: what
   started each goal, its origin and exposure, the lead and its children, the
@@ -1277,7 +1254,7 @@ mind (owner decision 11). The direction:
 - **Regions replace butler units.** The Butlers page and butler detail pages
   become region pages. A region page shows its data, standing obligations and
   schedules, capabilities and their effect classes, domain guidance, and the
-  recent goals that used it. It no longer shows a domain's own sessions,
+  recent goals that used it. It does not show a domain's own sessions,
   routing log or trigger controls as if it were a separate agent. Service
   health stays visible on the system and settings surfaces as infrastructure,
   not as a separate agent.
@@ -1303,11 +1280,7 @@ no-resume rule makes a goal-level concern.
 
 ### D20. Brokered web research
 
-**Adopted amendment (2026-10-20):** the owner adopted the D20 text at PR #4540
-head `bd206499` with P1 = A (cached for exposed callers) and P2 = A
-(third-party goals never research), recorded on `bu-cs33zx` at 14:31Z.
-The owner pre-authorized merge enqueue on 2026-11-08 (`bu-6qaju2.1`). No
-runtime or credential use is authorized by this amendment.
+D20 authorizes no runtime or credential use.
 
 **Research host.** Research runs on a separate container (Compose) or pod
 (Kubernetes), apart from the session host, `butlers-up` and `butlers-control`,
@@ -1361,9 +1334,10 @@ runner; it contacts no domain handler and mints no domain assertion for the
 research call. Domain assertions and approval gates for any later effect stay
 unchanged.
 
-**Mode follows exposure (P1, adopted A, 2026-10-20).** An unexposed caller runs live.
+**Mode follows exposure (P1).** An unexposed caller runs live.
 An exposed caller runs cached against the provider's existing index, with no
-live page fetch. The broker derives the mode from the caller's server-held
+live page fetch, unless the owner approves one live search (below). The broker
+derives the mode from the caller's server-held
 exposure at call time; no argument, question text or model output can select
 or widen it. A tuple that cannot enforce cached mode is refused, with no live
 fallback. This closes the live-fetch path in which injected text makes a
@@ -1373,7 +1347,7 @@ promise that no information leaves Butlers. Like owner `notify` with inert
 links, this preserves useful follow-up work while removing an active-fetch
 channel.
 
-**Origin ceilings (P2, adopted A, 2026-10-20).** Owner goals hold `web_research` in their
+**Origin ceilings (P2).** Owner goals hold `web_research` in their
 ceiling. Obligations hold it only when their declared capability set names it;
 the default obligation set does not include it. Third-party goals never hold
 it, despite its `read` class. Staffer goals hold it only when their
@@ -1418,9 +1392,8 @@ server, live and cached modes honored as selected, bounded usage and the
 required event-derived audit evidence. Version 1 supports Codex only. A name,
 installed binary, generic model verification or an asserted tool list is not
 this proof. Unsupported or unproven tuples refuse launch. No model,
-credential, spend cap or deployment is selected by this amendment; the
-separate owner decision `bu-6qaju2.2` is closed (2026-10-15), answer B:
-reuse the existing Codex ChatGPT-subscription login. Closure does not provision
+credential, spend cap or deployment is selected by D20. Research reuses the
+existing Codex ChatGPT-subscription login; this does not provision
 a credential or satisfy the existing live-research proof and deployment gates.
 
 **Known limits and non-goals.** In live mode the question can reach any site
@@ -1428,39 +1401,25 @@ the provider opens. The provider sees questions in both modes under the
 partial trust already granted in `security.md`; search results may contain
 injections, mistakes or stale information. Cached mode may miss newly
 published pages. Browser automation, computer use, logged-in browsing, form
-submission, web writes and purchases are excluded. This amendment enables no
+submission, web writes and purchases are excluded. D20 enables no
 runtime fetch tool or direct public-internet egress from a Butlers research
 container, and grants no new egress to any other Butlers container. Leads and
 children keep their D3 restrictions.
 
 **Release and owner gate.** Build and prove research dark behind the
 program's default-off switch. No ingress, schedule or live dashboard is wired
-by this amendment. The switch release `bu-enbrs2` remains blocked on the broker
-capability `bu-6qaju2.4` and the existing cutover evidence. P1 adopts cached
-under exposure and live otherwise; P2 adopts excluding third-party goals
-(owner adoption 2026-10-20, `bu-cs33zx`). The owner pre-authorized merge
-enqueue on 2026-11-08 (`bu-6qaju2.1`). Adoption does not launch research or
-release the switch.
+by D20. The switch release (M6) remains blocked on the broker
+capability and the existing cutover evidence. P1 adopts cached
+under exposure and live otherwise; P2 adopts excluding third-party goals.
+Adoption does not launch research or release the switch.
 
-#### D20 Amendment 1: live citation links, live pinned probes, one approved live search
+Live research stays dark until the research host and broker pass their named
+gates. D20 adds no credential, key or spend and selects no model. Neither a
+pre-switch search mode nor typed-slot templates can override (c) below.
 
-**Status: adopted (2026-11-22).** The owner said yes to drafting exactly these
-three refinements on `bu-cs33zx` (2026-10-20, 14:31Z, choice A). On 2026-11-22
-(13:17Z, questionnaire items `d20-live-link-sanitising` = C,
-`d20-live-search-trigger` = A and `d20-exact-text-read` = B) the owner chose the
-link and trigger rules below and waived the exact-text read and the separate
-queue approval for this amendment only. It is adopted through independent
-conformance review against those answers (owner rule, 2026-10-21). Everything above in D20 stays
-as adopted; this amendment changes only what (a), (b) and (c) say. It adds no
-credential, key or spend, selects no model, and does not release live research,
-which stays dark until the research host (`bu-6qaju2.3`) and broker
-(`bu-6qaju2.4`) pass their named gates. It does not decide `bu-ilqhh0` (pre-switch
-search mode) or `bu-ob3bbc` question 2 (typed-slot templates), and neither can
-override (c).
-
-**(a) Live links for broker-recorded citations.** Today every URL sent to the
-owner is inert (D4, D6, REQ-capability-authorization-006). This amendment lets
-one class of URL be live: a citation URL the broker itself recorded in the goal
+**(a) Live links for broker-recorded citations.** Every URL sent to the
+owner is inert (D4, D6, REQ-capability-authorization-006), except one class of
+URL that may be live: a citation URL the broker itself recorded in the goal
 ledger for a research call.
 
 - When the broker records a research result, it issues a *citation handle* for
@@ -1471,7 +1430,7 @@ ledger for a research call.
   ledger entry whose URL matches exactly. The model supplies the handle, not
   the URL.
 - Every citation link, cached or live, carries the full recorded URL, with no
-  query-string or fragment trimming (owner decision 2026-11-22, option C). Each
+  query-string or fragment trimming. Each
   live link shows its destination host beside it.
 - A URL the model wrote, a URL that differs in any way from the recorded one
   (scheme, host, path, query, fragment or a redirect target), an opened URL that
@@ -1508,7 +1467,7 @@ invocation.
   recorded, with no fallback.
 
 **(c) One approved live search from an exposed goal.** An exposed caller still
-runs cached by default (P1 stays as adopted). The owner may instead approve one
+runs cached by default (P1). The owner may instead approve one
 live search per event.
 
 - An exposed caller may pass a bounded `request_live` flag with its question.
@@ -1534,15 +1493,13 @@ live search per event.
 
 **What does not change.** No wildcard or standing research grant exists. The
 approval is not a standing-rule exemption and does not count toward
-standing-rule promotion. D20's research host, egress rules, eligibility proof,
-budget and lifecycle, and its exclusion of third-party goals are unchanged.
+standing-rule promotion.
 
-**Where it lands.** The requirement is `REQ-capability-authorization-025` in the
-change `openspec/changes/amend-d20-live-research-refinements`, and
-`about/heart-and-soul/security.md` gains a matching paragraph after its Web
+**Where it lands.** The requirement is `REQ-capability-authorization-025`, and
+`about/heart-and-soul/security.md` carries a matching paragraph after its Web
 research paragraph.
 
-**Release.** Adoption of this text authorizes no implementation or operational
+**Release.** This text authorizes no implementation or operational
 step. Live behavior stays behind the research dark-build gates and the default-off
 switch.
 
@@ -1600,7 +1557,7 @@ invocation lineage.
 | 0020 Calendar overlay read exception | Remains. |
 | 0021 Decision loop and approvals | Remains, amended: approvals carry goal lineage, exposed approvals do not count toward promotion, owner-decision tools are never grantable, and no standing rule targets or approves an `always_per_event` capability (D4, D6, D13). |
 | 0022 Cross-process event transport | Remains; events from effects carry goal lineage for caused admissions. |
-| 0023 Approval delivery intent recovery | Remains as the transport queue (claims, leases, attempts); its delivery identity and callback tokens map to S6 subjects, presentations and `od1` tokens through `public.owner_delivery_source_map` (bu-dhloi1.13; `docs/api_and_protocols/owner-delivery.md`). |
+| 0023 Approval delivery intent recovery | Remains as the transport queue (claims, leases, attempts); its delivery identity and callback tokens map to S6 subjects, presentations and `od1` tokens through `public.owner_delivery_source_map` (`docs/api_and_protocols/owner-delivery.md`). |
 | 0024 Messenger correspondence ledger (proposed) | Independent. |
 | 0025 Beads projection exporter (draft) | Independent. |
 | 0026 Commitment lifecycle (draft) | Commitments that need reasoning become obligations (D5). |
@@ -1697,7 +1654,7 @@ release runs no destructive migration.
 ### After the switch: rewrite the RFC corpus
 
 Once the switch has shipped, the RFC corpus in `about/legends-and-lore/` is
-rewritten and reorganized around the goal architecture (owner decision 10).
+rewritten and reorganized around the goal architecture.
 The supersession headers and the disposition table above are interim markers,
 not the end state. The rewrite folds each superseded-in-part RFC's surviving
 contract into a successor, moves the replaced text to the decision history,
@@ -1719,65 +1676,56 @@ built.
 
 ## Owner decisions
 
-| # | Decision | Recommendation | Owner answer (2026-10-14) |
-|---|---|---|---|
-| 1 | Host of the control plane | Switchboard, moved into its own process and container (D1). | Switchboard, own process. |
-| 2 | Release scope | The cutover is a v1 milestone; v1's classifier criterion becomes replay and adversarial-suite criteria. | Yes, v1 ships on goals. |
-| 3 | Exposure strictness | As D4 and D6, including the narrowed exemptions: owner `notify` with inert links, and standing rules only to the owner or template-pinned (D13). Stricter gating costs more approval taps; looser gating lets an injected session message a pinned third party. | Narrow exemptions. |
-| 4 | Default model tiers | As D16; replay evaluation sets the final assignments. | Not asked; deferred to replay evaluation. |
-| 5 | Default budgets | Per origin, set from replay evaluation before the switch. | Not asked; deferred to replay evaluation. |
-| 6 | `GOAL_BROKER_SIGNING_KEY` | Approve as the second named process-bound deployment control key (D7). | Approved. |
-| 7 | Third-party park-only effects | Allow: inbound mail can prepare a reply or booking for one-tap approval; it can never execute one. | Approved; narrowed to `communicate` by decision 8. |
-| 8 | `transact` capabilities | Owner amendment at signoff. | Disabled for every goal, including park-only: "`transact` should not be enabled, I don't trust the systems that far yet." |
-| 9 | Communication with non-owners | Owner amendment at signoff. | Keep the existing rule: "all communication with all entities that are NOT myself (owner) require approval." Per-event approval or an owner-created standing rule, for every goal (D4). |
-| 10 | RFC corpus after cutover | Owner amendment at signoff. | Rewrite and reorganize the RFCs after the rearchitecture (Hard cutover, After the switch). |
-| 11 | Dashboard | Owner amendment at signoff. | Redesign the owner surface: "specialized butlers are going to be more akin to specialized regions of the same brain" (D19). |
-| 12 | Brokered web research | D20: a separate research host, cached under exposure, no third-party goals; P1 = A and P2 = A adopted. | Direction approved 2026-10-15: "Internet search access is pretty important for butlers functionality; feels like we need something like a sandboxed container (without creds exposed) which serves codex instances that have internet search tools?" D20 at PR #4540 head bd206499 adopted 2026-10-20 at 14:31Z (`bu-cs33zx`); the owner pre-authorized merge enqueue on 2026-11-08 (`bu-6qaju2.1`). Amendment 1 (live citation links, live pinned probes, one approved live search) adopted 2026-11-22 (`bu-6qaju2.6`; see the decisions table). |
+These twelve owner decisions bind this RFC and are cited by number. Each is
+stated as a rule in the section named in the last column.
 
-### Author-detail confirmation
-
-Owner `tze` answered all five items in `bu-4m4e42` in the 2026-10-14/15
-Claude Code walkthrough. The native record preserves these structured
-question answers verbatim, with no owner edits; timestamps below are UTC.
-
-| Item | Recorded at | Verbatim owner answer | Confirmed boundary and destination |
-|---|---|---|---|
-| 1. Recipient rules | 2026-10-14T16:40:43Z | A. As written + one-click (Recommended) | Standing rules apply to owner and scheduled goals that have not read outside content; exposed goals use only owner-addressed or fully template-pinned rules; third-party-started goals only park, and no standing rule may approve a park-only effect. A dashboard submit click is the recorded owner approval and does not count toward promotion; drafts from exposed or third-party goals reach the owner only as parked effects with lineage. Amendment: `bu-m1u7zy.1`; implementation destinations: `bu-cadcr1`, `bu-2c1g7v`, `bu-fg499t`, `bu-k2z6iw`. |
-| 2. D19 dashboard brief | 2026-10-14T16:43:00Z | B. Five bullets + operator view (Recommended) | The five D19 bullets plus a read-only operator view per region (state, config, service-side failures, health; no call console); Direction 5 reversed; Direction 4's per-butler tab layout dropped, its operator-versus-resident split kept. Destination: the `bu-k2z6iw` dashboard brief. |
-| 3. Calendar invitation answers | 2026-10-14T16:33:34Z | A. Keep, approval each time (Recommended) | `calendar_respond` stays `communicate`, approval-gated on every call and outside standing rules, as today; the archive keeps `REQ-module-calendar-029`. No amendment to the written calendar delta. |
-| 4. Remaining author detail | 2026-10-14T16:43:37Z | A. Confirm all (Recommended) | The listed detail as written in RFC 0038 and its deltas. `bu-m1u7zy.1` removes the pending-confirmation status sentence. |
-| 5. RFC organization after the switch | 2026-10-14T16:36:52Z | A. By subsystem, no gate (Recommended) | The post-switch RFC rewrite is organized by subsystem (control plane, capability services, owner surface, connectors, data) and merges through the normal agent-reviewed route with no further owner gate. Destination: `bu-bda935`. |
-
-Item 1 authorizes exactly the recipient rules in D4, D5, D7 and D13 and
-`REQ-capability-authorization-007` and `REQ-capability-authorization-016`,
-with the park-only alignment and two dashboard additions recorded above.
-The submit-click path follows today's recorded owner approval for the exact
-`calendar_respond` command (`src/butlers/api/routers/calendar_workspace.py`,
-`_respond_through_approval`); this amendment specifies that behavior and adds
-no runtime implementation. It approves no message, creates or changes no
-standing rule, enables no `transact` capability, grants no extension beyond
-item 1, and authorizes no production change. Every answer excludes enabling
-`transact` and production changes. This confirmation does not release the
-hard-cutover gates or alter the private-custody boundary.
-
-### Later owner decisions
-
-| Recorded | Decision | Effect on this RFC |
+| # | Decision | Where |
 |---|---|---|
-| 2026-10-20T14:46Z, `bu-p5umi2.4` = A | Commits Butlers to an "always per-event" approval mode that no standing rule can satisfy, matching `bu-qlx055` = A (decision sets, wait envelopes) and `bu-o3638f` = A (standing-rule slots and categories). | D4 `approval_policy` gains the `always_per_event` mode and D13 applies it. Text conforming to the decision is adopted through independent conformance review (owner rule, 2026-10-21). |
-| 2026-10-20T14:33Z, `bu-qlx055` q12 = B | A replan goal moves directly only owner-only blocks Butlers created, with an undo receipt; anything with attendees, or anything the owner created, parks for approval. | D13 gains the calendar replan exception: a conditional dispatch the calendar domain checks against provider state at execution, declining to a park. `calendar_respond` keeps `always_per_event`. Adopted through the same conformance review. |
-| 2026-10-20T14:32Z, owner's Gmail rule on `bu-kqme7f.5` (recorded 2026-10-15; reaffirmed unchanged in the `bu-o3638f` walkthrough) | Under exposed or third-party lineage, `gmail_modify_threads` touches only the triggering thread; removing `INBOX` or `UNREAD` parks for approval; any other target parks for per-event approval; at most five modify calls per goal. | D5 records the admitting Gmail thread on the goal; D7 step 3 and D13 gain the Gmail exposure rule, an argument-conditional per-event park; D10 gains its per-goal call cap. Built by `bu-kqme7f.10`; adopted through the same conformance review. |
-| 2026-10-20T14:46Z, `bu-p5umi2.4` = A (OQ1) | A grant's resource scope binds to the owner's exact selection through a control-plane selection record written only from the owner dashboard, not a General-owned record. | D4 `resource_params` may be selection-bound and D7 adds owner selection records. Adopted through the same conformance review. |
-| 2026-10-24T14:30Z, `bu-u5euwb.21` = C | Names dashboard fast answers as a D18 kind, instead of withdrawing `define-dashboard-fast-answer-runtime` or rewriting it as a goal. Adopted D18 reopens for this one kind only; owner latency work on the goal path (`bu-dhloi1.12`) continues unchanged. | D18 gains the dashboard fast-answer kind as the single exception to its owner-composition rule, and the change is re-scoped to it (`bu-u5euwb.28`). Amendment text: `bu-u5euwb.27`, adopted through the same conformance review. |
-| 2026-10-24T14:30Z, `bu-u5euwb.22` = A | A goal invocation's environment may also hold adapter-owned, non-secret pointers to files staged inside its own sandbox; secrets stay limited to the staged model credential (beside the MCP config D3 already admits). | D3 admits adapter-owned file pointers and `REQ-core-spawner-010` follows. Text only: each adapter still proves D3 eligibility per runtime and model tuple, and runtime activation stays a separate authorization. |
-| 2026-11-04, owner (RFC 0039 OD2 to OD4, OD8) | Accepts the doctrine change for a public read surface: one deterministic MCP server for the owner's outside AI clients over a replicated projection, with `propose_fact` applied only after the owner's approval and no LLM on the request path. | D5 states the surface admits no goal; D6 stamps applied proposals `third_party` with `external_mcp` fact provenance; D7 places the surface outside the broker and lets non-goal domain jobs park; D13 keeps standing rules off the importer's actions. No new decision number and no new goal origin. Adds `REQ-capability-authorization-022` and `-023`, adopted through the same conformance review. |
-| 2026-11-22T13:17Z, `bu-6qaju2.6` (`d20-live-link-sanitising` = C, `d20-live-search-trigger` = A, `d20-exact-text-read` = B) | Every citation link keeps its full recorded address, cached or live, with its destination host shown beside each live link. An exposed goal may mark a search "ask the owner for live"; the owner approves each one, single-use and pinned to the exact question, and a declined, expired or Stopped request runs nothing with no cached fallback. The owner waived the exact-text read and the separate queue approval for this amendment only. | D20 Amendment 1 is adopted through independent conformance review. Adds `REQ-capability-authorization-025`; probes share the D20 caps with no new spend; approval expiry is the existing 48-hour goal-approval lifetime; citation handles go inert after Stop. |
-| 2026-11-29, owner in the live coordinator session (`bu-5ii4gj.8.1`) | Asked "can an RSVP to the goal's own invite wake or settle the goal?" and answered yes (wake+settle): a closed-enum RSVP on the goal's own invite may wake the goal (exposed) and settle it deterministically on accept. | S4 gains the `attendee_response` leaf and the settle marker; the echo is a trusted third-party-valued source, closed-enum only, exposed on wake. Conforming text under the recorded decision (owner rule, 2026-10-21); nothing is live before `bu-dhloi1.305` PR5. |
-| 2026-12-07T15:19Z, owner (`bu-m1u7zy.22-replay-lineage` = A) | Domains execute owner-decided, still-pending-execution, non-goal pending actions in-process under a new `approved_replay` lineage built from the locked approval row (`approval_ref`, action id, stored-args digest), with fixed non-owner origin `approved_replay` (writes land as `third_party`; owner-class reports refused), refusing rule-approved rows including on Retry, and recording exposure, origin and taint anchor on every non-goal park (unrecorded rows replay as exposed). | D7 adds the `approved_replay` in-process replay lineage rule while keeping domain keyrings verify-only and goal-effect replay broker-only. |
+| 1 | The control plane is Switchboard, moved into its own process and container. | D1 |
+| 2 | The cutover is a v1 milestone: v1 ships on goals, and v1's classifier criterion becomes replay and adversarial-suite criteria. | Cutover gate |
+| 3 | Exposure strictness is narrow. The exemptions are owner `notify` with inert links, and standing rules only to the owner or template-pinned. Stricter gating costs more approval taps; looser gating lets an injected session message a pinned third party. | D4, D6, D13 |
+| 4 | Default model tiers are as D16; replay evaluation sets the final assignments. | D16 |
+| 5 | Default budgets are set per origin from replay evaluation before the switch. | D10 |
+| 6 | `GOAL_BROKER_SIGNING_KEY` is the second named process-bound deployment control key. | D7 |
+| 7 | Third-party goals may hold park-only `communicate` effects: inbound mail can prepare a reply or booking for one-tap approval and can never execute one. | D5 |
+| 8 | `transact` is disabled for every goal, including park-only. | D4 |
+| 9 | Communication with anyone other than the owner needs per-event owner approval or an owner-created standing rule, for every goal. | D4 |
+| 10 | The RFC corpus is rewritten and reorganized after the rearchitecture. | Hard cutover, After the switch |
+| 11 | The owner surface is redesigned so that specialized butlers are specialized regions of the same brain. | D19 |
+| 12 | Web research is brokered under D20: a separate research host, cached under exposure, no third-party goals. | D20 |
+
+### Confirmed detail
+
+- **Recipient rules.** Standing rules apply to owner and scheduled goals that
+  have not read outside content; exposed goals use only owner-addressed or
+  fully template-pinned rules; third-party-started goals only park, and no
+  standing rule may approve a park-only effect. A dashboard submit click is the
+  recorded owner approval and does not count toward promotion; drafts from
+  exposed or third-party goals reach the owner only as parked effects with
+  lineage. These are exactly the recipient rules in D4, D5, D7 and D13 and
+  `REQ-capability-authorization-007` and `REQ-capability-authorization-016`.
+  The submit-click path follows the recorded owner approval for the exact
+  `calendar_respond` command (`src/butlers/api/routers/calendar_workspace.py`,
+  `_respond_through_approval`) and adds no runtime implementation. It approves
+  no message, creates or changes no standing rule, enables no `transact`
+  capability, grants no extension beyond these rules, and authorizes no
+  production change.
+- **D19 dashboard brief.** The five D19 bullets plus a read-only operator view
+  per region (state, config, service-side failures, health; no call console).
+  Direction 5 is reversed; Direction 4's per-butler tab layout is dropped and
+  its operator-versus-resident split kept.
+- **RFC organization after the switch.** The post-switch RFC rewrite is
+  organized by subsystem (control plane, capability services, owner surface,
+  connectors, data) and merges through the normal agent-reviewed route with no
+  further owner gate.
+
+Every answer excludes enabling `transact` and production changes. These
+confirmations do not release the hard-cutover gates or alter the private-custody
+boundary.
 
 ## Proposed shared switch and M7 interfaces (2026-10-24)
 
-**Exact-text review carrier: bu-dhloi1.19; adoption pending.** This section and
+**Adoption pending.** This section and
 its explicitly identified D6/D11 successor wording are the concrete amendment
 for the recorded two-cutover answer, not an assertion of implementation or
 activation. The current accepted contract applies until the required
@@ -2235,15 +2183,15 @@ scheduler/notification/preamble reader changes just because the tables exist.
 
 The first-switch predicate is a tagged AST with leaves `decision(subject_id,
 outcome)`, `owner_input(goal_id,binding_ref)`, `effect_settled(effect_id,
-status_set)`, `at(instant,zone)` and `transition(kind,subject,from,to)`.
+status_set)`, `at(instant,zone)`, `transition(kind,subject,from,to)` and
+`attendee_response(effect_id,attendee_index,response_in)`.
 `all`/`any` combine at most16 leaves to depth2; no text expressions, code,
 arbitrary SQL, implicit subscribers or model evaluation. Unknown tags, fields,
 state values, undeclared sources, excessive depth/size (8KiB canonical JSON)
 or a grant/source mismatch refuse before registration. Referenced decision,
 inbox and effect identities must belong to the bound goal/subject.
 
-Amendment (2026-11-29 owner decision, `bu-5ii4gj.8.1`): the language gains the
-leaf `attendee_response(effect_id,attendee_index,response_in)`. Its source is
+The `attendee_response` leaf's source is
 the trusted echo of the explicit RSVP of an attendee of the goal's own calendar
 invite, a third-party-valued source admitted only as a closed enum
 (`accepted`, `declined`, `tentative`, `cancelled`); `cancelled` is always in its
@@ -2492,7 +2440,7 @@ retain their RFC 0039 public-read-surface meanings.
 | `goal-orchestration` 005 finite work | D10 |
 | `goal-orchestration` 006 honest outcomes | D11, D12, D14 |
 | `goal-orchestration` 007 domain care | D2, D5 |
-| `goal-orchestration` 008 single admission path | D1, D2, D18, Hard cutover, later owner decision `bu-u5euwb.21` |
+| `goal-orchestration` 008 single admission path | D1, D2, D18 (dashboard fast answers), Hard cutover |
 | `capability-authorization` 001 sandbox | D1, D3, D20 |
 | `capability-authorization` 002 catalog metadata | D4 |
 | `capability-authorization` 003 origin ceilings | D5, D20 |
@@ -2509,8 +2457,8 @@ retain their RFC 0039 public-read-surface meanings.
 | `capability-authorization` 014 owner decisions unreachable | D4 |
 | `capability-authorization` 015 `transact` disabled | D4, D5, D9, owner decision 8 |
 | `capability-authorization` 016 non-owner communication needs owner approval | D4, D6, D7, D13, owner decision 9 |
-| `capability-authorization` 017 always-per-event approval mode; `module-approvals` 003 and 005; `autonomy-tracker` 001 | D4, D5, D13, later owner decision `bu-p5umi2.4` |
-| `capability-authorization` 018 owner selection records bind selection-bound resource scopes | D4, D5, D7, D9, later owner decision `bu-p5umi2.4` (OQ1) |
-| `capability-authorization` 022 public read surface outside the goal runtime | D5, D7, later owner decision 2026-11-04 (RFC 0039) |
-| `capability-authorization` 023 outside proposals park per event and keep third-party authority | D6, D7, D13, later owner decision 2026-11-04 (RFC 0039) |
+| `capability-authorization` 017 always-per-event approval mode; `module-approvals` 003 and 005; `autonomy-tracker` 001 | D4, D5, D13 |
+| `capability-authorization` 018 owner selection records bind selection-bound resource scopes | D4, D5, D7, D9 |
+| `capability-authorization` 022 public read surface outside the goal runtime | D5, D7, RFC 0039 |
+| `capability-authorization` 023 outside proposals park per event and keep third-party authority | D6, D7, D13, RFC 0039 |
 | `capability-authorization` 024 brokered web research | D20; D3 to D7, D9, D10, D16, D17, D19 |
