@@ -2700,6 +2700,35 @@ TOOL_PRESENTATION_INVENTORY = (
     *_declare(
         "calendar",
         "core",
+        "calendar_undo_owner_edit",
+        effect_class="record",
+        output_trust="untrusted",
+        output_sensitivity="sensitive",
+        resource_params=(),
+        alias_resolvers={},
+        selection_bound={},
+        safety_args=(),
+        idempotency="none",
+        owner_authority=False,
+        read_stores=(
+            "calendar_action_log",
+            "calendar_event_instances",
+            "calendar_events",
+            "calendar_sources",
+            "pending_actions",
+        ),
+        write_stores=(
+            "calendar_action_log",
+            "calendar_event_instances",
+            "calendar_events",
+            "pending_actions",
+        ),
+        recipient_params=RecipientParameters(),
+        categories=ALL_CATEGORIES,
+    ),
+    *_declare(
+        "calendar",
+        "core",
         "calendar_force_sync",
         effect_class="administer",
         output_trust="untrusted",
@@ -11225,6 +11254,7 @@ STORE_WRITERS = MappingProxyType(
         "external:calendar": StoreWriters(
             record_capabilities=(
                 "calendar_apply_plan",
+                "calendar_undo_owner_edit",
                 "calendar_undo_plan",
                 "calendar_propose_event",
             ),
@@ -11457,6 +11487,7 @@ STORE_WRITERS = MappingProxyType(
         "calendar_action_log": StoreWriters(
             record_capabilities=(
                 "calendar_apply_plan",
+                "calendar_undo_owner_edit",
                 "calendar_undo_plan",
             ),
             native_writers=(
@@ -11485,7 +11516,7 @@ STORE_WRITERS = MappingProxyType(
             unknown_writers=True,
         ),
         "calendar_event_instances": StoreWriters(
-            record_capabilities=(),
+            record_capabilities=("calendar_undo_owner_edit",),
             native_writers=(
                 "butlers.modules.calendar.reminders.RemindersMixin._delete_native_reminder_event",
                 "butlers.modules.calendar.reminders.RemindersMixin._dismiss_reminder",
@@ -11533,7 +11564,7 @@ STORE_WRITERS = MappingProxyType(
             unknown_writers=True,
         ),
         "calendar_events": StoreWriters(
-            record_capabilities=(),
+            record_capabilities=("calendar_undo_owner_edit",),
             native_writers=(
                 "butlers.modules.calendar.reminders.RemindersMixin._delete_native_reminder_event",
                 "butlers.modules.calendar.reminders.RemindersMixin._dismiss_reminder",
@@ -12151,6 +12182,7 @@ STORE_WRITERS = MappingProxyType(
         "pending_actions": StoreWriters(
             record_capabilities=(
                 "calendar_apply_plan",
+                "calendar_undo_owner_edit",
                 "calendar_undo_plan",
                 "record_booking",
                 "update_itinerary",

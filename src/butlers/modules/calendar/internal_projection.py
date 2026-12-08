@@ -382,6 +382,8 @@ class InternalProjectionMixin:
         verdict = await owner_edit.sole_writer_of(pool, provider, cal_id, now)
         if not verdict.sole_writer:
             return False
+        if not await pool.fetchval("SELECT to_regclass('pending_actions') IS NOT NULL"):
+            return False  # no approvals queue to hold the undo card: revert instead
         title = str(record.get("title") or "Reminder")
         deleted = "deleted" in divergence["reasons"]
         pre_state = {
@@ -432,8 +434,10 @@ class InternalProjectionMixin:
                 else:
                     # What Google shows is now what the row says: the next due push compares
                     # against this, not against the view from before the owner's move.
+                    # The stored fingerprint described the terms before the owner's move; dropping
+                    # it makes the next pass a due push, read first against the view below.
                     await conn.execute(
-                        "UPDATE calendar_events SET metadata = jsonb_set(metadata, "
+                        "UPDATE calendar_events SET metadata = jsonb_set(metadata - $4::text, "
                         "ARRAY[$1]::text[], to_jsonb($2::text), true) WHERE id = $3",
                         _REMINDER_VIEW_KEY,
                         mirror_drift.view_snapshot(
@@ -442,8 +446,12 @@ class InternalProjectionMixin:
                             datetime.fromisoformat(seen["end"]),
                         ),
                         reminder_id,
+                        _REMINDER_FINGERPRINT_KEY,
                     )
                 await owner_edit.mark_applied(conn, receipt)
+                await owner_edit.park_undo_card(
+                    conn, butler_name=self._mirror_origin_butler(), receipt_id=receipt
+                )
 
             await update_reminder(
                 reminder_id=reminder_id,

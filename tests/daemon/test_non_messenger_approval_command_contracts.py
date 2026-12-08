@@ -532,6 +532,7 @@ def test_non_messenger_direct_park_sites_stay_declared() -> None:
     declared_sources = {command.producer_source for command in EXECUTABLE_DIRECT_COMMANDS}
     expected_inventory = {
         "calendar_update_event",  # the replan undo card (REPLAN_UNDO_COMMAND)
+        "calendar_undo_owner_edit",  # the adopted-edit undo card (UNDO_OWNER_EDIT_COMMAND)
         "connector_disconnect",
         "connector_rotate_token",
         "identity_ignore_unknown_sender",  # unknown-sender Ignore card (bu-p7glz9)

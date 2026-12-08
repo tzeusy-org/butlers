@@ -1032,7 +1032,7 @@ async def _drag(pool, provider, hours: int = 4):
     return mod, reminder_id, event_id, starts_at, moved
 
 
-async def test_the_owners_drag_on_a_sole_writer_calendar_is_adopted(db_pool, monkeypatch):
+async def test_the_owners_drag_on_a_sole_writer_calendar_is_adopted(approvals_pool, monkeypatch):
     """REQ-module-calendar-065: a sole-writer owner's drag is adopted with a receipt."""
     from butlers.modules.calendar import mirror_drift
 
@@ -1043,22 +1043,22 @@ async def test_the_owners_drag_on_a_sole_writer_calendar_is_adopted(db_pool, mon
         return "accepted"
 
     monkeypatch.setattr(mirror_drift, "announce", _broker)
-    await _butlers_source(db_pool)
+    await _butlers_source(approvals_pool)
     provider = _ReminderProviderDouble()
-    mod, reminder_id, event_id, starts_at, moved = await _drag(db_pool, provider)
+    mod, reminder_id, event_id, starts_at, moved = await _drag(approvals_pool, provider)
     updates_before = len(provider.update_calls)
 
     _forget_checks()
     await mod._push_internal_events_to_provider()
 
-    row = await db_pool.fetchrow(
+    row = await approvals_pool.fetchrow(
         "SELECT starts_at, ends_at FROM calendar_events WHERE id = $1", reminder_id
     )
     assert row["starts_at"] == moved and row["ends_at"] == moved + timedelta(minutes=30)
     assert len(provider.update_calls) == updates_before, "nothing reverted the owner's drag"
     assert provider.events[event_id].start_at == moved
-    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
-    receipt = await db_pool.fetchrow(
+    assert await _kinds(approvals_pool) == [("owner_edit_adopted", "applied")]
+    receipt = await approvals_pool.fetchrow(
         "SELECT action_payload FROM calendar_action_log WHERE action_type = 'owner_edit_adopted'"
     )
     payload = receipt["action_payload"]
@@ -1070,7 +1070,7 @@ async def test_the_owners_drag_on_a_sole_writer_calendar_is_adopted(db_pool, mon
     assert payload["post_state"]["start"] == moved.isoformat()
     assert len(payload["acl_snapshot_hash"]) == 64
     assert len(taken) == 1 and taken[0]["adopted"] is True
-    cached = await db_pool.fetchval(
+    cached = await approvals_pool.fetchval(
         "SELECT metadata -> 'acl_sole_writer' ->> 'sole_writer' FROM calendar_sources "
         "WHERE source_key = 'provider:google:butlers-calendar'"
     )
@@ -1079,44 +1079,46 @@ async def test_the_owners_drag_on_a_sole_writer_calendar_is_adopted(db_pool, mon
     # A replay adds nothing: the row already follows Google.
     _forget_checks()
     await mod._push_internal_events_to_provider()
-    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+    assert await _kinds(approvals_pool) == [("owner_edit_adopted", "applied")]
     assert len(taken) == 1
 
 
-async def test_a_second_writer_means_the_drag_is_reverted_with_a_receipt(db_pool):
-    await _butlers_source(db_pool)
+async def test_a_second_writer_means_the_drag_is_reverted_with_a_receipt(approvals_pool):
+    await _butlers_source(approvals_pool)
     provider = _ReminderProviderDouble()
     provider.acl = [*provider.acl, _WRITER]
-    mod, reminder_id, event_id, starts_at, _moved = await _drag(db_pool, provider)
+    mod, reminder_id, event_id, starts_at, _moved = await _drag(approvals_pool, provider)
 
     _forget_checks()
     await mod._push_internal_events_to_provider()
 
     assert provider.events[event_id].start_at == starts_at
     assert (
-        await db_pool.fetchval("SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id)
+        await approvals_pool.fetchval(
+            "SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id
+        )
         == starts_at
     )
-    assert await _kinds(db_pool) == [("mirror_revert", "applied")]
+    assert await _kinds(approvals_pool) == [("mirror_revert", "applied")]
 
 
 @pytest.mark.parametrize(
     "unknown",
     [CalendarRequestError(status_code=403, message="forbidden"), RuntimeError("network")],
 )
-async def test_an_unknown_acl_never_adopts(db_pool, unknown):
-    await _butlers_source(db_pool)
+async def test_an_unknown_acl_never_adopts(approvals_pool, unknown):
+    await _butlers_source(approvals_pool)
     provider = _ReminderProviderDouble()
     provider.acl = unknown
-    mod, _reminder_id, event_id, starts_at, _moved = await _drag(db_pool, provider)
+    mod, _reminder_id, event_id, starts_at, _moved = await _drag(approvals_pool, provider)
 
     _forget_checks()
     await mod._push_internal_events_to_provider()
 
     assert provider.events[event_id].start_at == starts_at
-    assert await _kinds(db_pool) == [("mirror_revert", "applied")]
+    assert await _kinds(approvals_pool) == [("mirror_revert", "applied")]
     assert (
-        await db_pool.fetchval(
+        await approvals_pool.fetchval(
             "SELECT metadata ? 'acl_sole_writer' FROM calendar_sources "
             "WHERE source_key = 'provider:google:butlers-calendar'"
         )
@@ -1124,10 +1126,10 @@ async def test_an_unknown_acl_never_adopts(db_pool, unknown):
     )
 
 
-async def test_the_acl_is_read_once_inside_its_hour_and_the_cache_is_persisted(db_pool):
-    await _butlers_source(db_pool)
+async def test_the_acl_is_read_once_inside_its_hour_and_the_cache_is_persisted(approvals_pool):
+    await _butlers_source(approvals_pool)
     provider = _ReminderProviderDouble()
-    mod, _reminder_id, event_id, _starts_at, moved = await _drag(db_pool, provider)
+    mod, _reminder_id, event_id, _starts_at, moved = await _drag(approvals_pool, provider)
     _forget_checks()
     await mod._push_internal_events_to_provider()
     assert provider.acl_reads == 1
@@ -1139,37 +1141,37 @@ async def test_the_acl_is_read_once_inside_its_hour_and_the_cache_is_persisted(d
     _forget_checks()
     await mod._push_internal_events_to_provider()
     assert provider.acl_reads == 1, "the cached read under an hour old is used"
-    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")] * 2
+    assert await _kinds(approvals_pool) == [("owner_edit_adopted", "applied")] * 2
 
 
-async def test_the_owners_delete_on_a_sole_writer_calendar_is_adopted(db_pool):
-    await _butlers_source(db_pool)
+async def test_the_owners_delete_on_a_sole_writer_calendar_is_adopted(approvals_pool):
+    await _butlers_source(approvals_pool)
     provider = _ReminderProviderDouble()
-    mod, reminder_id, event_id, _starts_at = await _mirrored_reminder(db_pool, provider)
+    mod, reminder_id, event_id, _starts_at = await _mirrored_reminder(approvals_pool, provider)
     provider.google_delete(event_id)
     updates_before = len(provider.update_calls)
 
     _forget_checks()
     await mod._push_internal_events_to_provider()
 
-    row = await db_pool.fetchrow(
+    row = await approvals_pool.fetchrow(
         "SELECT status, metadata ? 'provider_event_id' AS linked FROM calendar_events "
         "WHERE id = $1",
         reminder_id,
     )
     assert row["status"] == "cancelled" and row["linked"] is False
     assert len(provider.update_calls) == updates_before and provider.delete_calls == []
-    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+    assert await _kinds(approvals_pool) == [("owner_edit_adopted", "applied")]
 
     _forget_checks()
     await mod._push_internal_events_to_provider()
-    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+    assert await _kinds(approvals_pool) == [("owner_edit_adopted", "applied")]
 
 
-async def test_a_recurring_reminder_is_never_adopted(db_pool):
-    await _butlers_source(db_pool)
+async def test_a_recurring_reminder_is_never_adopted(approvals_pool):
+    await _butlers_source(approvals_pool)
     provider = _ReminderProviderDouble()
-    mod = _make_module(db_pool, butler_name="finance")
+    mod = _make_module(approvals_pool, butler_name="finance")
     mod._provider = provider
     mod._resolved_calendar_id = "butlers-calendar"
     starts_at = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
@@ -1185,7 +1187,7 @@ async def test_a_recurring_reminder_is_never_adopted(db_pool):
         entity_ids=[],
     )
     await mod._push_internal_events_to_provider()
-    event_id = await db_pool.fetchval(
+    event_id = await approvals_pool.fetchval(
         "SELECT metadata->>'provider_event_id' FROM calendar_events WHERE id = $1", reminder_id
     )
     moved = starts_at + timedelta(hours=3)
@@ -1197,14 +1199,14 @@ async def test_a_recurring_reminder_is_never_adopted(db_pool):
     await mod._push_internal_events_to_provider()
 
     assert provider.events[event_id].start_at == starts_at
-    assert await _kinds(db_pool) == [("mirror_revert", "applied")]
+    assert await _kinds(approvals_pool) == [("mirror_revert", "applied")]
     assert provider.acl_reads == 0, "a recurring item never even asks the ACL"
 
 
-async def test_a_pass_inside_the_throttle_window_leaves_the_owners_drag_alone(db_pool):
-    await _butlers_source(db_pool)
+async def test_a_pass_inside_the_throttle_window_leaves_the_owners_drag_alone(approvals_pool):
+    await _butlers_source(approvals_pool)
     provider = _ReminderProviderDouble()
-    mod, reminder_id, event_id, starts_at = await _mirrored_reminder(db_pool, provider)
+    mod, reminder_id, event_id, starts_at = await _mirrored_reminder(approvals_pool, provider)
     _forget_checks()
     await mod._push_internal_events_to_provider()  # a clean read opens the throttle window
     moved = starts_at + timedelta(hours=4)
@@ -1217,11 +1219,11 @@ async def test_a_pass_inside_the_throttle_window_leaves_the_owners_drag_alone(db
 
     assert len(provider.update_calls) == updates, "no PATCH went over the drag"
     assert provider.events[event_id].start_at == moved
-    assert await _kinds(db_pool) == [], "not read yet, so neither adopted nor reverted"
+    assert await _kinds(approvals_pool) == [], "not read yet, so neither adopted nor reverted"
 
 
 async def test_a_drag_and_a_butlers_change_in_one_pass_adopt_once_without_overwriting(
-    db_pool, monkeypatch
+    approvals_pool, monkeypatch
 ):
     from butlers.modules.calendar import mirror_drift
 
@@ -1229,9 +1231,9 @@ async def test_a_drag_and_a_butlers_change_in_one_pass_adopt_once_without_overwr
         return "accepted"
 
     monkeypatch.setattr(mirror_drift, "announce", _broker)
-    await _butlers_source(db_pool)
+    await _butlers_source(approvals_pool)
     provider = _ReminderProviderDouble()
-    mod, reminder_id, event_id, starts_at, moved = await _drag(db_pool, provider)
+    mod, reminder_id, event_id, starts_at, moved = await _drag(approvals_pool, provider)
     await mod._update_native_reminder_event(
         reminder_id=reminder_id,
         title="Renamed in Butlers",
@@ -1246,26 +1248,28 @@ async def test_a_drag_and_a_butlers_change_in_one_pass_adopt_once_without_overwr
     _forget_checks()
     await mod._push_internal_events_to_provider()
 
-    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+    assert await _kinds(approvals_pool) == [("owner_edit_adopted", "applied")]
     assert (
-        await db_pool.fetchval("SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id)
+        await approvals_pool.fetchval(
+            "SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id
+        )
         == moved
     )
     _forget_checks()
     await mod._push_internal_events_to_provider()  # the rename goes out; the drag stands
     assert provider.events[event_id].start_at == moved
     assert provider.events[event_id].title == "Renamed in Butlers"
-    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+    assert await _kinds(approvals_pool) == [("owner_edit_adopted", "applied")]
 
 
 async def test_a_crash_after_the_row_write_leaves_neither_half_and_the_next_pass_finishes(
-    db_pool, monkeypatch
+    approvals_pool, monkeypatch
 ):
     from butlers.modules.calendar import owner_edit
 
-    await _butlers_source(db_pool)
+    await _butlers_source(approvals_pool)
     provider = _ReminderProviderDouble()
-    mod, reminder_id, event_id, starts_at, moved = await _drag(db_pool, provider)
+    mod, reminder_id, event_id, starts_at, moved = await _drag(approvals_pool, provider)
     real = owner_edit.mark_applied
 
     async def _crash(pool, receipt_id):
@@ -1275,17 +1279,21 @@ async def test_a_crash_after_the_row_write_leaves_neither_half_and_the_next_pass
     _forget_checks()
     await mod._push_internal_events_to_provider()
     assert (
-        await db_pool.fetchval("SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id)
+        await approvals_pool.fetchval(
+            "SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id
+        )
         == starts_at
     ), "the row write rolled back with the receipt"
-    assert await _kinds(db_pool) == [("owner_edit_adopted", "pending")]
+    assert await _kinds(approvals_pool) == [("owner_edit_adopted", "pending")]
 
     monkeypatch.setattr(owner_edit, "mark_applied", real)
     _forget_checks()
     await mod._push_internal_events_to_provider()
-    assert await _kinds(db_pool) == [("owner_edit_adopted", "applied")]
+    assert await _kinds(approvals_pool) == [("owner_edit_adopted", "applied")]
     assert (
-        await db_pool.fetchval("SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id)
+        await approvals_pool.fetchval(
+            "SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id
+        )
         == moved
     )
 
@@ -1293,6 +1301,12 @@ async def test_a_crash_after_the_row_write_leaves_neither_half_and_the_next_pass
 async def test_a_reminder_move_is_caught_with_a_fingerprint_but_no_stored_view(
     db_pool, monkeypatch
 ):
+
+
+# G3b: the undo card of an adopted edit (REQ-module-calendar-065).
+
+
+async def _broker_ok(monkeypatch) -> None:
     from butlers.modules.calendar import mirror_drift
 
     async def _broker(pool, receipt_id, payload, origin, now):
@@ -1316,3 +1330,188 @@ async def test_a_reminder_move_is_caught_with_a_fingerprint_but_no_stored_view(
 
     assert provider.events[event_id].start_at == starts_at
     assert await _receipt_statuses(db_pool) == ["applied"]
+
+
+
+
+async def _adopted(approvals_pool, monkeypatch, *, delete: bool = False):
+    await _broker_ok(monkeypatch)
+    await _butlers_source(approvals_pool)
+    provider = _ReminderProviderDouble()
+    mod, reminder_id, event_id, starts_at, moved = await _drag(approvals_pool, provider)
+    if delete:
+        provider.google_delete(event_id)
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    receipt = await approvals_pool.fetchrow(
+        "SELECT id, action_result FROM calendar_action_log WHERE action_type = 'owner_edit_adopted'"
+    )
+    return provider, mod, reminder_id, event_id, starts_at, moved, receipt
+
+
+async def _approved_undo(mod, receipt_id):
+    import asyncio
+
+    from butlers.modules.approvals.execution_context import (
+        ApprovalExecutionContext,
+        approval_tool_args_digest,
+        reset_approval_execution_context,
+        set_approval_execution_context,
+    )
+    from butlers.modules.calendar.owner_edit_undo import undo_owner_edit
+
+    args = {"receipt_id": str(receipt_id)}
+    token = set_approval_execution_context(
+        ApprovalExecutionContext(
+            action_id=uuid.uuid4(),
+            session_id=None,
+            actor="owner",
+            tool_name="calendar_undo_owner_edit",
+            tool_args_digest=approval_tool_args_digest(args),
+            authorized_task=asyncio.current_task(),  # type: ignore[arg-type]
+        )
+    )
+    try:
+        return await undo_owner_edit(mod, "finance", receipt_id=str(receipt_id))
+    finally:
+        reset_approval_execution_context(token)
+
+
+async def test_an_adoption_parks_exactly_one_undo_card_bound_to_its_receipt(
+    approvals_pool, monkeypatch
+):
+    provider, mod, reminder_id, _event_id, _s, _m, receipt = await _adopted(
+        approvals_pool, monkeypatch
+    )
+
+    cards = await approvals_pool.fetch(
+        "SELECT id, tool_name, tool_args, status FROM pending_actions "
+        "WHERE tool_name = 'calendar_undo_owner_edit'"
+    )
+    assert len(cards) == 1 and cards[0]["status"] == "pending"
+    import json
+
+    args = cards[0]["tool_args"]
+    args = json.loads(args) if isinstance(args, str) else args
+    assert args == {"receipt_id": str(receipt["id"])}
+    result = receipt["action_result"]
+    result = json.loads(result) if isinstance(result, str) else result
+    assert result["action_id"] == str(cards[0]["id"])
+
+    _forget_checks()
+    await mod._push_internal_events_to_provider()  # a replay parks no second card
+    assert (
+        await approvals_pool.fetchval(
+            "SELECT count(*) FROM pending_actions WHERE tool_name = 'calendar_undo_owner_edit'"
+        )
+        == 1
+    )
+
+
+async def test_calling_the_undo_tool_without_an_approval_only_parks_the_card(
+    approvals_pool, monkeypatch
+):
+    from butlers.modules.calendar.owner_edit_undo import undo_owner_edit
+
+    _p, mod, reminder_id, _e, _s, moved, receipt = await _adopted(approvals_pool, monkeypatch)
+
+    result = await undo_owner_edit(mod, "finance", receipt_id=str(receipt["id"]))
+
+    assert result["status"] == "pending"
+    assert (
+        await approvals_pool.fetchval(
+            "SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id
+        )
+        == moved
+    ), "nothing was written without an approval"
+    assert (
+        await approvals_pool.fetchval(
+            "SELECT count(*) FROM pending_actions WHERE tool_name = 'calendar_undo_owner_edit'"
+        )
+        == 1
+    ), "the card already parked is the one returned"
+
+
+async def test_an_approved_undo_of_a_move_restores_the_row_and_google_follows(
+    approvals_pool, monkeypatch
+):
+    provider, mod, reminder_id, event_id, starts_at, moved, receipt = await _adopted(
+        approvals_pool, monkeypatch
+    )
+
+    result = await _approved_undo(mod, receipt["id"])
+
+    assert result["status"] == "undone"
+    assert (
+        await approvals_pool.fetchval(
+            "SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id
+        )
+        == starts_at
+    )
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    assert provider.events[event_id].start_at == starts_at, "the mirror carried the undo to Google"
+    assert await _kinds(approvals_pool) == [("owner_edit_adopted", "applied")], (
+        "no receipt for our own undo"
+    )
+    again = await _approved_undo(mod, receipt["id"])
+    assert again["status"] == "already_undone"
+
+
+async def test_an_approved_undo_declines_when_the_reminder_changed_since(
+    approvals_pool, monkeypatch
+):
+    _p, mod, reminder_id, _e, _s, moved, receipt = await _adopted(approvals_pool, monkeypatch)
+    later = moved + timedelta(hours=2)
+    await mod._update_native_reminder_event(
+        reminder_id=reminder_id,
+        title=None,
+        body=None,
+        start_at=later,
+        end_at=later + timedelta(minutes=30),
+        timezone=None,
+        until_at=None,
+        recurrence_rule=None,
+        enabled=None,
+    )
+
+    result = await _approved_undo(mod, receipt["id"])
+
+    assert result["status"] == "undo_declined" and result["reason"] == "changed_since_adoption"
+    assert result["error"], "the executor must record a decline as failed, not executed"
+    assert (
+        await approvals_pool.fetchval(
+            "SELECT starts_at FROM calendar_events WHERE id = $1", reminder_id
+        )
+        == later
+    )
+
+
+async def test_an_approved_undo_of_a_delete_brings_the_reminder_back_with_a_new_copy(
+    approvals_pool, monkeypatch
+):
+    provider, mod, reminder_id, event_id, starts_at, _m, receipt = await _adopted(
+        approvals_pool, monkeypatch, delete=True
+    )
+    assert (
+        await approvals_pool.fetchval(
+            "SELECT status FROM calendar_events WHERE id = $1", reminder_id
+        )
+        == "cancelled"
+    )
+
+    result = await _approved_undo(mod, receipt["id"])
+
+    assert result["status"] == "undone"
+    assert (
+        await approvals_pool.fetchval(
+            "SELECT status FROM calendar_events WHERE id = $1", reminder_id
+        )
+        == "confirmed"
+    )
+    _forget_checks()
+    await mod._push_internal_events_to_provider()
+    new_id = await approvals_pool.fetchval(
+        "SELECT metadata->>'provider_event_id' FROM calendar_events WHERE id = $1", reminder_id
+    )
+    assert new_id and provider.events[new_id].start_at == starts_at

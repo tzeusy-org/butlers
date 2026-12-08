@@ -512,6 +512,15 @@ owners, without keeping a second engine. Every Calendar package Python file is l
   `calendar_action_log` row of type `mirror_revert` per provider revision and one insight
   candidate through the broker; a replayed pass adds neither, and a candidate the broker did not
   take is retried. A copy that cannot be read is never a divergence.
+- An owner's own move or delete of a one-off native reminder is adopted instead of reverted when
+  the owner is the Butlers calendar's sole writer by its ACL (REQ-module-calendar-065; unknown
+  never adopts; scheduled tasks and recurring items always revert). The reminder row, the receipt
+  (`owner_edit_adopted`, with `pre_state` and `post_state`) and one undo approvals card commit in
+  one transaction. Approving the card runs `calendar_undo_owner_edit(receipt_id)`, which puts the
+  row back only while it is still exactly the receipt's `post_state` (otherwise it declines
+  `changed_since_adoption`); the mirror then carries it to Google, creating a new copy after an
+  adopted delete. Called without an approval the tool only parks or returns the card, and every
+  undo is its own decision.
 - `calendar_set_primary` writes the fleet-shared default-target key first (an error, with nothing
   changed, if it cannot) and every calendar butler re-reads that key when it resolves a tool call,
   so one change applies to all without a restart.

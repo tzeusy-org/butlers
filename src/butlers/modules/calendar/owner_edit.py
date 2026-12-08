@@ -18,14 +18,24 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from butlers.modules.approvals.command_contracts import UNDO_OWNER_EDIT_COMMAND
+from butlers.modules.approvals.park import park_pending_action
 
 from .acl import ACL_CACHE_KEY, SoleWriterVerdict, resolve_sole_writer
 
 logger = logging.getLogger(__name__)
 
 ADOPTED_ACTION = "owner_edit_adopted"
+UNDO_TOOL = "calendar_undo_owner_edit"
+#: How long the owner's undo card stays actionable.
+UNDO_CARD_TTL = timedelta(days=7)
+UNDO_CARD_WHY = (
+    "Butlers followed your own change to a reminder in Google Calendar. This card is your undo."
+)
 #: The reasons a divergence may carry and still be adopted: a pure move, or a delete.
 ADOPTABLE_REASONS = (["moved"], ["deleted"])
 
@@ -166,7 +176,60 @@ async def mark_applied(pool: Any, receipt_id: Any) -> None:
     )
 
 
+def undo_card_summary(payload: dict[str, Any]) -> str:
+    """What approving does: the reminder's own title (the owner's text) and where it returns."""
+    from butlers.jobs.meeting_card import inert_text
+
+    title = inert_text(payload.get("title"), 80) or "your reminder"
+    if "deleted" in (payload.get("reasons") or []):
+        return f"Undo: bring back the reminder '{title}', which you deleted on Google."
+    pre = _object(payload.get("pre_state"))
+    return f"Undo: put the reminder '{title}' back at {pre.get('start')}."
+
+
+async def park_undo_card(conn: Any, *, butler_name: str, receipt_id: Any) -> uuid.UUID | None:
+    """Park the one undo card of a receipt, once; its id, or ``None`` when no card can be parked.
+
+    Called inside the adoption's transaction, so the card exists exactly when the adoption does.
+    The card is parked directly, never gate-wrapped: no standing rule can admit it, and each
+    receipt is its own decision. A repeat returns the card already parked.
+    """
+    row = await conn.fetchrow(
+        "SELECT action_payload, action_result FROM calendar_action_log WHERE id = $1", receipt_id
+    )
+    if row is None:
+        return None
+    payload = _object(row["action_payload"])
+    now = datetime.now(UTC)
+    admission = await park_pending_action(
+        conn,
+        action_id=uuid.uuid4(),
+        tool_name=UNDO_TOOL,
+        tool_args=UNDO_OWNER_EDIT_COMMAND.materialize({"receipt_id": str(receipt_id)}),
+        agent_summary=undo_card_summary(payload),
+        requested_at=now,
+        expires_at=now + UNDO_CARD_TTL,
+        why=UNDO_CARD_WHY,
+        blast_radius="self",
+        reversibility="reversible",
+        origin_butler=butler_name,
+        deduplication_key=f"owner-edit-undo:{receipt_id}",
+    )
+    await conn.execute(
+        "UPDATE calendar_action_log SET action_result = action_result || "
+        "jsonb_build_object('action_id', $2::text), updated_at = now() WHERE id = $1",
+        receipt_id,
+        str(admission.action_id),
+    )
+    return admission.action_id
+
+
 __all__ = [
+    "UNDO_CARD_TTL",
+    "UNDO_CARD_WHY",
+    "UNDO_TOOL",
+    "park_undo_card",
+    "undo_card_summary",
     "ADOPTED_ACTION",
     "adoptable",
     "adoption_payload",

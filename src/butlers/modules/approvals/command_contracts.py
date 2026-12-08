@@ -120,6 +120,17 @@ RESOLUTION_MOVE_COMMAND = ExecutableApprovalCommand(
     producer_source=("src/butlers/modules/calendar/resolution_move.py", "park_resolution_move"),
 )
 
+#: The owner's undo of an adopted calendar edit (bu-5ii4gj.10 G3b, REQ-module-calendar-065): an
+#: approvals card whose call is ``calendar_undo_owner_edit(receipt_id)``, parked in the adoption's
+#: own transaction by the butler that owns the reminder and replayed there. Always its own
+#: decision for one receipt: the card is parked directly, so no standing rule can admit it.
+UNDO_OWNER_EDIT_COMMAND = ExecutableApprovalCommand(
+    name="calendar_undo_owner_edit",
+    owner_butler=ANY_HOSTING_BUTLER,
+    argument_names=("receipt_id",),
+    producer_source=("src/butlers/modules/calendar/owner_edit.py", "park_undo_card"),
+)
+
 CONNECTOR_ROTATE_TOKEN_PRODUCER = NonReplayableApprovalProducer(
     name="connector_rotate_token",
     owner_butler="switchboard",
@@ -137,6 +148,7 @@ EXECUTABLE_DIRECT_COMMANDS: tuple[ExecutableApprovalCommand, ...] = (
     MEMORY_RECLASSIFY_COMMAND,
     REPLAN_UNDO_COMMAND,
     RESOLUTION_MOVE_COMMAND,
+    UNDO_OWNER_EDIT_COMMAND,
     UNKNOWN_SENDER_IGNORE_COMMAND,
 )
 
@@ -148,6 +160,7 @@ NON_MESSENGER_PRODUCER_INVENTORY: tuple[
     MEMORY_RECLASSIFY_COMMAND,
     REPLAN_UNDO_COMMAND,
     RESOLUTION_MOVE_COMMAND,
+    UNDO_OWNER_EDIT_COMMAND,
     UNKNOWN_SENDER_IGNORE_COMMAND,
 )
 
@@ -227,6 +240,7 @@ __all__ = [
     "NonReplayableApprovalProducer",
     "REPLAN_UNDO_COMMAND",
     "RESOLUTION_MOVE_COMMAND",
+    "UNDO_OWNER_EDIT_COMMAND",
     "UNKNOWN_SENDER_IGNORE_COMMAND",
     "validate_owner_command_registry",
 ]

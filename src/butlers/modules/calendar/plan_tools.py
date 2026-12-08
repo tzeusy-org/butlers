@@ -266,6 +266,7 @@ def register_plan_tools(
 def register_plan_apply_tools(
     module: CalendarModule, mcp: Any, _tool: Callable[..., Any], butler_name: str
 ) -> None:
+    from .owner_edit_undo import undo_owner_edit
     from .plan_apply import apply_plan
     from .plan_undo import undo_plan
 
@@ -309,3 +310,16 @@ def register_plan_apply_tools(
         returns the cards already parked.
         """
         return await undo_plan(module, butler_name, plan_id=plan_id)
+
+    @_tool("core")
+    async def calendar_undo_owner_edit(receipt_id: str) -> dict[str, Any]:
+        """Undo an adopted edit of a one-off reminder by parking one approvals card.
+
+        Returns ``pending``.
+
+        Approving the card puts the reminder back as it was before Butlers followed the owner's
+        move or delete in Google, but only if it is still exactly as the adoption left it;
+        otherwise the card declines (``changed_since_adoption``, nothing written). Every undo is
+        its own decision. Calling it again returns the card already parked.
+        """
+        return await undo_owner_edit(module, butler_name, receipt_id=receipt_id)

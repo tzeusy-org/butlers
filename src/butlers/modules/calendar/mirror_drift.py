@@ -274,7 +274,7 @@ async def announce(
 
 async def mark_announced(pool: Any, receipt_id: Any, *, attempts: int, done: bool) -> None:
     await pool.execute(
-        "UPDATE calendar_action_log SET action_result = "
+        "UPDATE calendar_action_log SET action_result = COALESCE(action_result, '{}'::jsonb) || "
         "jsonb_build_object('announced', $2::boolean, 'attempts', $3::int) WHERE id = $1",
         receipt_id,
         done,

@@ -29,6 +29,14 @@ if TYPE_CHECKING:
     from . import CalendarModule
 
 
+class ReminderPreconditionFailed(Exception):
+    """A native reminder was not as the caller required; nothing was written."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 class RemindersMixin:
     """Existing Calendar reminders behavior on the owning module instance."""
 
@@ -453,11 +461,14 @@ class RemindersMixin:
         recurrence_rule: str | None,
         enabled: bool | None,
         in_transaction: Callable[[Any], Awaitable[None]] | None = None,
+        precondition: Callable[[dict[str, Any]], str | None] | None = None,
     ) -> dict[str, Any]:
         """Update a calendar-native reminder owned by this butler.
 
         ``in_transaction`` runs with the transaction's connection after the row is written (also
         when nothing needed writing), so a caller can commit related rows atomically with it.
+        ``precondition`` is checked against the locked row first; a returned reason raises
+        :class:`ReminderPreconditionFailed` and nothing is written.
         """
         pool = getattr(self._db, "pool", None) if self._db is not None else None
         if pool is None:
@@ -482,6 +493,8 @@ class RemindersMixin:
                 if row is None:
                     raise ValueError(f"Native reminder {reminder_id} not found")
                 existing = dict(row)
+                if precondition is not None and (reason := precondition(existing)) is not None:
+                    raise ReminderPreconditionFailed(reason)
 
                 effective_start = start_at or existing["starts_at"]
                 effective_end = end_at or existing["ends_at"]
