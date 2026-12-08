@@ -5,8 +5,8 @@ to weigh OwnTracks location fixes against a calendar travel block (a flight, or
 a block written as a route such as ``SIN -> Aomori``). No I/O, no LLM and no
 geocoding: the check never resolves an airport or city name to coordinates
 (the telemetry-distillation contract forbids external location lookup, and a
-bundled gazetteer is an open owner decision, see the clean-owntracks-location-trail
-proposal). It only asks whether the owner's own fixes moved across the
+bundled gazetteer is tracked separately as bu-2tsgqb.13, an offline city gazetteer
+for unnamed places). It only asks whether the owner's own fixes moved across the
 scheduled window.
 
 The rule, per travel intent:

@@ -159,12 +159,13 @@ ConflictScanResponse {
 }
 
 ConflictIssue {
-  kind: "overlap" | "back_to_back" | "overloaded_day"
+  kind: "overlap" | "back_to_back" | "overloaded_day" | "outside_declared_hours"
   date: str                      # YYYY-MM-DD in display timezone
   summary: str                   # human-readable one-liner
   severity: "info" | "warning"
   events: ConflictEventRef[]     # events contributing to the issue
   proposal_ids: str[]            # UUIDs of pending fix proposals (empty list when none)
+  reasons: str[]                 # outside_declared_hours only (see Events Outside the Owner's Declared Hours Are Flagged); empty for every other kind
 }
 
 ConflictEventRef {

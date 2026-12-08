@@ -2,7 +2,7 @@
 
 ### Requirement: Proposals Workspace Projection View
 
-ID: REQ-calendar-event-proposals-002
+ID: REQ-calendar-event-proposals-001
 Source: bu-5ii4gj.8 (Asked for your time)
 Scope: v1-mandatory
 
@@ -25,3 +25,8 @@ unified entry shape, tagged with the `source_type` value `"proposed_event"`.
 - **AND** the response sets `proposals_available=false`, so the dashboard shows the lane as unavailable and never as "no proposals"
 - **AND** malformed rows that were skipped are counted in `proposals_dropped_rows`
 - **AND** the failure is logged
+
+#### Scenario: A malformed proposal row is counted, not hidden
+
+- **WHEN** a pending proposal row cannot be normalised (for example it has no start or end timestamp)
+- **THEN** it is left out of `entries`, `proposals_dropped_rows` counts it, and the dropped row is logged
