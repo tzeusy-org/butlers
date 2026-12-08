@@ -59,6 +59,9 @@ def test_dnd_and_runtime_attention_fences_are_explicit_rows() -> None:
     exports = expected_privileges("qa_publication_exports")
     assert {r for r, p in exports.items() if p} == {"butler_qa_rw"}
     assert exports["butler_qa_rw"] == frozenset({"SELECT", "INSERT"})
+    handoffs = expected_privileges("qa_handoffs")
+    assert {r for r, p in handoffs.items() if p} == {"butler_qa_rw"}
+    assert handoffs["butler_qa_rw"] == frozenset({"SELECT", "INSERT", "UPDATE"})
 
 
 def test_wa_bridge_relations_are_in_the_manifest() -> None:

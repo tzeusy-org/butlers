@@ -324,6 +324,12 @@ _REPLAY_WIDENED: dict[str, RelationGrant] = {
         {_CONCIERGE: _DML, "butler_chronicler_rw": _SELECT, "butler_travel_rw": _SELECT},
         "migration: concierge full; chronicler and travel read",
     ),
+    "qa_handoffs": _replay_widened(
+        _NONE,
+        {"butler_qa_rw": frozenset({"SELECT", "INSERT", "UPDATE"})},
+        "core_396: QA handoff outbox; QA butler writes (dashboard reads as owner); "
+        "FORCE RLS fences a replay",
+    ),
     "qa_known_issue_links": _replay_widened(
         _NONE,
         {"butler_qa_rw": _DML},
