@@ -58,3 +58,10 @@ Moved verbatim from `AGENTS.md`. Workers follow `AGENTS.md` (Beads Workflow Inte
   `TaskStop <worker>` before touching its tree; `git reset --hard` on a live worker's worktree
   leaves two agents committing to one branch. When agents did overlap, re-verify the stopped one's
   claims and diff its abandoned artefacts before deleting them.
+- QA intake (`scripts/qa_intake.py`): runs as a coordinator step (dry-run by default; `--apply`
+  with `--actor coordinator:qa-intake` creates beads). Reads only the structure-only ConfigMap
+  outbox (`butlers-qa-handoff-outbox`), exits 2 with zero creates on stale (>2h), incomplete
+  (`complete != true`), or schema-invalid documents, refuses invalid packet fields before `bd`,
+  skips missing call sites (`stale-call-site`), dedupes against open `qa-handoff` beads on
+  `metadata.qa.incident_key`, never sets `external_ref`, and routes filed beads through the normal
+  agent-review and merge-queue flow with the `QA-Handoff: <handoff_id>` squash commit trailer.
