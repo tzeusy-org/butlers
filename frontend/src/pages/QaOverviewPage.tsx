@@ -25,7 +25,11 @@ import { ChevronDownIcon } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
-import type { CircuitBreakerAttempt, QaCaseSummary } from "@/api/types";
+import type {
+  CircuitBreakerAttempt,
+  CircuitBreakerResetPayload,
+  QaCaseSummary,
+} from "@/api/types";
 import { CaseDossier, CaseList, QaFunnel, QaKpiStrip, QaVerdictOpener } from "@/components/qa";
 import {
   AlertDialog,
@@ -380,7 +384,7 @@ function ResetBreakerDialog({
   publicationEnabled?: boolean | null;
   nextProbeAt: string | null;
   threshold: number;
-  onConfirm: (payload: string | { cause_ref: string; reason?: string }) => void;
+  onConfirm: (payload: string | CircuitBreakerResetPayload) => void;
   pending: boolean;
 }) {
   // The reset must name the cause it addresses (REQ-qa-remediation-liveness-003).
@@ -827,7 +831,7 @@ export default function QaOverviewPage() {
   }
 
   function confirmResetCircuitBreaker(
-    payload: string | { cause_ref: string; reason?: string },
+    payload: string | CircuitBreakerResetPayload,
   ) {
     if (resetCircuitBreaker.isPending) return;
     resetCircuitBreaker.mutate(payload, {

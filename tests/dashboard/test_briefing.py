@@ -687,6 +687,13 @@ class TestFetchQaState:
             "circuit_breaker_consecutive_failures": 0,
             "circuit_breaker_dominant_cause": None,
             "last_patrol_failed": True,
+            "publication_paused": {
+                "enabled": False,
+                "state": "paused",
+                "held_proposals": 0,
+                "blocker": "bu-mc01y5.7",
+                "since": None,
+            },
             "active_cases_now": 2,
         }
         assert (
@@ -751,6 +758,13 @@ class TestFetchQaState:
             "circuit_breaker_consecutive_failures": 5,
             "circuit_breaker_dominant_cause": "execution_failure",
             "last_patrol_failed": False,
+            "publication_paused": {
+                "enabled": False,
+                "state": "paused",
+                "held_proposals": 0,
+                "blocker": "bu-mc01y5.7",
+                "since": None,
+            },
             "active_cases_now": 0,
         }
 
@@ -788,6 +802,13 @@ class TestFetchQaState:
             "circuit_breaker_consecutive_failures": 0,
             "circuit_breaker_dominant_cause": None,
             "last_patrol_failed": True,
+            "publication_paused": {
+                "enabled": False,
+                "state": "paused",
+                "held_proposals": 0,
+                "blocker": "bu-mc01y5.7",
+                "since": None,
+            },
             "active_cases_now": 0,
         }
 
@@ -825,6 +846,13 @@ class TestFetchQaState:
             "circuit_breaker_consecutive_failures": 0,
             "circuit_breaker_dominant_cause": None,
             "last_patrol_failed": True,
+            "publication_paused": {
+                "enabled": False,
+                "state": "paused",
+                "held_proposals": 0,
+                "blocker": "bu-mc01y5.7",
+                "since": None,
+            },
             "active_cases_now": 0,
         }
         # The breaker query remains independently attempted after the
@@ -873,6 +901,63 @@ class TestFetchQaState:
             side_effect=[
                 Record({"status": "clean", "error_detail": None}),
                 RuntimeError("infra_conditions read failed"),
+            ]
+        )
+        pool.fetch = AsyncMock(return_value=[])
+        pool.fetchval = AsyncMock(return_value=0)
+        db.credential_shared_pool.return_value = pool
+
+        qa_state, degraded = await _fetch_qa_state(db)
+
+        assert degraded is True
+        assert qa_state is not None
+        assert "publication_paused" not in qa_state
+
+    async def test_publication_disabled_with_zero_held_proposals_falls_back_to_wiring(self):
+        """bu-ejow5p.6: when no active condition row exists yet (held_proposals=0), briefing
+        probes publisher wiring so it agrees with /api/qa/summary and Overview."""
+        db = MagicMock()
+        pool = AsyncMock()
+        pool.fetchrow = AsyncMock(
+            side_effect=[
+                Record({"status": "clean", "error_detail": None}),
+                None,
+            ]
+        )
+        pool.fetch = AsyncMock(return_value=[])
+        pool.fetchval = AsyncMock(return_value=0)
+        db.credential_shared_pool.return_value = pool
+
+        qa_state, degraded = await _fetch_qa_state(db)
+
+        assert degraded is False
+        assert qa_state is not None
+        assert qa_state["publication_paused"] == {
+            "enabled": False,
+            "state": "paused",
+            "held_proposals": 0,
+            "blocker": "bu-mc01y5.7",
+            "since": None,
+        }
+        items = _qa_attention_items(qa_state)
+        assert len(items) == 1
+        assert items[0]["severity"] == "medium"
+        assert "bu-mc01y5.7" in items[0]["description"]
+
+    async def test_publication_wiring_probe_failure_marks_qa_degraded(self, monkeypatch):
+        """bu-ejow5p.6: a failed publisher-wiring fallback probe degrades the 'qa' source."""
+        from butlers.core.qa import publisher_wiring
+
+        def _broken() -> bool:
+            raise RuntimeError("publisher wiring unreadable")
+
+        monkeypatch.setattr(publisher_wiring, "production_publisher_wired", _broken)
+        db = MagicMock()
+        pool = AsyncMock()
+        pool.fetchrow = AsyncMock(
+            side_effect=[
+                Record({"status": "clean", "error_detail": None}),
+                None,
             ]
         )
         pool.fetch = AsyncMock(return_value=[])

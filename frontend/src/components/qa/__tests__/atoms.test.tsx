@@ -180,6 +180,11 @@ describe("QA dossier atoms", () => {
       expect(screen.getByTestId("qa-funnel-last-fix").textContent).toBe(
         "last fix landed 81 days ago (#3957)",
       );
+      expect(screen.queryByTestId("qa-funnel-findings-link")).toBeNull();
+      expect(screen.queryByTestId("qa-funnel-novel-link")).toBeNull();
+      const dispatchedLink = screen.getByTestId("qa-funnel-dispatched-link");
+      expect(dispatchedLink.getAttribute("href")).toBe("/qa");
+      expect(dispatchedLink.getAttribute("aria-current")).toBe("page");
       expect(screen.getByTestId("qa-funnel-fix-committed-value").textContent).toBe("6");
       expect(
         screen.getByTestId("qa-funnel-fix-committed-link").getAttribute("href"),
@@ -228,6 +233,35 @@ describe("QA dossier atoms", () => {
     expect(screen.getByTestId("qa-funnel-merged-link").getAttribute("href")).toBe(
       "/qa?since=30d&state=landed",
     );
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-21T12:00:00Z"));
+    try {
+      rerender(
+        <MemoryRouter>
+          <QaFunnel
+            funnel={{
+              window: "30d",
+              findings: 5,
+              novel: 3,
+              dispatched: 2,
+              fix_committed: 1,
+              published: 1,
+              merged: 0,
+              recovered: null,
+            }}
+            lastPrOpenedAt="2026-11-18T12:00:00Z"
+            lastPrMergedAt={null}
+            since="30d"
+          />
+        </MemoryRouter>,
+      );
+      expect(screen.getByTestId("qa-funnel-last-fix").textContent).toBe(
+        "last fix landed: never · last PR opened 3 days ago",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
 
     rerender(
       <MemoryRouter>

@@ -1059,6 +1059,7 @@ export {
 
 export type {
   CircuitBreakerAttempt,
+  CircuitBreakerResetPayload,
   CircuitBreakerResetResponse,
   CircuitBreakerStatus,
   ForcePatrolResponse,

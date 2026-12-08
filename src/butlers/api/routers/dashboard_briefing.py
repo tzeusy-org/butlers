@@ -84,6 +84,7 @@ from butlers.api.models import ApiResponse
 from butlers.api.projection_grants import ACTIVE_GRANTS_LIVENESS_SQL, liveness_attention_items
 from butlers.core.general_settings import load_general_settings
 from butlers.core.pricing import PricingConfig
+from butlers.core.qa import publisher_wiring
 from butlers.core.qa.breaker_state import cause_label
 from butlers.core.qa.patrol_status import is_valid_patrol_status
 from butlers.core.qa.publication_condition import (
@@ -657,7 +658,11 @@ async def _fetch_qa_state(db: DatabaseManager) -> tuple[dict | None, bool]:
     # Standing publication-capability condition (bu-ejow5p.6): read from the
     # durable infra_conditions ledger. A ledger query failure degrades the 'qa'
     # source so the briefing never reads as calmly healthy over a blind read.
+    # When no active condition row exists yet (for example held_proposals == 0
+    # before any proposal is drafted) and QA has patrolled, fall back to the
+    # live publisher wiring so briefing and /api/qa/summary / Overview agree.
     publication_paused: dict[str, Any] | None = None
+    pub_ledger_failed = False
     try:
         pub_cond = await get_active_publication_condition(pool)
         if pub_cond is not None:
@@ -681,6 +686,23 @@ async def _fetch_qa_state(db: DatabaseManager) -> tuple[dict | None, bool]:
         else:
             logger.warning("Could not fetch QA publication condition for briefing: %s", exc)
             degraded = True
+            pub_ledger_failed = True
+
+    if publication_paused is None and not pub_ledger_failed and last_patrol is not None:
+        try:
+            pub_enabled = bool(publisher_wiring.production_publisher_wired())
+        except Exception as exc:
+            logger.warning("Could not probe QA publication capability for briefing: %s", exc)
+            degraded = True
+        else:
+            if not pub_enabled:
+                publication_paused = {
+                    "enabled": False,
+                    "state": "paused",
+                    "held_proposals": 0,
+                    "blocker": PUBLICATION_PAUSE_BLOCKER,
+                    "since": None,
+                }
 
     last_patrol_status = str(last_patrol["status"]) if last_patrol is not None else None
     last_patrol_status_unknown = bool(

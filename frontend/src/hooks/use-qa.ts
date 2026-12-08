@@ -30,6 +30,7 @@ import {
   updateQaRepoConfig,
 } from "@/api/index.ts";
 import type {
+  CircuitBreakerResetPayload,
   QaAllowedRepoCreate,
   QaCaseJournalParams,
   QaCasesParams,
@@ -213,7 +214,7 @@ export function useQaCircuitBreaker() {
 export function useResetQaCircuitBreaker() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: string | { cause_ref: string; reason?: string }) =>
+    mutationFn: (payload: string | CircuitBreakerResetPayload) =>
       resetQaCircuitBreaker(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["qa-circuit-breaker"] });

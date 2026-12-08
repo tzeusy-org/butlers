@@ -304,6 +304,7 @@ import type {
   QaInvestigationsParams,
   ForcePatrolResponse,
   CircuitBreakerStatus,
+  CircuitBreakerResetPayload,
   CircuitBreakerResetResponse,
   QaRepoConfig,
   QaRepoConfigUpdate,
@@ -5971,7 +5972,7 @@ export function getQaCircuitBreaker(): Promise<ApiResponse<CircuitBreakerStatus>
 
 /** POST /api/qa/circuit-breaker/reset — reset a tripped circuit breaker */
 export function resetQaCircuitBreaker(
-  payload: string | { cause_ref: string; reason?: string },
+  payload: string | CircuitBreakerResetPayload,
 ): Promise<ApiResponse<CircuitBreakerResetResponse>> {
   const body =
     typeof payload === "string"

@@ -27,20 +27,32 @@ interface FunnelStage {
 
 const MS_PER_DAY = 86_400_000;
 
+function formatRelativeDays(iso: string): string | null {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return null;
+  const days = Math.max(0, Math.floor((Date.now() - ms) / MS_PER_DAY));
+  if (days === 0) return "today";
+  if (days === 1) return "1 day ago";
+  return `${days} days ago`;
+}
+
 function formatLastFixHeadline(
   lastPrMergedAt: string | null | undefined,
   lastPrMergedNumber: number | null | undefined,
+  lastPrOpenedAt: string | null | undefined,
   unavailable: boolean,
 ): string {
   if (unavailable) return "summary unavailable";
-  if (!lastPrMergedAt) return "last fix landed: never";
-  const mergedMs = Date.parse(lastPrMergedAt);
-  if (Number.isNaN(mergedMs)) return "last fix landed: never";
-  const days = Math.max(0, Math.floor((Date.now() - mergedMs) / MS_PER_DAY));
+  if (!lastPrMergedAt) {
+    const openedRel = lastPrOpenedAt ? formatRelativeDays(lastPrOpenedAt) : null;
+    return openedRel
+      ? `last fix landed: never · last PR opened ${openedRel}`
+      : "last fix landed: never";
+  }
+  const mergedRel = formatRelativeDays(lastPrMergedAt);
+  if (!mergedRel) return "last fix landed: never";
   const prSuffix = lastPrMergedNumber != null ? ` (#${lastPrMergedNumber})` : "";
-  if (days === 0) return `last fix landed today${prSuffix}`;
-  if (days === 1) return `last fix landed 1 day ago${prSuffix}`;
-  return `last fix landed ${days} days ago${prSuffix}`;
+  return `last fix landed ${mergedRel}${prSuffix}`;
 }
 
 function stageHref(
@@ -57,6 +69,7 @@ function stageHref(
 export function QaFunnel({
   funnel,
   publication,
+  lastPrOpenedAt,
   lastPrMergedAt,
   lastPrMergedNumber,
   since = "7d",
@@ -84,15 +97,12 @@ export function QaFunnel({
           label: "findings",
           value: String(funnel.findings),
           sub: windowLabel === "all" ? "all time" : `${windowLabel} window`,
-          href: stageHref(windowLabel),
-          active: activeState === "all",
         },
         {
           id: "novel",
           label: "novel",
           value: String(funnel.novel),
           sub: "deduped",
-          href: stageHref(windowLabel),
         },
         {
           id: "dispatched",
@@ -100,6 +110,7 @@ export function QaFunnel({
           value: String(funnel.dispatched),
           sub: "investigated",
           href: stageHref(windowLabel),
+          active: activeState === "all",
         },
         {
           id: "fix-committed",
@@ -153,6 +164,7 @@ export function QaFunnel({
   const recencyHeadline = formatLastFixHeadline(
     lastPrMergedAt,
     lastPrMergedNumber,
+    lastPrOpenedAt,
     isUnavailable,
   );
 
