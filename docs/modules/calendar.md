@@ -843,7 +843,7 @@ recurring, attendee count, lead time. An event title or description is never an 
 ### The invitation docket job
 
 `butlers.jobs.calendar_rsvp_docket` (bu-5ii4gj.9 S3) turns policies into prepared answers. It is
-deterministic, model-free and dark until `BUTLERS_CALENDAR_RSVP_DOCKET=1`.
+deterministic, model-free and always on: the dashboard starts it with no feature flag.
 
 - **Where.** A loop in the dashboard process, because focus blocks and accepted events live in
   other butlers' schemas. It belongs to Relationship, the butler whose calendar module holds the

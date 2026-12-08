@@ -43,6 +43,7 @@ _ALWAYS_ON_LOOP_NAMES = {
     "calendar_sync_deadman",
     "calendar_overcommitment",
     "calendar_agreement_drift",
+    "calendar_rsvp_docket",
     "calendar_time_asks",
     "day_sheet_push",
     "backup_facts_snapshot",
@@ -64,6 +65,7 @@ _MODULE_LEVEL_LOOP_FUNCS = [
     "run_calendar_sync_deadman_loop",
     "run_calendar_overcommitment_loop",
     "run_calendar_agreement_drift_loop",
+    "run_calendar_rsvp_docket_loop",
     "run_calendar_time_asks_loop",
     "run_day_sheet_push_loop",
     "run_backup_facts_snapshot_loop",
@@ -159,20 +161,9 @@ def _spy_on_supervisor(monkeypatch) -> list[tuple[str, asyncio.Task]]:
     return calls
 
 
-async def test_rsvp_docket_loop_is_dark_unless_switched_on(monkeypatch):
+async def test_rsvp_docket_loop_is_always_wired(monkeypatch):
     monkeypatch.delenv(api_app.EXTERNAL_DEADMAN_URL_ENV, raising=False)
-    monkeypatch.delenv("BUTLERS_CALENDAR_RSVP_DOCKET", raising=False)
     _install_common_mocks(monkeypatch, call_counts={})
-    calls = _spy_on_supervisor(monkeypatch)
-    async with api_app.lifespan(FastAPI()):
-        assert "calendar_rsvp_docket" not in {name for name, _ in calls}
-
-
-async def test_rsvp_docket_loop_is_wired_when_switched_on(monkeypatch):
-    monkeypatch.delenv(api_app.EXTERNAL_DEADMAN_URL_ENV, raising=False)
-    monkeypatch.setenv("BUTLERS_CALENDAR_RSVP_DOCKET", "1")
-    _install_common_mocks(monkeypatch, call_counts={})
-    monkeypatch.setattr(api_app, "run_calendar_rsvp_docket_loop", AsyncMock())
     calls = _spy_on_supervisor(monkeypatch)
     async with api_app.lifespan(FastAPI()):
         assert "calendar_rsvp_docket" in {name for name, _ in calls}

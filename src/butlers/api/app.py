@@ -93,7 +93,7 @@ from butlers.jobs.calendar_overcommitment import run_calendar_overcommitment_loo
 from butlers.jobs.calendar_rsvp_docket import (
     DEFAULT_CHECK_INTERVAL_S as DEFAULT_CALENDAR_RSVP_DOCKET_INTERVAL_S,
 )
-from butlers.jobs.calendar_rsvp_docket import docket_live, run_calendar_rsvp_docket_loop
+from butlers.jobs.calendar_rsvp_docket import run_calendar_rsvp_docket_loop
 from butlers.jobs.calendar_sync_deadman import (
     DEFAULT_CALENDAR_DEADMAN_CHECK_INTERVAL_S,
     run_calendar_sync_deadman_loop,
@@ -567,27 +567,25 @@ async def lifespan(app: FastAPI):
             logger.warning("Failed to start calendar-overcommitment loop", exc_info=True)
 
         # Invitation docket (bu-5ii4gj.9 S3): owner policies prepare exact answers, parked as
-        # approvals cards. Dark until BUTLERS_CALENDAR_RSVP_DOCKET=1. See
-        # butlers.jobs.calendar_rsvp_docket.
-        if docket_live():
-            try:
-                calendar_rsvp_docket_task = _track_background_task(
-                    supervise_lifespan_loop(
+        # approvals cards. Always on; see butlers.jobs.calendar_rsvp_docket.
+        try:
+            calendar_rsvp_docket_task = _track_background_task(
+                supervise_lifespan_loop(
+                    "calendar_rsvp_docket",
+                    lambda: run_calendar_rsvp_docket_loop(
+                        get_db_manager(),
+                        get_mcp_manager,
+                        interval_s=DEFAULT_CALENDAR_RSVP_DOCKET_INTERVAL_S,
+                    ),
+                    health=job_health.recorder(
                         "calendar_rsvp_docket",
-                        lambda: run_calendar_rsvp_docket_loop(
-                            get_db_manager(),
-                            get_mcp_manager,
-                            interval_s=DEFAULT_CALENDAR_RSVP_DOCKET_INTERVAL_S,
-                        ),
-                        health=job_health.recorder(
-                            "calendar_rsvp_docket",
-                            "periodic",
-                            DEFAULT_CALENDAR_RSVP_DOCKET_INTERVAL_S,
-                        ),
-                    )
+                        "periodic",
+                        DEFAULT_CALENDAR_RSVP_DOCKET_INTERVAL_S,
+                    ),
                 )
-            except Exception:
-                logger.warning("Failed to start calendar-rsvp-docket loop", exc_info=True)
+            )
+        except Exception:
+            logger.warning("Failed to start calendar-rsvp-docket loop", exc_info=True)
 
         # Changed since you said yes (bu-5ii4gj.10 A-S2): accepted occurrences compared with the
         # calendar and the connector journal, reconciled into the owner condition ledger. See

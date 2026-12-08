@@ -35,8 +35,9 @@ facts that could not be read, and each invitation whose card could not be parked
 ``unprepared`` with a reason, so an outage never looks like a clean docket
 (REQ-calendar-invitation-docket-007).
 
-Dark: :data:`DOCKET_LIVE_ENV` must be ``1`` for the dashboard to start the loop; activation is an
-owner-approved change.
+Always on: the dashboard starts the loop unconditionally (owner decision: no feature flag). It stays
+safe because it only parks approvals cards, never sends, and degrades to an outage summary when a
+read fails.
 """
 
 from __future__ import annotations
@@ -46,7 +47,6 @@ import contextlib
 import hashlib
 import json
 import logging
-import os
 import uuid
 from collections import Counter
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
@@ -80,7 +80,6 @@ from butlers.modules.approvals.models import ActionStatus
 logger = logging.getLogger(__name__)
 
 DOCKET_BUTLER = "relationship"
-DOCKET_LIVE_ENV = "BUTLERS_CALENDAR_RSVP_DOCKET"
 DEFAULT_CHECK_INTERVAL_S = 900.0
 DEFAULT_LOOKAHEAD_DAYS = 14
 DOCKET_ACTOR = "system:rsvp_docket"
@@ -99,10 +98,6 @@ _NAMESPACE = uuid.UUID("5b1e0c0e-3f4a-4d0e-9a52-6d0c5c1f7a11")
 def docket_butler() -> str:
     """The one butler the docket acts for: the owner of the primary calendar's response fence."""
     return DOCKET_BUTLER
-
-
-def docket_live() -> bool:
-    return os.environ.get(DOCKET_LIVE_ENV) == "1"
 
 
 # ---------------------------------------------------------------------------

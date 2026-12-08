@@ -447,13 +447,6 @@ async def test_an_unreadable_policy_store_is_an_outage_not_an_empty_docket(monke
     env.reject.assert_not_awaited()
 
 
-def test_the_job_is_dark_until_switched_on(monkeypatch) -> None:
-    monkeypatch.delenv(job.DOCKET_LIVE_ENV, raising=False)
-    assert job.docket_live() is False
-    monkeypatch.setenv(job.DOCKET_LIVE_ENV, "1")
-    assert job.docket_live() is True
-
-
 def test_the_job_only_ever_calls_the_gated_tool_and_never_sends() -> None:
     source = open(job.__file__).read()
     assert "calendar_respond" in source
