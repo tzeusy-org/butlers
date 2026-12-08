@@ -41,28 +41,19 @@ ConflictEventRef {
 }
 ```
 
-A `ConflictIssue` carries no `proposal_ids` field: nothing produces the create-only proposals it
-referenced, and the resolution options take the place of the Fix card.
+A `ConflictIssue` carries no `proposal_ids` field.
 
 #### Scenario: Overlap issues carry options and a digest
 
 - **WHEN** `GET /api/calendar/workspace/conflicts` is called for a window containing an overlap
-- **THEN** the overlap issue SHALL include `options` and an `issue_digest`, and no `proposal_ids`
+- **THEN** the overlap issue SHALL include `options` and an `issue_digest`
 
 #### Scenario: Issues carry no proposal reference
 
 - **WHEN** `GET /api/calendar/workspace/conflicts` is called for a window containing an overlap
 - **THEN** the overlap `ConflictIssue` has no `proposal_ids` field
 
-#### Scenario: Response includes proposal_ids for pending proposals
-
-- **GIVEN** a `pending` row in `calendar_event_proposals` whose `source_event_id`
-  equals the canonical overlap-pair id for two events in the window
-- **WHEN** `GET /api/calendar/workspace/conflicts` is called for a window
-  containing those events
-- **THEN** the matching `ConflictIssue` SHALL NOT carry any proposal reference: `proposal_ids` no longer exists and options replace it
-
-#### Scenario: Proposal stays attached when a resync rotates the surviving copy
+#### Scenario: An overlap keeps its pair identity when a resync rotates the surviving copy
 
 - **GIVEN** an overlap whose options and digest were read
 - **WHEN** a resync makes another butler schema's copy of one event survive the dedup, changing that event's `entry_id`
@@ -83,7 +74,7 @@ The banner MUST:
   "Tue has 2 overlaps · Wed has 8.5h of meetings").
 - Expand to per-issue cards on click; each overlap card shows the contributing
   event titles and its resolution options as keyboard-addressable verbs (1-9).
-- Replace the session-local dismiss with a persisted "keep both" decision that
+- Offer a persisted "keep both" decision that
   writes a receipt and clears the issue until either event changes.
 - Not render at all when `issues_available: false`; degraded mode SHALL be silent.
 
@@ -100,13 +91,13 @@ The banner MUST:
 - **WHEN** the conflicts endpoint returns `issues_available: false`
 - **THEN** no radar banner is rendered (silent degraded mode)
 
-#### Scenario: Fix card with proposal
+#### Scenario: Overlap card lists its options
 
 - **GIVEN** an overlap issue with resolution options
 - **WHEN** the card is expanded
-- **THEN** it lists the options, and pressing a number key runs that option once and renders its receipt, with no Fix action backed by the proposals accept and dismiss surface
+- **THEN** it lists the options, and pressing a number key runs that option once and renders its receipt
 
-#### Scenario: Fix card without proposal (LLM session not yet run)
+#### Scenario: Overlap card without options
 
 - **GIVEN** an overlap issue with no options because a source is stale
 - **WHEN** the card is shown

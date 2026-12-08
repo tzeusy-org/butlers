@@ -8,7 +8,7 @@ and overloaded days — and surfaces them in the calendar workspace as a radar
 banner and amber-edged grid entries. The scan is a pure read: it runs off the
 projected `calendar_event_instances` store, makes no provider API call and no LLM
 call at request time, and fails open (degraded mode is silent). Detected issues
-are informational and carry no fix proposals.
+carry no `calendar_event_proposals` reference.
 
 ## Requirements
 
@@ -187,8 +187,6 @@ The banner MUST:
 - Show a condensed one-liner summarising issues by day (e.g.
   "Tue has 2 overlaps · Wed has 8.5h of meetings").
 - Expand to per-issue cards on click; each card shows contributing event titles.
-- Include a dismiss control that hides the banner for the current browser session
-  (client-side only; not persisted server-side; reappears on next page load).
 - Not render at all when `issues_available: false`; degraded mode SHALL be silent.
 
 #### Scenario: Banner rendered with overlap issue
