@@ -464,15 +464,11 @@ def test_init_db_reserves_an_isolated_executor_without_widening_shared_roles() -
         site.arguments[0] for site in public_revokes if site.arguments
     ], f"unexpected public-schema revoke targets: {public_revokes}"
 
-    # The migration user may SET ROLE into the runtime roles (plus the narrow
-    # read-only qa_handoff_projector capability role, bu-ejow5p.10) and only those.
-    # The loop variable and the array it iterates are asserted together; either half
-    # alone permits the executor to be added to the other.
+    # Migration user may SET ROLE into runtime roles (+ qa_handoff_projector) only.
+    # Loop variable + array are checked together so executor cannot be added.
     set_true_grants = _statement_sites(source, re.compile(r"GRANT %I TO %I WITH SET TRUE"))
-    assert [site.arguments for site in set_true_grants] == [
-        ("_role", "_migration_user"),
-        ("'qa_handoff_projector'", "_connecting_user"),
-    ]
+    expected = [("_role", "_migration_user"), ("'qa_handoff_projector'", "_connecting_user")]
+    assert [site.arguments for site in set_true_grants] == expected
     loop_header = source.rindex("FOREACH _role IN ARRAY", 0, source.index("WITH SET TRUE"))
     assert source[loop_header:].startswith("FOREACH _role IN ARRAY _all_runtime_roles")
 

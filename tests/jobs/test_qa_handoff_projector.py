@@ -309,7 +309,9 @@ async def test_projector_role_reads_view_only_and_cannot_read_base_table(
         migration_user = str(owners["migration_user"])
 
         # Even the table owner cannot mutate through the OFFSET 0 non-updatable view.
-        with pytest.raises(asyncpg.FeatureNotSupportedError):
+        with pytest.raises(
+            asyncpg.ObjectNotInPrerequisiteStateError, match="cannot delete from view"
+        ):
             async with conn.transaction():
                 await conn.execute("DELETE FROM public.v_qa_handoff_packets")
 
