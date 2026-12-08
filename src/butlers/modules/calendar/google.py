@@ -56,6 +56,8 @@ from .models import (
 from .oauth import _GoogleOAuthCredentials
 from .provider import CalendarProvider
 
+_ACL_MAX_PAGES = 10
+
 
 class _GoogleProvider(CalendarProvider):
     """Google provider with OAuth refresh-token and authenticated request helpers."""
@@ -467,6 +469,26 @@ class _GoogleProvider(CalendarProvider):
         return await self._request_google_json(
             "GET", f"/users/me/calendarList/{quote(calendar_id, safe='')}"
         )
+
+    async def get_calendar_acl(self, *, calendar_id: str) -> list[dict[str, Any]]:
+        """Every ACL rule of a calendar (``calendars.acl.list``); only its owner may read it."""
+        rules: list[dict[str, Any]] = []
+        page_token: str | None = None
+        for _ in range(_ACL_MAX_PAGES):
+            params: dict[str, Any] = {"maxResults": 250}
+            if page_token:
+                params["pageToken"] = page_token
+            payload = await self._request_google_json(
+                "GET", f"/calendars/{quote(calendar_id, safe='')}/acl", params=params
+            )
+            items = payload.get("items", [])
+            if not isinstance(items, list):
+                raise CalendarAuthError("Google Calendar API returned an unexpected ACL payload")
+            rules.extend(items)
+            page_token = payload.get("nextPageToken")
+            if not page_token:
+                return rules
+        raise CalendarRequestError(status_code=0, message="calendar ACL has too many pages")
 
     async def get_response_event(self, *, calendar_id: str, event_id: str) -> dict[str, Any]:
         """Use an ordinary read without flattening participant provenance."""

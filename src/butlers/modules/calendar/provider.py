@@ -205,6 +205,14 @@ class CalendarProvider(abc.ABC):
         """Return the human-readable summary/name for a calendar, or ``None``."""
         return None
 
+    async def get_calendar_acl(self, *, calendar_id: str) -> list[dict[str, Any]]:
+        """Return the calendar's access control rules (``role`` and ``scope`` each).
+
+        Providers that cannot list them raise ``NotImplementedError``; a caller treats any failure
+        as an unknown ACL (see ``acl.resolve_sole_writer``).
+        """
+        raise NotImplementedError("provider does not expose calendar access rules")
+
     async def get_recurrence(self, *, calendar_id: str, event_id: str) -> list[str]:
         """Return the raw provider recurrence array (RRULE / EXDATE / RDATE lines).
 
