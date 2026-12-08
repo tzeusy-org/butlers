@@ -309,7 +309,7 @@ The dashboard API SHALL expose case-shaped resources under `/api/qa/cases` for t
 
 #### Scenario: GET /api/qa/cases/:id
 - **WHEN** `GET /api/qa/cases/:id` is called with an attempt UUID
-- **THEN** it returns the full dossier payload: the case summary, `state_track_stage`, derived `proposal_state` (`none`, `unpublished`, or `published`), `proposal_diff_snapshot` (validated independently so a diff-only fallback remains visible), `investigation_notes` (or null when no notes have been emitted yet), a `pr` summary block (or null), the most recent 50 journal events, the attempt's `healing_session_id` (or null), its `session_ids[]` (empty when none), and `error_detail` (the raw `healing_attempts.error_detail` text, or null — populated regardless of state, but only rendered by the UI's failure banner in the `failed` state)
+- **THEN** it returns the full dossier payload: the case summary, `state_track_stage`, derived `proposal_state` (`none`, `unpublished`, or `published`), `proposal_diff_snapshot` (validated independently so a diff-only fallback remains visible), `investigation_notes` (or null when no notes have been emitted yet), `verification_receipt` (the dispatcher-executed `VerificationReceipt` when present and valid, or null), a `pr` summary block (or null), the most recent 50 journal events, the attempt's `healing_session_id` (or null), its `session_ids[]` (empty when none), and `error_detail` (the raw `healing_attempts.error_detail` text, or null — populated regardless of state, but only rendered by the UI's failure banner in the `failed` state)
 - **AND** when the attempt id does not exist, it returns the standard 404 envelope from RFC 0007
 - **AND** known PR identity is independent of nullable PR lifecycle: terminal attempt outcomes never imply a closed PR, and unavailable lifecycle metadata retains the PR summary/link and published classification
 - **AND** read-only dossier metadata may supersede a positive local PR state with explicit GitHub open/draft/closed/merged evidence; only a positively merged observation supplies the merge timestamp, never the attempt's closure time
@@ -534,3 +534,30 @@ Scope: v1-mandatory
 
 - **WHEN** the breaker is open with a known single cause
 - **THEN** the briefing's QA attention description and the Overview attention row title both name that cause in the same words
+
+### Requirement: Case Dossier API Surfaces Dispatcher Verification Receipt
+
+`GET /api/qa/cases/:id` (`QaCaseDossier`) SHALL expose an additive nullable `verification_receipt`
+field sourced exclusively from `qa_findings.structured_evidence.verification_receipt` and validated
+against `VerificationReceipt`. When present and valid, the dossier SHALL return the
+dispatcher-recorded receipt fields (`schema_version`, `diagnosis_outcome`, `reason`, `base_sha`,
+`head_sha`, `base_tree_digest`, `head_tree_digest`, `reproducer_nodes`, `infra_touched`,
+`infra_touched_files`, `red`, `green`, `ruff`, `reused`, and `verified_at`) without rewriting
+verdicts or synthesizing execution results from agent-authored `investigation_notes`. When the
+stored receipt is absent or fails schema validation, `verification_receipt` SHALL be returned as
+`null` without failing the dossier read or implying that the patch was verified.
+
+ID: REQ-qa-dashboard-906
+Source: bu-ejow5p.14 (run 25 move 14), PR #6297; bu-ejow5p.25; owner decision on bu-l34qcx adopting run 25 moves
+Scope: v1-mandatory
+
+#### Scenario: Dossier returns dispatcher verification receipt when present
+
+- **WHEN** `GET /api/qa/cases/:id` reads a case whose finding stores a valid `structured_evidence.verification_receipt`
+- **THEN** `QaCaseDossier.verification_receipt` contains the validated `VerificationReceipt` including `diagnosis_outcome` (`patch_ready` or `patch_unverified`), `reason`, `infra_touched`, `infra_touched_files`, `reproducer_nodes`, and the `red`, `green`, and `ruff` run receipts
+
+#### Scenario: Dossier returns null when receipt is absent or malformed
+
+- **WHEN** `GET /api/qa/cases/:id` reads a case with no stored `verification_receipt` or an unparseable payload in `structured_evidence.verification_receipt`
+- **THEN** the endpoint returns HTTP 200 with `verification_receipt = null`
+- **AND** agent-authored `investigation_notes` are never promoted into `verification_receipt`

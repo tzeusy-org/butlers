@@ -156,7 +156,8 @@ The QA investigation agent SHALL receive a prompt that includes the error contex
 
 #### Scenario: Agent prompt composition
 - **WHEN** the investigation agent is spawned
-- **THEN** its prompt includes: error fingerprint, exception type, sanitized event summary, call site (module path), source butler name, occurrence count and time range, discovery source type, and instructions to: read relevant source code, identify root cause, implement a fix, run targeted tests, commit with a descriptive message
+- **THEN** its prompt includes: error fingerprint, exception type, sanitized event summary, call site (module path), source butler name, occurrence count and time range, discovery source type, and reproduce-first instructions to: read relevant source code, identify root cause, write a failing regression test without modifying test infrastructure (`conftest.py`, `pyproject.toml`, or shared test harnesses), verify failure on base with the exact-node pytest ladder (`uv run --no-sync pytest <path/to/test_file.py::test_name> -q --tb=short -n 0`), implement a minimal fix, re-run the exact node and owning test file (including `roster/<butler>/tests/` for roster work) plus `uv run ruff check` on changed files rather than the full unscoped test suite, record the exact pytest node IDs in `reproducer_nodes` inside `./.qa/investigation_notes.json` (leaving `[]` only when no automated reproducer is possible), and commit with a descriptive message
+- **AND** the prompt states that the dispatcher independently runs red/green verification and owns the verification receipt rather than accepting an agent self-report
 - **AND** the prompt explicitly instructs the agent to NOT include any user data, PII, or sensitive content in commits or PR descriptions
 - **AND** the prompt explicitly instructs the agent to ignore unrelated repository workflow instructions and to not run `bd`, push branches manually, or open PRs itself
 
@@ -315,7 +316,8 @@ The investigation agent SHALL emit a structured `investigation_notes` JSON artif
 #### Scenario: Agent emits investigation notes JSON
 - **WHEN** the investigation agent reaches a terminal step (commit complete or unfixable verdict)
 - **THEN** it writes a JSON file at `./.qa/investigation_notes.json` inside its worktree
-- **AND** the JSON conforms to the `InvestigationNotes` schema (`schema_version`, `headline`, `hypothesis`, `blurb_segments`, `claims`, `evidence_lines`, `counter_evidence`, `why_this_fix`, `diff_snapshot`)
+- **AND** the JSON conforms to the `InvestigationNotes` schema (`schema_version`, `headline`, `hypothesis`, `blurb_segments`, `claims`, `evidence_lines`, `counter_evidence`, `why_this_fix`, `diff_snapshot`, and optional `reproducer_nodes` validated as up to 20 safe pytest node IDs under `tests/` or `roster/<butler>/tests/` naming `test_*.py` or `*_test.py` modules, never `conftest.py` or flag-like tokens)
+- **AND** the `verification` field is dispatcher-owned: any agent-supplied value is discarded, and execution verification is recorded separately by the dispatcher as `verification_receipt`
 - **AND** the artifact is governed by the portable file contract: the agent writes plain JSON matching the schema, and the dispatcher validates the file after the runtime exits
 - **AND** runtime-specific final-response structured-output modes are not required for this artifact unless the `RuntimeAdapter.invoke()` contract gains an explicit artifact-file schema channel
 - **AND** `headline`, `hypothesis`, and `blurb_segments` describe only observed behavior and established diagnosis, never proposed code as though it were already active
@@ -592,3 +594,101 @@ Scope: v1-mandatory
 - **WHEN** an investigation commits a change but every claim in its notes is unsupported (or, with a recorded bundle, its notes are missing or unparsable)
 - **THEN** nothing is retained or published, and the attempt ends `failed` with a `diagnosis_unsupported` reason
 - **AND** the breaker counts it as an execution success and the fingerprint is held like a retained proposal
+
+### Requirement: Dispatcher-Executed Red/Green Patch Verification Receipt
+
+After an investigation agent exits with commits and passes diagnosis citation validation, trusted
+dispatcher code SHALL independently verify the proposed patch before any publication or retention
+decision and SHALL hold the attempt's worktree lease until verification completes. Verification
+receipts SHALL be produced exclusively by the dispatcher (`verify_patch` via
+`_verify_investigation_patch`), never from agent self-report. The verifier SHALL run in a sanitized
+environment derived from the agent allowlist with `GH_TOKEN` and blocked secret prefixes
+(`BUTLERS_`, `DATABASE_`, `POSTGRES_`, `DB_`, `PG`, `GITHUB_`, `TELEGRAM_`, `GOOGLE_`, `OPENAI_`,
+`ANTHROPIC_`, `CLAUDE_`) stripped, `PYTHONPATH` pinned to the materialized tree,
+`PYTHONDONTWRITEBYTECODE=1`, and a per-run wall-clock timeout (default 300 seconds) that terminates
+the subprocess process group on expiry.
+
+The verifier SHALL resolve `base_sha`, `head_sha`, tree digests, and changed files from the
+verified `SealedExport` and the dispatcher's own `.git/objects` when a sealed export is present
+(and SHALL fail closed with `export_unsealed` without running git against the repository when
+`isolated` is true and no sealed export exists), or via isolated git subprocesses otherwise. Diffs
+touching build, test, or CI infrastructure (`conftest.py`, `sitecustomize.py`, `usercustomize.py`,
+`pyproject.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `setup.cfg`,
+`tox.ini`, `ruff.toml`, `.ruff.toml`, `.coveragerc`, `Makefile`, `uv.lock`; paths under `.github/`,
+`src/butlers/testing/`, or `scripts/`; or any non-test file under `tests/` or
+`roster/<butler>/tests/`) SHALL short-circuit as `infra_touched` and SHALL NOT reach `patch_ready`.
+
+For non-infrastructure diffs with validated `reproducer_nodes`, the dispatcher SHALL materialize a
+clean `base` tree and `green` (`head`) tree (rejecting symlinks and path escapes), build a `red`
+tree by overlaying only changed pure test modules (`tests/` or `roster/<butler>/tests/` `test_*.py`
+or `*_test.py`, excluding `conftest.py`) onto `base`, and execute `python -m pytest` with
+`-p no:cacheprovider -n 0 --tb=short --junitxml=...` (and `-c <tree>/pyproject.toml` when present).
+RED SHALL pass its reproducer gate only on an assertion or runtime failure (`exit_code == 1`, at
+least one failure, zero errors, zero skips, JUnit XML present, and not solely `ImportError`,
+`ModuleNotFoundError`, `SyntaxError`, or `IndentationError`); collection/import/syntax errors classify
+as `red_uncertain`, skipped or uncollected runs classify as `not_run`, and passing on base
+classifies as `no_red`. When RED fails as a valid reproducer, the dispatcher SHALL run the same
+nodes on `green` (requiring `exit_code == 0`, at least one pass, zero failures, zero errors, and
+zero skips) and SHALL run `ruff check` on changed Python files in `green` when GREEN does not time
+out. Any rerun matching `(base_tree_digest, head_tree_digest, reproducer_nodes)` against an
+existing non-transient persisted receipt (excluding `verify_timeout` and `verifier_error`) SHALL
+reuse that receipt idempotently with `reused = true`.
+
+The dispatcher SHALL persist the `VerificationReceipt` (`schema_version = 1`) into
+`qa_findings.structured_evidence.verification_receipt` for every linked finding (excluded from
+prompt evidence rendering) and SHALL record a `cross-checked` journal event carrying its compact
+summary. Only `diagnosis_outcome = "patch_ready"` (`reason = "verified"`) may proceed to
+publication. Every other outcome SHALL fail closed to `diagnosis_outcome = "patch_unverified"`,
+retain the sealed proposal for operator review (never auto-published even when a publisher is
+configured, while preserving `anonymization_failed` if retention detects residual PII), close the
+attempt as `failed` with a `patch_unverified:` error detail and an `escalated` journal event, be
+excluded from the circuit-breaker failure streak via `QA_BREAKER_EFFECTIVE_STATUS_SQL`, and hold
+the finding's fingerprint (`publication_paused`) while its retained export remains unpruned within
+the hold window.
+
+ID: REQ-qa-investigation-dispatch-019
+Source: bu-ejow5p.14 (run 25 move 14), PR #6297; bu-ejow5p.25; owner decision on bu-l34qcx adopting run 25 moves
+Scope: v1-mandatory
+
+#### Scenario: Valid reproducer fails on base and passes on head
+
+- **WHEN** a non-infrastructure patch provides valid `reproducer_nodes` that fail on an assertion or runtime error in the RED tree (`base` overlaid with changed test modules only) and pass with zero skips and zero errors in the GREEN tree (`head`), and `ruff check` completes without timing out
+- **THEN** the dispatcher persists a `VerificationReceipt` with `diagnosis_outcome = "patch_ready"`, `reason = "verified"`, base/head SHAs and tree digests, operator commands, exit codes, durations, test counts, and sanitized output tails bounded to 4000 characters
+- **AND** the dispatcher records a `cross-checked` journal event with the receipt summary and allows the patch to proceed to publication or unpublished-proposal retention
+
+#### Scenario: Missing, invalid, or non-reproducing test fails closed
+
+- **WHEN** `reproducer_nodes` is empty, contains an invalid path or flag-like token, or passes on the RED base tree
+- **THEN** the dispatcher produces `diagnosis_outcome = "patch_unverified"` with reason `no_reproducer`, `invalid_reproducer_nodes`, or `no_red` respectively
+- **AND** when RED does not fail as a valid reproducer, GREEN pytest and `ruff check` are skipped
+
+#### Scenario: Collection errors, import errors, and skips never count as passing verification
+
+- **WHEN** RED exits with a collection/usage/internal error or fails solely with `ImportError`, `ModuleNotFoundError`, `SyntaxError`, or `IndentationError`
+- **THEN** the receipt records `red.outcome = "red_uncertain"` and `diagnosis_outcome = "patch_unverified"` with `reason = "red_uncertain"`
+- **WHEN** either RED or GREEN exits with no tests collected (exit code 5), skips any test, runs zero tests, or lacks readable JUnit XML
+- **THEN** that phase records `outcome = "not_run"` and `diagnosis_outcome = "patch_unverified"` with `reason = "not_run"`
+
+#### Scenario: Infrastructure edits are flagged infra_touched
+
+- **WHEN** the committed diff modifies `conftest.py`, `pyproject.toml`, `pytest.toml`, `.github/` workflows, `src/butlers/testing/`, `scripts/`, or any non-test file inside `tests/` or `roster/<butler>/tests/`
+- **THEN** the dispatcher short-circuits without executing pytest or `ruff check`
+- **AND** persists a receipt with `diagnosis_outcome = "patch_unverified"`, `reason = "infra_touched"`, `infra_touched = true`, and the sorted `infra_touched_files` list
+
+#### Scenario: Isolated attempt without sealed export fails closed
+
+- **WHEN** verification runs for an isolated attempt (`isolated = true`) and `sealed_export` is absent
+- **THEN** the verifier fails closed with `diagnosis_outcome = "patch_unverified"` and `reason = "export_unsealed"` without invoking git against the repository
+
+#### Scenario: Matching tree digests and reproducer nodes reuse the receipt idempotently
+
+- **WHEN** an existing persisted receipt has the same `(base_tree_digest, head_tree_digest, reproducer_nodes)` and a non-transient `reason` (neither `verify_timeout` nor `verifier_error`)
+- **THEN** the dispatcher reuses that receipt with `reused = true` without re-executing pytest or `ruff check`
+
+#### Scenario: Unverified patch is retained for review, never auto-published, and excluded from the breaker
+
+- **WHEN** verification returns `diagnosis_outcome = "patch_unverified"` (even when a publisher is configured)
+- **THEN** the dispatcher retains the sealed proposal via `retain_unpublished_proposal` without pushing a branch or creating a PR (falling back to `anonymization_failed` if residual PII is detected)
+- **AND** the attempt closes as `failed` with `error_detail` prefixed by `patch_unverified:` naming the receipt reason, records an `escalated` journal event, and completes its phase session
+- **AND** `QA_BREAKER_EFFECTIVE_STATUS_SQL` maps the attempt to effective status `patch_unverified` so it does NOT count toward the circuit-breaker failure streak
+- **AND** `get_paused_proposal` holds the finding's fingerprint (`publication_paused`) while the retained export remains unpruned within the hold window
