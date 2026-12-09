@@ -1989,9 +1989,11 @@ U+3164 and U+FFA0, plus U+2800) are removed, so full-width digits or zero-width 
 cannot split a match.
 
 - *Credential rules* (redacted and counted, in every domain): Luhn-valid
-  13- to 19-digit runs, matched after removing spaces and dashes (a full card
-  number is payment credential material, and finance stores only
-  `last_four`), except a run inside a UUID-shaped token, which is an
+  13- to 19-digit runs, matched after removing spaces and dashes, or dots or
+  slashes when one of them repeats in a card grouping (4-4-4 then 1 to 7
+  digits, or 4-6-5), so dates, IP lists and version strings never join into a
+  run (a full card number is payment credential material, and finance stores
+  only `last_four`), except a run inside a UUID-shaped token, which is an
   identifier the caller needs intact; `AKIA…`, `ghp_…`, `xox…`, `sk-…` and JWT-shaped tokens; PEM
   blocks; URLs whose authority carries userinfo with a password
   (`scheme://user:pass@host`, the shape of a SimpleFIN access URL) or userinfo

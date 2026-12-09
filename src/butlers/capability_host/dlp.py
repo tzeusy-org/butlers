@@ -54,6 +54,11 @@ _TOKENS = (
 # One space or dash between digits. NFKC already maps the no-break, ideographic and full-width
 # forms onto ASCII; the typographic dashes (U+2010 to U+2015) and the minus sign it leaves alone.
 _LUHN_RUN = re.compile(r"(?<!\d)\d(?:[ \t\n\-\u2010-\u2015\u2212]?\d){12,18}(?!\d)")
+# A dot or slash counts only in a card grouping (4-4-4-1..7 or 4-6-5) that repeats one separator,
+# so dates, IP lists and version strings never join into a run. Group 1 is the whole number.
+_LUHN_GROUPED = re.compile(
+    r"(?<![\d./])(\d{4}([./])\d{4}\2\d{4}\2\d{1,7}|\d{4}([./])\d{6}\3\d{5})(?![\d]|[./]\d)"
+)
 _CARD_WORD = re.compile(r"(?i)\b(?:card|visa|mastercard|amex|credit|debit|cvv|expiry)\b")
 _OTP = re.compile(
     r"(?i:\b(?:otp|one[- ]time (?:password|passcode|code|pin)|verification code|security code"
@@ -201,6 +206,7 @@ class Scan:
             text,
             lambda m: None if _overlaps(m.span(), uuids) else self._luhn_rule(m),
         )
+        text = self._sub(_LUHN_GROUPED, text, self._luhn_rule)
         text = self._sub(_OTP, text, lambda m: "otp")
         if not marked:
             text = self._sub(

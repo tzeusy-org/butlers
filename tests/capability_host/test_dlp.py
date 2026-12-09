@@ -99,6 +99,41 @@ def test_space_and_dash_separators_do_not_defeat_the_luhn_rule(separator):
     assert text == "card: [redacted:luhn]." and scan.counted == 1
 
 
+@pytest.mark.parametrize(
+    "grouped",
+    ["4111.1111.1111.1111", "4111/1111/1111/1111", "3782.822463.10005", "4222.2222.2222.2"],
+    ids=["dot-16", "slash-16", "dot-amex", "dot-13"],
+)
+def test_dot_and_slash_separate_a_card_grouped_number(grouped):
+    # bu-y66o00.76: dots and slashes count only in a card grouping with one repeated separator.
+    text, scan = _text("search", None, f"card: {grouped} ok")
+    assert text == "card: [redacted:luhn] ok" and scan.counted == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "card paid 2026.12.09 2026.12.10 2026.12.11",
+        "card at 2026/12/09 and 2026/12/10",
+        "card hosts 10.0.0.1, 192.168.100.200, 172.16.0.1",
+        "card build 4111.1111/1111.1111",
+        "card ref 41111.1111.1111.1111",
+        "card version 1.2.3.4.5.6.7.8.9.0.1.2.3",
+    ],
+    ids=["dates-dot", "dates-slash", "ip-list", "mixed", "five-digit-group", "version"],
+)
+def test_dates_ips_and_mixed_dot_slash_runs_are_not_cards(text):
+    out, scan = _text("search", None, text)
+    assert out == text and scan.counted == 0
+
+
+def test_a_dot_grouped_card_in_finance_still_needs_a_card_word():
+    out, scan = _text("finance_ledger", "finance", "ref 4111.1111.1111.1111 settled")
+    assert out == "ref 4111.1111.1111.1111 settled" and scan.luhn_uncontexted == 1
+    out, scan = _text("finance_ledger", "finance", "visa 4111.1111.1111.1111 settled")
+    assert out == "visa [redacted:luhn] settled" and scan.counted == 1
+
+
 def test_normalization_keeps_tab_and_newline():
     assert normalize("a\tb\nc\x00d​e f") == "a\tb\ncde f"
 
