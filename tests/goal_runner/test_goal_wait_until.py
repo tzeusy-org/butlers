@@ -448,6 +448,42 @@ async def test_a_tapped_wait_stores_the_envelope_digest_it_must_be_approved_agai
         )
 
 
+async def test_a_tapped_wait_hands_its_effect_card_the_envelope_fact(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        env = await tap_wait(h, goal, lead, effect)
+        stored = await h.w.domain.fetchrow(
+            "SELECT goal_envelope::text AS fact FROM pending_actions WHERE id = $1", effect
+        )
+        fact = json.loads(stored["fact"])
+        assert fact["approval_digest"] == env["approval_digest"]
+        assert (fact["max_wakes"], fact["kinds"]) == (2, ["at"])
+        assert fact["deadline"] == env["deadline"].isoformat()
+        # The fact is derived, not authored: a goal-own wait hands over nothing.
+        goal2, lead2, effect2 = await parked(h, launch=2)
+        await wait_until(h, goal2, lead2.token, wait_args(decision(effect2)))
+        assert (
+            await h.w.domain.fetchval(
+                "SELECT goal_envelope FROM pending_actions WHERE id = $1", effect2
+            )
+            is None
+        )
+
+
+async def test_a_card_that_could_not_be_replaced_leaves_the_wait_held(broker_db_url, caplog):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        domains = h.runner.broker._live_domains
+        with patch.object(type(domains), "supersede_card", AsyncMock(side_effect=OSError)):
+            env = await tap_wait(h, goal, lead, effect)
+        assert "timer wait card not superseded" in caplog.text
+        assert (await envelope(h, goal))["state"] == "open"
+        fire = await clock_fire(h, env)
+        # Approved on the card that showed no envelope: the wait wakes nothing.
+        await OwnerDecisions(h.w.broker, live=True).approve(goal, effect, OWNER_CTX)
+        assert (await h.runner.admit_wake(fire)).state == "held"
+
+
 async def test_a_tapped_wait_wakes_nothing_without_a_receipt_that_shows_its_envelope(
     broker_db_url,
 ):

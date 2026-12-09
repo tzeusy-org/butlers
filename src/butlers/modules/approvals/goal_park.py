@@ -439,3 +439,49 @@ async def cancel_goal_effects(
             if changed:
                 ended.append(row["id"])
     return ended
+
+
+async def supersede_goal_card(
+    pool: Any, goal_id: uuid.UUID, action_id: uuid.UUID, fact: dict[str, Any]
+) -> bool:
+    """Replace a parked goal effect's owner card with one that shows a timer wait's envelope.
+
+    The Switchboard registered a timer wait that rides on this effect (bu-dhloi1.305.2). The
+    envelope fact is stored on the action row, and the open owner-delivery subject, if any, moves
+    to a new generation: every token minted for the card shown before the wait existed refuses as
+    ``stale_generation``, and the next presentation is a fresh card carrying the fact and its
+    digest. The subject lock follows the action row's, as everywhere else. Idempotent: the same
+    digest already stored changes nothing, and a different envelope supersedes the card again. False
+    when the goal holds no such pending action or the fact is malformed.
+    """
+    from butlers.core import owner_delivery as od
+    from butlers.core.wait_approval import parse_envelope_fact
+
+    valid = parse_envelope_fact(fact)
+    if valid is None:
+        return False
+    async with pool.acquire() as connection, connection.transaction():
+        row = await connection.fetchrow(
+            "SELECT goal_envelope FROM pending_actions "
+            "WHERE id = $1 AND goal_id = $2 AND status = $3 FOR UPDATE",
+            action_id,
+            goal_id,
+            ActionStatus.PENDING.value,
+        )
+        if row is None:
+            return False
+        stored = row["goal_envelope"]
+        stored = json.loads(stored) if isinstance(stored, str) else stored
+        if stored is not None and stored.get("approval_digest") == valid["approval_digest"]:
+            return True
+        subject_id = await od.lock_open_subject(
+            connection, kind="approval", source_ref=str(action_id)
+        )
+        if subject_id is not None:
+            await od.advance_generation(connection, subject_id)
+        await connection.execute(
+            "UPDATE pending_actions SET goal_envelope = ($2::text)::jsonb WHERE id = $1",
+            action_id,
+            json.dumps(valid),
+        )
+    return True

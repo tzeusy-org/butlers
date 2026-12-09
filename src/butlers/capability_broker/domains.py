@@ -24,6 +24,7 @@ from butlers.modules.approvals.goal_park import (
     goal_action_states,
     park_goal_effect,
     record_goal_outcome,
+    supersede_goal_card,
 )
 
 from .contracts import BrokerRefused, Reason, Reservation
@@ -154,6 +155,17 @@ class Domains(Protocol):
         """
         ...
 
+    async def supersede_card(
+        self, domain: str, goal_id: UUID, approval_ref: str, fact: dict[str, Any]
+    ) -> bool:
+        """Replace a parked effect's owner card with one that shows a timer wait's envelope.
+
+        Every token of the earlier card goes stale; the new card carries ``fact`` (the server-built
+        envelope fact) and the digest the owner's approval must record. Idempotent. False when the
+        domain holds no such pending action or refuses the fact.
+        """
+        ...
+
 
 def _action_ids(approval_refs: list[str]) -> list[UUID]:
     action_ids = []
@@ -269,3 +281,8 @@ class ApprovalsParking:
             if decided is not None:
                 return DomainDecision(decided.status, decided.tool_args)
         return None
+
+    async def supersede_card(self, domain, goal_id, approval_ref, fact) -> bool:
+        for action_id in _action_ids([approval_ref]):
+            return await supersede_goal_card(self._pool(domain), goal_id, action_id, fact)
+        return False

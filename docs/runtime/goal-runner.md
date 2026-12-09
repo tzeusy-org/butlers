@@ -631,10 +631,25 @@ the other leaves do not.
   receipt and ledger transition are durable, a retry of the token refuses `decision_stale`, and
   `redrive` mirrors and dispatches; the receipt names who decided, so only the audit row is lost.
   Dark, or for an action with no goal lineage, the legacy decision
-  runs unchanged. The token passes no `shown_envelope` yet (the card that shows one is T2b-B).
-- Not yet: the card that shows the envelope and supplies the digest, and the supersede that stales
-  an already-sent card (T2b, the domain's delivery layer). Until then nothing supplies a shown
-  digest, so a timer wait registers and never wakes. This is the fail-closed state.
+  runs unchanged. The token passes the digest its own presentation recorded as `shown_envelope`
+  (below); none when the card showed no envelope.
+- The card that shows the envelope (T2b-B): once `goal.wait_until` has committed a timer wait, the
+  runner asks the effect's owning domain to supersede the card (`Domains.supersede_card`, after the
+  wait's transaction; it is another store). The domain stores the server-built envelope fact
+  (`core/wait_approval.envelope_fact`: the horizon, the wake cap, the leaf kinds and the digest;
+  closed values, no model text) on the pending action (`pending_actions.goal_envelope`,
+  approvals_027) and moves the open owner-delivery subject to a new generation, so every token of
+  the card shown before the wait existed refuses `stale_generation`. The next dashboard
+  presentation renders the fact (`OwnerDeliveryCard.envelope`, kinds defanged) and records its
+  digest (`owner_delivery_presentations.shown_envelope_digest`, core_401, immutable). Redeeming
+  that presentation's approve token passes the digest to `OwnerDecisions.approve(shown_envelope=)`,
+  which records it on the receipt and so satisfies the wait's gate. Superseding with the same
+  digest is a no-op; a different envelope on the same effect supersedes again.
+- Still held: a surface that renders no envelope (the Telegram card) records no digest, so an
+  approval there decides the effect and wakes nothing. A failed supersede after the wait committed
+  is logged and leaves the wait held. The tap path is live only with `OWNER_DECISIONS_LIVE` and
+  `WAIT_UNTIL_LIVE` on, both dark; neither is flipped here. Re-queueing a push card after a
+  supersede is not built.
 - `transition` may name only the live owner's subject; "any subject" or another entity is refused
   `resource`. It is read from the perception timeline through an injected
   `GoalRunner(timeline=...)` source (`conditions.timeline_reader`, no floor, so a late commit

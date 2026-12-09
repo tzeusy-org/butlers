@@ -693,9 +693,30 @@ class GoalRunner:
                 raise waited
             children, woken, settled = waited
             span.set_attribute("woken", woken)
+        await self._supersede_timer_card(goal_id, ledger.timer_card)
         await self._terminate_all(children)
         self._terminate_later(principal.invocation_id)
         return "settled" if settled else "woken" if woken else "waiting"
+
+    async def _supersede_timer_card(self, goal_id: UUID, card: Any) -> None:
+        """After the wait committed: the effect's owner card shows the timer wait's envelope.
+
+        The owning domain replaces the card it queued before the wait existed (its tokens go
+        stale) with one that carries the envelope and records the digest it showed. A failure
+        leaves the wait held: nothing approves it without that digest, and the goal is never
+        woken by it, so the owner sees the pre-wait card and an approval of it wakes nothing.
+        """
+        if card is None:
+            return
+        try:
+            done = await self.broker._live_domains.supersede_card(
+                card.domain, goal_id, card.approval_ref, card.fact
+            )
+        except Exception:  # noqa: BLE001 - the wait is committed; it stays held
+            logger.warning("timer wait card not superseded goal=%s", goal_id, exc_info=True)
+            return
+        if not done:
+            logger.warning("timer wait card not superseded goal=%s: no pending action", goal_id)
 
     async def wait_again(self, goal_id: UUID, token: str) -> str:
         """``goal.wait_again`` (S2.2): the woken lead ends; its conditions wait re-arms.

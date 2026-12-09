@@ -18,6 +18,7 @@ from typing import Any
 
 from butlers.core import owner_delivery as od
 from butlers.core import owner_delivery_holds as holds
+from butlers.core.wait_approval import parse_envelope_fact
 from butlers.modules.approvals.previews import args_digest
 
 #: Card actions minted for an approval presentation. ``ack`` exists in the ledger for
@@ -200,11 +201,27 @@ async def owner_presentation_for(
     return value if isinstance(value, uuid.UUID) else None
 
 
+def dashboard_envelope_fact(action: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The timer-wait envelope fact this action's dashboard card renders, or None.
+
+    Only a goal effect carries one (``supersede_goal_card``). A stored value that is not exactly
+    the closed fact is never shown and never recorded as shown.
+    """
+    raw = action.get("goal_envelope")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    return parse_envelope_fact(raw)
+
+
 async def present_on_dashboard(conn: Any, action: Mapping[str, Any]) -> od.Presentation | None:
     """The dashboard presentation of a pending action with fresh tokens, when enabled."""
     if action.get("status") != "pending" or not await od.rollout_enabled(conn):
         return None
     subject = await open_approval_subject(conn, action)
+    fact = dashboard_envelope_fact(action)
     # The dashboard is read on demand, so a mode only annotates it; it never defers it.
     await holds.consume(
         conn,
@@ -221,6 +238,9 @@ async def present_on_dashboard(conn: Any, action: Mapping[str, Any]) -> od.Prese
         route_ref=_DASHBOARD_ROUTE,
         actions=APPROVAL_ACTIONS,
         expires_at=token_expiry(action, now),
+        # The card renders this fact, so the presentation records the digest it showed. Other
+        # surfaces render none and record none, which keeps a timer wait held (bu-dhloi1.305.2).
+        shown_envelope_digest=None if fact is None else fact["approval_digest"],
     )
     await _map(conn, store="approval_action", source_id=str(action["id"]), subject_id=subject.id)
     return presentation

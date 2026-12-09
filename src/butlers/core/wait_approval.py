@@ -21,8 +21,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+import re
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from butlers.core.delivery_rendering import defang_delivery_text
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -70,3 +74,62 @@ TAPPED_SQL = (
     "WHERE i.goal_id = e.goal_id AND i.effect_id = e.approval_effect_id "
     "AND i.outcome = 'approved' AND i.envelope_digest = e.approval_digest)))"
 )
+
+
+FACT_VERSION = 1
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_KIND = re.compile(r"[a-z_]{1,24}")
+_FACT_KEYS = frozenset({"v", "approval_digest", "deadline", "max_wakes", "kinds"})
+
+
+def envelope_fact(
+    approval_digest: str, deadline: datetime, max_wakes: int, tags: Iterable[str]
+) -> dict[str, Any]:
+    """The server-built terms of a timer wait, as the effect's card carries them.
+
+    Only closed, daemon-derived values: the horizon, the wake cap, the leaf kinds and the digest
+    the owner's approval must record. No model-authored text, so nothing on the card is a lure.
+    """
+    if deadline.tzinfo is None:
+        raise ValueError("an aware deadline is required")
+    return {
+        "v": FACT_VERSION,
+        "approval_digest": approval_digest,
+        "deadline": deadline.astimezone(UTC).isoformat(),
+        "max_wakes": max_wakes,
+        "kinds": sorted(set(tags)),
+    }
+
+
+def parse_envelope_fact(raw: object) -> dict[str, Any] | None:
+    """The fact when it is exactly well formed, else None (the card then shows no envelope)."""
+    if not isinstance(raw, Mapping) or set(raw) != _FACT_KEYS or raw["v"] != FACT_VERSION:
+        return None
+    digest, deadline, wakes, kinds = (
+        raw[k] for k in ("approval_digest", "deadline", "max_wakes", "kinds")
+    )
+    if not (isinstance(digest, str) and _DIGEST.fullmatch(digest)):
+        return None
+    if type(wakes) is not int or wakes < 1:
+        return None
+    if not isinstance(kinds, list) or not kinds:
+        return None
+    if not all(isinstance(k, str) and _KIND.fullmatch(k) for k in kinds):
+        return None
+    try:
+        moment = datetime.fromisoformat(deadline)
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None:
+        return None
+    return dict(raw)
+
+
+def render_envelope_fact(fact: Mapping[str, Any]) -> list[str]:
+    """The card lines for a well-formed fact; kinds are defanged so no client links them."""
+    moment = datetime.fromisoformat(fact["deadline"]).astimezone(UTC)
+    return [
+        f"Wakes this goal on its own, no later than {moment:%Y-%m-%d %H:%M} UTC",
+        f"At most {fact['max_wakes']} wakes",
+        "Wakes on: " + ", ".join(defang_delivery_text(kind) for kind in fact["kinds"]),
+    ]

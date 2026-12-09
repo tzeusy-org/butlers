@@ -339,8 +339,13 @@ async def present(
     actions: Sequence[Action],
     expires_at: datetime,
     legacy_ref: str | None = None,
+    shown_envelope_digest: str | None = None,
 ) -> Presentation:
     """The subject's presentation on ``surface`` at its current generation, with tokens.
+
+    ``shown_envelope_digest`` is the digest of the timer-wait envelope this card renders for the
+    owner (bu-dhloi1.305.2); it is recorded once with the row and reaches the owner decision when
+    one of the row's tokens is redeemed. A card that renders no envelope passes none.
 
     A crash-retry reuses the same row. Tokens are minted only while the row is still
     ``pending``; a presentation already handed to its provider returns without tokens, so
@@ -358,8 +363,8 @@ async def present(
     generation = subject["generation"]
     row = await conn.fetchrow(
         "INSERT INTO public.owner_delivery_presentations "
-        "(id, subject_id, owning_schema, generation, surface, route_ref, retry_key, legacy_ref) "
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) "
+        "(id, subject_id, owning_schema, generation, surface, route_ref, retry_key, legacy_ref, "
+        " shown_envelope_digest) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) "
         "ON CONFLICT (subject_id, surface, generation) DO NOTHING RETURNING *",
         uuid4(),
         subject_id,
@@ -369,6 +374,7 @@ async def present(
         route_ref,
         f"{subject_id}:{surface}:{generation}",
         legacy_ref,
+        shown_envelope_digest,
     )
     if row is None:
         row = await conn.fetchrow(
@@ -457,6 +463,24 @@ async def present(
 #: (``tests/core/test_owner_delivery_lock_order.py`` and the PG races in
 #: ``tests/integration/test_owner_delivery_ledger.py``).
 LOCK_ORDER: Final = ("authority", "subject", "rfc0023|presentation|token")
+
+
+async def shown_envelope_of(conn: Any, token: object) -> str | None:
+    """The timer-wait envelope digest the token's presentation showed, or None.
+
+    None for a malformed or unknown token and for a card that rendered no envelope; the
+    redemption itself refuses a token that is stale or does not belong to the subject.
+    """
+    verifier = token_verifier(token)
+    if verifier is None:
+        return None
+    value = await conn.fetchval(
+        "SELECT p.shown_envelope_digest FROM public.owner_delivery_tokens t "
+        "JOIN public.owner_delivery_presentations p ON p.id = t.presentation_id "
+        "WHERE t.verifier = $1",
+        verifier,
+    )
+    return value if isinstance(value, str) else None
 
 
 async def lock_subject_of(conn: Any, presentation_id: UUID) -> bool:

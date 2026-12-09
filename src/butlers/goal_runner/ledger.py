@@ -42,7 +42,7 @@ from butlers.core.goal_labels import Label, LabelRefused
 from butlers.core.goal_waiting import WaitLedger
 from butlers.core.goal_wake import WakeAdmission
 from butlers.core.spend_pools import SpendPools
-from butlers.core.wait_approval import TAPPED_SQL, envelope_digest, needs_tap
+from butlers.core.wait_approval import TAPPED_SQL, envelope_digest, envelope_fact, needs_tap
 
 from . import evidence as evidence_rules
 from .contracts import (
@@ -224,10 +224,25 @@ class Expired:
     recover: bool
 
 
+@dataclass(frozen=True, slots=True)
+class TimerCard:
+    """The owner card a registered timer wait must replace, handed to the caller to apply.
+
+    The owning domain is another store, so the replacement runs after this transaction commits
+    (``Runner.wait_until``); until it has, no card shows the envelope and the wait stays held.
+    """
+
+    domain: str
+    approval_ref: str
+    fact: dict[str, Any]
+
+
 class RunnerLedger:
     def __init__(self, connection: Any):
         self.connection = connection
         self.broker = BrokerLedger(connection)
+        #: Set by ``wait_until`` for a timer wait that rides on a parked effect.
+        self.timer_card: TimerCard | None = None
 
     # -- locking --------------------------------------------------------------
 
@@ -879,15 +894,19 @@ class RunnerLedger:
         if needs_tap(tags) != (approval_effect is not None):
             raise BrokerRefused(Reason.POLICY)
         effect_digest = None
+        card: tuple[str, str] | None = None
         if approval_effect is not None:
-            effect_digest = await self.connection.fetchval(
-                "SELECT args_digest FROM switchboard.effects WHERE goal_id = $1 AND id = $2 "
+            effect_row = await self.connection.fetchrow(
+                "SELECT args_digest, capability, approval_ref FROM switchboard.effects "
+                "WHERE goal_id = $1 AND id = $2 "
                 "AND status = 'parked' AND approval_ref IS NOT NULL",
                 principal.goal_id,
                 approval_effect,
             )
-            if effect_digest is None:
+            if effect_row is None:
                 raise BrokerRefused(Reason.RESOURCE)
+            effect_digest = effect_row["args_digest"]
+            card = (effect_row["capability"].split("__", 1)[0], effect_row["approval_ref"])
         # The settle marker: a committed owner reply of this goal, and a leaf that waits on
         # acceptance alone. Anything else is refused with nothing recorded.
         if settle_reply is not None and not (
@@ -944,6 +963,19 @@ class RunnerLedger:
         )
         if opened is None:
             raise BrokerRefused(Reason.UNAVAILABLE)
+        if card is not None and effect_digest is not None:
+            self.timer_card = TimerCard(
+                card[0],
+                card[1],
+                envelope_fact(
+                    envelope_digest(
+                        effect_digest, predicate_digest(predicate), expires, max_wakes, tags
+                    ),
+                    expires,
+                    max_wakes,
+                    tags,
+                ),
+            )
         await self.connection.execute(
             "UPDATE switchboard.goals SET status = 'waiting', updated_at = now() WHERE id = $1",
             principal.goal_id,

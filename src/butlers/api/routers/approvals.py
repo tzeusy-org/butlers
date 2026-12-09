@@ -3527,7 +3527,11 @@ async def _dashboard_owner_delivery_card(pool: Any, action_id: UUID) -> OwnerDel
     Dark until ``public.owner_delivery_rollout`` is on. Fails closed to ``None``: the
     dossier then keeps its displayed-call decision path, which still closes the subject.
     """
-    from butlers.modules.approvals.owner_delivery_bridge import present_on_dashboard
+    from butlers.core.wait_approval import render_envelope_fact
+    from butlers.modules.approvals.owner_delivery_bridge import (
+        dashboard_envelope_fact,
+        present_on_dashboard,
+    )
 
     try:
         async with pool.acquire() as conn, conn.transaction():
@@ -3539,6 +3543,7 @@ async def _dashboard_owner_delivery_card(pool: Any, action_id: UUID) -> OwnerDel
             if locked is None:
                 return None
             presentation = await present_on_dashboard(conn, locked)
+            fact = dashboard_envelope_fact(locked)
     except Exception as exc:  # token material never reaches logs
         logger.warning("owner-delivery dashboard presentation unavailable (%s)", type(exc).__name__)
         return None
@@ -3549,6 +3554,7 @@ async def _dashboard_owner_delivery_card(pool: Any, action_id: UUID) -> OwnerDel
         generation=presentation.generation,
         approve_token=presentation.tokens["approve"],
         reject_token=presentation.tokens["reject"],
+        envelope=None if fact is None else render_envelope_fact(fact),
     )
 
 
@@ -3978,6 +3984,10 @@ async def approve_owning_action(
                     action_row["goal_id"],
                     parsed_id,
                     OwnerContext(actor_id, owner_delivery_surface or "dashboard"),
+                    # The digest of the envelope the token's own card showed, if any.
+                    shown_envelope=await owner_delivery.shown_envelope_of(
+                        conn, owner_delivery_token
+                    ),
                 )
 
             async def _approve(locked: Any, verb: str) -> dict[str, Any]:
