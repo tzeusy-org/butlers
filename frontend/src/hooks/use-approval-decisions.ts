@@ -72,6 +72,12 @@ export interface ViewedApproval {
   entity_merge?: boolean;
   /** False for an always_per_event tool (every call is its own decision): no "always allow". */
   rule_eligible?: boolean;
+  /**
+   * The envelope digest of the timer-wait terms the SURFACE rendered, set only by a site that
+   * rendered them (the dossier). Never derived from the card: a surface that shows no terms
+   * leaves it unset and so echoes nothing, which keeps the wait held.
+   */
+  shown_envelope?: string | null;
 }
 
 type ApprovalReview = {
@@ -236,14 +242,12 @@ export function useApprovalDecisionMutations(
   }
 
   const approveMut = useOptimisticMutation<ApiResponse<ApprovalAction>, ViewedApproval, PendingSnapshot>({
-    mutationFn: ({ id, displayed_call, owner_delivery }) => owner_delivery
+    mutationFn: ({ id, displayed_call, owner_delivery, shown_envelope }) => owner_delivery
       ? redeemOwnerDeliveryAction({
         token: owner_delivery.approve_token,
         displayed_call,
-        // Echo the envelope digest only when its terms were on the card the owner saw.
-        ...(owner_delivery.envelope?.length && owner_delivery.envelope_digest
-          ? { shown_envelope: owner_delivery.envelope_digest }
-          : {}),
+        // Forward only what the rendering site set; the card alone never earns an echo.
+        ...(shown_envelope ? { shown_envelope } : {}),
       })
       : approveApproval(id, { displayed_call }),
     applyOptimisticUpdate: ({ id }) => dropFromPending(id),

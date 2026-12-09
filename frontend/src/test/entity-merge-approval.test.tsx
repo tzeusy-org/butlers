@@ -227,4 +227,35 @@ describe("summary-surface merge review", () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onConfirm.mock.calls[0][0]).toMatchObject({ id: "action-1", displayed_call: shown });
   });
+
+  it("never echoes an envelope digest: the merge summary renders no timer-wait terms", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify(diff)));
+    const onConfirm = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const card = {
+      subject_id: "s1",
+      generation: 2,
+      approve_token: "od1:approve",
+      reject_token: "od1:reject",
+      envelope: ["At most 2 wakes"],
+      envelope_digest: "d".repeat(64),
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <ApprovalCallReview
+          review={{ id: "action-1", merge: review, owner_delivery: card }}
+          onConfirm={onConfirm}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId("merge-review-source");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Approve merge…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Confirm merge" }));
+    const view = onConfirm.mock.calls[0][0];
+    expect(view.owner_delivery).toEqual(card);
+    expect(view.shown_envelope).toBeUndefined();
+  });
 });

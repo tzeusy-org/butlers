@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
@@ -41,7 +41,7 @@ vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), warning: vi.fn(), error: vi.fn() }),
 }));
 
-import { useApprovalDecisionMutations } from "./use-approval-decisions";
+import { ApprovalCallReview, useApprovalDecisionMutations } from "./use-approval-decisions";
 
 const SHOWN = { tool_name: "send_email", args_digest: "a".repeat(64) };
 const TOKENS = {
@@ -159,5 +159,56 @@ describe("owner-delivery decisions", () => {
     });
 
     expect(result.current.review?.owner_delivery).toEqual(TOKENS);
+  });
+
+  it("echoes the envelope digest only when the surface set it, never from the card", async () => {
+    const card = { ...TOKENS, envelope: ["At most 2 wakes"], envelope_digest: "d".repeat(64) };
+    const { result } = setup();
+
+    await act(async () => {
+      // A summary surface (Overview, butler tab) hands back the card but rendered no terms.
+      await result.current.approveMut.mutateAsync({
+        id: "a1",
+        displayed_call: SHOWN,
+        owner_delivery: card,
+      });
+      // The dossier rendered them and says so.
+      await result.current.approveMut.mutateAsync({
+        id: "a1",
+        displayed_call: SHOWN,
+        owner_delivery: card,
+        shown_envelope: card.envelope_digest,
+      });
+    });
+
+    const calls = vi.mocked(redeemOwnerDeliveryAction).mock.calls.map(([request]) => request);
+    expect(calls[0]).toEqual({ token: "od1:approve", displayed_call: SHOWN });
+    expect(calls[1]).toEqual({
+      token: "od1:approve",
+      displayed_call: SHOWN,
+      shown_envelope: card.envelope_digest,
+    });
+  });
+
+  it("a summary review of an envelope card confirms without a shown envelope", async () => {
+    const card = { ...TOKENS, envelope: ["At most 2 wakes"], envelope_digest: "d".repeat(64) };
+    const preview = {
+      title: "Send email",
+      facts: [{ label: "Body", value: "Reviewed" }],
+      displayed_call: SHOWN,
+    };
+    const onConfirm = vi.fn();
+    render(
+      <ApprovalCallReview
+        review={{ id: "a1", preview, owner_delivery: card } as never}
+        onConfirm={onConfirm}
+        onCancel={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve reviewed call" }));
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm.mock.calls[0][0].shown_envelope).toBeUndefined();
   });
 });
