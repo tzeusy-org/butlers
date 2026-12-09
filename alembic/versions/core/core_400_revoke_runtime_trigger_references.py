@@ -61,7 +61,7 @@ BEGIN
     FOR entry IN
         SELECT c.relname AS table_name FROM pg_class c
          WHERE c.relnamespace = to_regnamespace(quote_ident(schema_name))
-           AND c.relkind IN ('r', 'p')
+           AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
          ORDER BY c.relname
     LOOP
         BEGIN

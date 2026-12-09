@@ -71,7 +71,7 @@ def _tables(engine, schema: str) -> list[str]:
         rows = conn.execute(
             text(
                 "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-                "WHERE n.nspname = :schema AND c.relkind IN ('r', 'p') AND NOT c.relispartition "
+                "WHERE n.nspname = :schema AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition "
                 "ORDER BY 1"
             ),
             {"schema": schema},
@@ -220,7 +220,7 @@ def test_a_migrated_database_has_no_runtime_trigger_or_references_anywhere(db) -
             text(
                 "SELECT n.nspname || '.' || c.relname || ' ' || r.rolname FROM pg_class c "
                 "JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN pg_roles r "
-                "WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition "
+                "WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition "
                 "AND n.nspname = ANY(ARRAY['general', 'health']) "
                 "AND r.rolname ~ '^butler_[a-z0-9_]+_rw$' AND c.relowner <> r.oid "
                 "AND (has_table_privilege(r.oid, c.oid, 'TRIGGER') "
@@ -304,3 +304,24 @@ def test_a_table_the_migrator_cannot_touch_is_skipped_loudly_not_everything(db, 
     for table in others:
         assert not _held(engine, "general", table) & _REVOKED, table
     assert not _default_acl_privileges(engine, "general") & _REVOKED
+
+
+def test_views_are_narrowed_too(db) -> None:
+    """The ALL TABLES form reached views, and a view's TRIGGER allows INSTEAD OF triggers."""
+    db_url, engine = db
+    _migrate_to_legacy(db_url, engine)
+    with engine.connect() as conn:
+        views = [
+            row[0]
+            for row in conn.execute(
+                text(
+                    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = 'general' AND c.relkind IN ('v', 'm') ORDER BY 1"
+                )
+            )
+        ]
+    assert views, "general has no view to prove the loop covers views"
+    assert all(_REVOKED <= _held(engine, "general", view) for view in views)
+    command.upgrade(_config(db_url, "general"), "core_400")
+    for view in views:
+        assert not _held(engine, "general", view) & _REVOKED, view
