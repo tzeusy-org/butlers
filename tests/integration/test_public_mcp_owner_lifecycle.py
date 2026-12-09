@@ -1805,18 +1805,34 @@ def test_a_subscription_that_leaves_the_instance_socket_is_refused(copied):
         == pinned
     )
     before = _scalar(projection, "SELECT applied_at FROM mcp_local.manifest_applied")
-    try:
+    foreign = "host=/nonexistent-socket dbname=butlers user=butlers_projection_publisher"
+
+    def alter(statement):
         with projection.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.exec_driver_sql(
-                "ALTER SUBSCRIPTION butlers_public_sub CONNECTION "
-                "'host=192.0.2.10 port=5432 dbname=butlers user=butlers_projection_publisher'"
-            )
+            conn.exec_driver_sql(statement)
+
+    try:
+        # Stop the workers first: a live worker would retry the foreign conninfo and never drain.
+        alter("ALTER SUBSCRIPTION butlers_public_sub DISABLE")
+        _wait(
+            lambda: (
+                _scalar(
+                    projection,
+                    "SELECT count(*) FROM pg_stat_subscription WHERE "
+                    "subname='butlers_public_sub' AND pid IS NOT NULL",
+                )
+                == 0
+            ),
+            message="the subscription workers did not stop",
+        )
+        alter(f"ALTER SUBSCRIPTION butlers_public_sub CONNECTION '{foreign}'")
         refused = _run(topology, render_owner_program(manifest), success=False)
         assert b"existing subscription identity/options refused" in refused.output
         assert _scalar(projection, "SELECT applied_at FROM mcp_local.manifest_applied") == before
     finally:
-        with projection.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.exec_driver_sql(f"ALTER SUBSCRIPTION butlers_public_sub CONNECTION '{pinned}'")
+        # Always leave the subscription enabled on the pinned conninfo.
+        alter(f"ALTER SUBSCRIPTION butlers_public_sub CONNECTION '{pinned}'")
+        alter("ALTER SUBSCRIPTION butlers_public_sub ENABLE")
         # Later tests must not inherit a restarting apply worker or its lag.
         _wait(
             lambda: (
