@@ -33843,6 +33843,8 @@ export interface components {
             displayed_call?: components["schemas"]["DisplayedApprovalCall"] | null;
             /** Reason */
             reason?: string | null;
+            /** Shown Envelope */
+            shown_envelope?: string | null;
             /** Token */
             token: string;
         };
@@ -33853,6 +33855,10 @@ export interface components {
         OwnerDeliveryCard: {
             /** Approve Token */
             approve_token: string;
+            /** Envelope */
+            envelope?: string[] | null;
+            /** Envelope Digest */
+            envelope_digest?: string | null;
             /** Generation */
             generation: number;
             /** Reject Token */
