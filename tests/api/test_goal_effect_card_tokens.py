@@ -268,8 +268,8 @@ RECORDED = "c" * 64
 async def test_the_shown_envelope_counts_only_when_the_client_echoed_it(
     wired, monkeypatch: pytest.MonkeyPatch, echoed: str | None, passed: str | None
 ) -> None:
-    async def recorded(conn: Any, token: Any) -> str:
-        return RECORDED
+    async def recorded(conn: Any, token: Any) -> tuple[str, str]:
+        return "dashboard", RECORDED
 
     monkeypatch.setattr(routes.owner_delivery, "shown_envelope_of", recorded)
     decisions = _Decisions()
@@ -289,5 +289,50 @@ async def test_an_echo_without_a_recorded_digest_passes_none(
     decisions = _Decisions()
 
     await _approve(_Pool(GOAL), decisions, RECORDED)
+
+    assert decisions.events[1][1][-1] is None
+
+
+async def test_a_push_card_needs_no_echo_because_the_card_is_the_render(
+    wired, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def recorded(conn: Any, token: Any) -> tuple[str, str]:
+        return "telegram", RECORDED
+
+    monkeypatch.setattr(routes.owner_delivery, "shown_envelope_of", recorded)
+    decisions = _Decisions()
+
+    await _approve(_Pool(GOAL), decisions, None)
+
+    assert decisions.events[1][1][-1] == RECORDED
+
+
+@pytest.mark.parametrize("echoed", [None, "d" * 64])
+async def test_a_dashboard_request_with_no_or_wrong_echo_never_takes_the_push_branch(
+    wired, monkeypatch: pytest.MonkeyPatch, echoed: str | None
+) -> None:
+    async def recorded(conn: Any, token: Any) -> tuple[str, str]:
+        return "dashboard", RECORDED
+
+    monkeypatch.setattr(routes.owner_delivery, "shown_envelope_of", recorded)
+    decisions = _Decisions()
+
+    await _approve(_Pool(GOAL), decisions, echoed)
+
+    assert decisions.events[1][1][-1] is None
+
+
+async def test_the_branch_follows_the_presentation_not_the_requests_surface(
+    wired, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``_approve`` claims surface telegram; the dashboard presentation still needs an echo."""
+
+    async def recorded(conn: Any, token: Any) -> tuple[str, str]:
+        return "dashboard", RECORDED
+
+    monkeypatch.setattr(routes.owner_delivery, "shown_envelope_of", recorded)
+    decisions = _Decisions()
+
+    await _approve(_Pool(GOAL), decisions, None)  # surface="telegram" in the request
 
     assert decisions.events[1][1][-1] is None

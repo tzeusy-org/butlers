@@ -41,6 +41,9 @@ TOKEN_PREFIX: Final = "od1"
 #: ``od1:`` plus 43 base64url characters: 47 bytes, inside Telegram's 64-byte callback limit.
 TOKEN_NONCE_BYTES: Final = 32
 SURFACES: Final = frozenset({"dashboard", "telegram"})
+#: Surfaces whose card the server renders as the message text itself. The text a recorded
+#: envelope digest names is what the owner read there, so a tap on one needs no client echo.
+PUSH_SURFACES: Final = frozenset({"telegram"})
 ACTIONS: Final = frozenset({"approve", "reject", "ack"})
 DECISIONS: Final = frozenset({"approve", "reject"})
 #: Subject kinds whose authority takes approve/reject through its own ``decide`` callback.
@@ -465,22 +468,25 @@ async def present(
 LOCK_ORDER: Final = ("authority", "subject", "rfc0023|presentation|token")
 
 
-async def shown_envelope_of(conn: Any, token: object) -> str | None:
-    """The timer-wait envelope digest the token's presentation showed, or None.
+async def shown_envelope_of(conn: Any, token: object) -> tuple[str, str] | None:
+    """``(surface, digest)`` of the timer-wait envelope the token's presentation showed, or None.
 
     None for a malformed or unknown token and for a card that rendered no envelope; the
-    redemption itself refuses a token that is stale or does not belong to the subject.
+    redemption itself refuses a token that is stale or does not belong to the subject. The
+    surface is the presentation's own, never the request's.
     """
     verifier = token_verifier(token)
     if verifier is None:
         return None
-    value = await conn.fetchval(
-        "SELECT p.shown_envelope_digest FROM public.owner_delivery_tokens t "
+    row = await conn.fetchrow(
+        "SELECT p.surface, p.shown_envelope_digest FROM public.owner_delivery_tokens t "
         "JOIN public.owner_delivery_presentations p ON p.id = t.presentation_id "
         "WHERE t.verifier = $1",
         verifier,
     )
-    return value if isinstance(value, str) else None
+    if row is None or not isinstance(row["shown_envelope_digest"], str):
+        return None
+    return row["surface"], row["shown_envelope_digest"]
 
 
 async def lock_subject_of(conn: Any, presentation_id: UUID) -> bool:

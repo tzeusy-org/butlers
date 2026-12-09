@@ -460,6 +460,124 @@ async def _decision_window(connection: Any, action: PendingAction) -> timedelta 
     return action.expires_at - action.requested_at
 
 
+@dataclass(frozen=True, slots=True)
+class SupersededPresentations:
+    """What :func:`supersede_prestart_presentations` changed, and the generation to queue next."""
+
+    successor_generation: int
+    superseded_count: int
+    membership_changed: bool
+
+
+async def supersede_prestart_presentations(
+    connection: Any, intent: Any, database_now: datetime
+) -> SupersededPresentations:
+    """End every not-yet-started presentation of the intent and name the next generation.
+
+    Call under the action row lock, the open subject's lock and the delivery root's, in that
+    order. Shared by defer and by a goal card's supersede (bu-dhloi1.305.4): both replace what
+    the owner would have been sent with a successor presentation at the next generation.
+    """
+    presentations = await connection.fetch(
+        """
+        SELECT p.id, p.intent_id, p.presentation_generation, p.state
+          FROM approval_delivery_presentations AS p
+         WHERE p.intent_id = $1
+            OR p.cohort_id IN (
+                SELECT m.cohort_id FROM approval_delivery_cohort_members AS m
+                 WHERE m.intent_id = $1
+            )
+         ORDER BY p.presentation_generation, p.id
+         FOR UPDATE
+        """,
+        intent["id"],
+    )
+    highest_generation = max(
+        (
+            int(item["presentation_generation"])
+            for item in presentations
+            if item["intent_id"] == intent["id"]
+        ),
+        default=0,
+    )
+    successor_generation = highest_generation + 1
+    if successor_generation > 1000:
+        raise ValueError("approval delivery presentation generation limit reached")
+
+    tag = await connection.execute(
+        """
+        UPDATE approval_delivery_presentations
+           SET state = 'superseded', last_reason_code = 'defer_rescheduled',
+               next_attempt_at = NULL, claim_token = NULL,
+               claim_expires_at = NULL, updated_at = $2
+         WHERE intent_id = $1 AND state = ANY($3::text[])
+        """,
+        intent["id"],
+        database_now,
+        list(_PRESTART_STATES),
+    )
+    superseded_count = _affected_rows(tag)
+
+    cohort_id, membership_changed = await _mark_cohort_membership_ineligible(
+        connection,
+        intent_id=intent["id"],
+    )
+    if cohort_id is not None:
+        await _cancel_empty_cohort_before_handoff(connection, cohort_id)
+    return SupersededPresentations(successor_generation, superseded_count, membership_changed)
+
+
+async def insert_successor_presentation(
+    connection: Any,
+    intent: Any,
+    *,
+    successor_generation: int,
+    not_before: datetime,
+    reason_code: str,
+) -> None:
+    """Queue the next ``single`` presentation of the intent, ready at ``not_before``."""
+    await connection.execute(
+        """
+        INSERT INTO approval_delivery_presentations (
+            intent_id, cohort_id, subject_key, subject_kind, presentation_mode,
+            presentation_generation, presentation_key, state, last_reason_code,
+            not_before, next_attempt_at
+        ) VALUES ($1, NULL, $2::text, 'action', 'single', $3::integer,
+                  $2::text || ':p:' || ($3::integer)::text,
+                  'ready', $5, $4, $4)
+        """,
+        intent["id"],
+        intent["action_key"],
+        successor_generation,
+        not_before,
+        reason_code,
+    )
+
+
+async def requeue_push_after_supersede(
+    connection: Any, action_id: uuid.UUID, now: datetime
+) -> bool:
+    """Queue a fresh push presentation for an action whose owner card was superseded.
+
+    A goal card whose timer-wait terms changed (bu-dhloi1.305.4): the cards already sent are
+    stale (the subject's generation advanced), so the not-yet-started presentations end and one
+    ready successor is queued at the next generation, due now. Call with the action row and the
+    open subject locked. False when the action has no delivery intent (nothing is ever pushed).
+    """
+    intent = await _lock_delivery_root(connection, action_id)
+    if intent is None:
+        return False
+    superseded = await supersede_prestart_presentations(connection, intent, now)
+    await insert_successor_presentation(
+        connection,
+        intent,
+        successor_generation=superseded.successor_generation,
+        not_before=now,
+        reason_code="defer_rescheduled",
+    )
+    return True
+
+
 async def defer_pending_action(
     source: Any,
     *,
@@ -529,52 +647,10 @@ async def defer_pending_action(
         if intent is None:
             return DeferTransition(action, False, delivery_missing=True)
 
-        presentations = await connection.fetch(
-            """
-            SELECT p.id, p.intent_id, p.presentation_generation, p.state
-              FROM approval_delivery_presentations AS p
-             WHERE p.intent_id = $1
-                OR p.cohort_id IN (
-                    SELECT m.cohort_id FROM approval_delivery_cohort_members AS m
-                     WHERE m.intent_id = $1
-                )
-             ORDER BY p.presentation_generation, p.id
-             FOR UPDATE
-            """,
-            intent["id"],
-        )
-        highest_generation = max(
-            (
-                int(item["presentation_generation"])
-                for item in presentations
-                if item["intent_id"] == intent["id"]
-            ),
-            default=0,
-        )
-        successor_generation = highest_generation + 1
-        if successor_generation > 1000:
-            raise ValueError("approval delivery presentation generation limit reached")
-
-        tag = await connection.execute(
-            """
-            UPDATE approval_delivery_presentations
-               SET state = 'superseded', last_reason_code = 'defer_rescheduled',
-                   next_attempt_at = NULL, claim_token = NULL,
-                   claim_expires_at = NULL, updated_at = $2
-             WHERE intent_id = $1 AND state = ANY($3::text[])
-            """,
-            intent["id"],
-            database_now,
-            list(_PRESTART_STATES),
-        )
-        superseded_count = _affected_rows(tag)
-
-        cohort_id, membership_changed = await _mark_cohort_membership_ineligible(
-            connection,
-            intent_id=intent["id"],
-        )
-        if cohort_id is not None:
-            await _cancel_empty_cohort_before_handoff(connection, cohort_id)
+        superseded = await supersede_prestart_presentations(connection, intent, database_now)
+        successor_generation = superseded.successor_generation
+        superseded_count = superseded.superseded_count
+        membership_changed = superseded.membership_changed
 
         ambiguous_count, delivered_count, attempt_count = await _delivery_evidence_counts(
             connection, intent["id"]
@@ -596,20 +672,12 @@ async def defer_pending_action(
             )
             return DeferTransition(PendingAction.from_row(latest) if latest else None, False)
 
-        await connection.execute(
-            """
-            INSERT INTO approval_delivery_presentations (
-                intent_id, cohort_id, subject_key, subject_kind, presentation_mode,
-                presentation_generation, presentation_key, state, last_reason_code,
-                not_before, next_attempt_at
-            ) VALUES ($1, NULL, $2::text, 'action', 'single', $3::integer,
-                      $2::text || ':p:' || ($3::integer)::text,
-                      'ready', 'defer_rescheduled', $4, $4)
-            """,
-            intent["id"],
-            intent["action_key"],
-            successor_generation,
-            due_at,
+        await insert_successor_presentation(
+            connection,
+            intent,
+            successor_generation=successor_generation,
+            not_before=due_at,
+            reason_code="defer_rescheduled",
         )
         if subject_id is not None:
             await advance_generation(connection, subject_id)

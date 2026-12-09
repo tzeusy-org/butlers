@@ -19,6 +19,7 @@ from typing import Any
 from butlers.core import owner_delivery as od
 from butlers.core import owner_delivery_holds as holds
 from butlers.core.wait_approval import parse_envelope_fact
+from butlers.modules.approvals.notifications import card_envelope_digest
 from butlers.modules.approvals.previews import args_digest
 
 #: Card actions minted for an approval presentation. ``ack`` exists in the ledger for
@@ -148,6 +149,10 @@ async def prepare_telegram_presentation(
 ) -> od.Presentation:
     """Open the subject and its Telegram presentation for one fenced RFC 0023 claim.
 
+    The presentation records the timer-wait envelope digest only when the card text built from
+    this locked action contains it (``card_envelope_digest``); the delivery repository checks
+    again under the lock that the text it sends shows exactly that digest (bu-dhloi1.305.4).
+
     Call with the action row locked. The RFC 0023 claim is mapped to the owner-delivery
     presentation so the handoff marker and result settle the same presentation.
     """
@@ -162,6 +167,7 @@ async def prepare_telegram_presentation(
         actions=APPROVAL_ACTIONS,
         expires_at=token_expiry(action, now),
         legacy_ref=legacy,
+        shown_envelope_digest=card_envelope_digest(action),
     )
     await _map(conn, store="approval_action", source_id=str(action["id"]), subject_id=subject.id)
     await _map(conn, store="rfc0023_intent", source_id=str(intent_id), subject_id=subject.id)
@@ -181,6 +187,20 @@ async def prepare_telegram_presentation(
             detail={"store": "rfc0023_presentation"},
         )
     return presentation
+
+
+async def recorded_envelope_digest(
+    conn: Any, rfc_presentation_id: Any, rfc_generation: int
+) -> str | None:
+    """The envelope digest the bridged owner-delivery presentation recorded, if any."""
+    presentation_id = await owner_presentation_for(conn, rfc_presentation_id, rfc_generation)
+    if presentation_id is None:
+        return None
+    value = await conn.fetchval(
+        "SELECT shown_envelope_digest FROM public.owner_delivery_presentations WHERE id = $1",
+        presentation_id,
+    )
+    return value if isinstance(value, str) else None
 
 
 async def owner_presentation_for(
@@ -435,6 +455,7 @@ __all__ = [
     "owner_presentation_for",
     "parity",
     "prepare_telegram_presentation",
+    "recorded_envelope_digest",
     "present_on_dashboard",
     "rfc0023_presentation_ref",
     "token_expiry",

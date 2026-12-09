@@ -3841,9 +3841,21 @@ async def _redeem_owner_delivery(
     return result
 
 
-def _echoed_envelope(recorded: str | None, echoed: str | None) -> str | None:
-    """The recorded digest, only when the client echoed exactly it; else none (wait stays held)."""
-    return recorded if recorded is not None and echoed == recorded else None
+def _shown_envelope(shown: tuple[str, str] | None, echoed: str | None) -> str | None:
+    """The digest to pass as shown for a token, or None (the wait stays held).
+
+    ``shown`` is the token's own presentation ``(surface, digest)``. A push surface (the
+    Telegram card) is the server-rendered text, so its recorded digest stands without a client
+    echo. Every other surface, the dashboard included, counts only when the client echoed exactly
+    the digest it rendered. The branch is keyed on the presentation's surface, so a request
+    with no echo can never fall into the push case.
+    """
+    if shown is None:
+        return None
+    surface, recorded = shown
+    if surface in owner_delivery.PUSH_SURFACES:
+        return recorded
+    return recorded if echoed == recorded else None
 
 
 def _goal_decision_placeholder(verb: str, expected: str, action_id: UUID) -> dict[str, Any]:
@@ -3994,7 +4006,7 @@ async def approve_owning_action(
                     parsed_id,
                     OwnerContext(actor_id, owner_delivery_surface or "dashboard"),
                     # What the token's own card showed, counted only if the client rendered it too.
-                    shown_envelope=_echoed_envelope(
+                    shown_envelope=_shown_envelope(
                         await owner_delivery.shown_envelope_of(conn, owner_delivery_token),
                         echoed_envelope,
                     ),

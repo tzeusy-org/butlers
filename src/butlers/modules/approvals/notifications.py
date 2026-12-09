@@ -8,6 +8,7 @@ remains readable but has no sender here.
 
 from __future__ import annotations
 
+import json
 import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from butlers.core.wait_approval import parse_envelope_fact, render_envelope_fact
 from butlers.modules.approvals.entity_merge_review import is_entity_merge_tool
 from butlers.modules.approvals.lineage_facts import lineage_facts
 from butlers.modules.approvals.previews import defang_urls, resolve_call_preview
@@ -86,6 +88,8 @@ class ApprovalCard:
 
     message: str
     offer_decision: bool
+    #: Digest of the timer-wait terms the message text actually contains; None when it has none.
+    envelope_digest: str | None = None
 
 
 def _span(value: str) -> str:
@@ -106,6 +110,16 @@ def _claim_span(value: Any) -> str:
     if len(text) > _CLAIM_MAX_CHARS:
         text = text[: _CLAIM_MAX_CHARS - 1] + "\u2026"
     return _span(text)
+
+
+def _stored_fact(raw: Any) -> Any:
+    """The stored ``goal_envelope`` as a mapping (the column is JSONB, a string in some reads)."""
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return None
+    return raw
 
 
 def render_approval_card(
@@ -165,6 +179,21 @@ def render_approval_card(
                 lines.extend((f"{fact.label}:", _span(value)))
             else:
                 lines.append(f"{fact.label}: {_span(value)}")
+        # A timer wait's terms ride on the card only whole: when they do not fit, the card is
+        # the plain one and records no digest, so approving it never taps the wait.
+        envelope = parse_envelope_fact(_stored_fact(action.get("goal_envelope")))
+        if envelope is not None:
+            block = (
+                "Follow-up this approval allows:",
+                *(f"  {_span(line)}" for line in render_envelope_fact(envelope)),
+            )
+            message = "\n".join((*lines, *block, *tail))
+            if _utf16_units(message) <= CARD_FIT_BUDGET:
+                return ApprovalCard(
+                    message=message,
+                    offer_decision=True,
+                    envelope_digest=envelope["approval_digest"],
+                )
         message = "\n".join((*lines, *tail))
         if _utf16_units(message) <= CARD_FIT_BUDGET:
             return ApprovalCard(message=message, offer_decision=True)
@@ -180,6 +209,14 @@ def render_approval_card(
     )
     message = "\n".join((f"Approval needed: {tool_name}", guidance, *tail))
     return ApprovalCard(message=message, offer_decision=False)
+
+
+def card_envelope_digest(action: Mapping[str, Any]) -> str | None:
+    """The timer-wait digest the action's card text would contain, or None when it shows none."""
+    try:
+        return render_approval_card(action).envelope_digest
+    except ValueError:  # a card that cannot render is never sent, so it shows no terms
+        return None
 
 
 def format_approval_request_message(
@@ -270,6 +307,7 @@ def build_approval_digest_envelope(
 
 __all__ = [
     "CARD_FIT_BUDGET",
+    "card_envelope_digest",
     "ApprovalCard",
     "ApprovalPushRuntime",
     "build_approval_digest_envelope",

@@ -645,11 +645,21 @@ the other leaves do not.
   that presentation's approve token passes the digest to `OwnerDecisions.approve(shown_envelope=)`,
   which records it on the receipt and so satisfies the wait's gate. Superseding with the same
   digest is a no-op; a different envelope on the same effect supersedes again.
-- Still held: a surface that renders no envelope (the Telegram card) records no digest, so an
-  approval there decides the effect and wakes nothing. A failed supersede after the wait committed
-  is logged and leaves the wait held. The tap path is live only with `OWNER_DECISIONS_LIVE` and
-  `WAIT_UNTIL_LIVE` on, both dark; neither is flipped here. Re-queueing a push card after a
-  supersede is not built.
+- The push card (T2b-C): the same supersede queues a successor push presentation when a card was
+  already sent (`requeue_push_after_supersede`, sharing `supersede_prestart_presentations` and
+  `insert_successor_presentation` with `defer_pending_action`; no delivery intent means nothing is
+  pushed and nothing is queued). The Telegram card carries a block "Follow-up this approval
+  allows:" built from the stored fact (defanged, inside `CARD_FIT_BUDGET`); when the block does
+  not fit it is left out whole. The presentation records the fact's digest only when the card
+  text built from the locked action contains it, and `mark_handoff_started` refuses to start the
+  send unless the text just rendered, the stored fact and the recorded digest still agree. A tap on
+  a push presentation hands the recorded digest to the decision with no client echo; the branch is
+  keyed on the token's own presentation surface (`PUSH_SURFACES`), so a dashboard request with no
+  echo never reaches it. A retraction or a later supersede advances the subject generation, so the old
+  button refuses.
+- Still held: a failed supersede after the wait committed is logged and leaves the wait held. The
+  tap path is live only with `OWNER_DECISIONS_LIVE` and `WAIT_UNTIL_LIVE` on, both dark; neither
+  is flipped here.
 - `transition` may name only the live owner's subject; "any subject" or another entity is refused
   `resource`. It is read from the perception timeline through an injected
   `GoalRunner(timeline=...)` source (`conditions.timeline_reader`, no floor, so a late commit

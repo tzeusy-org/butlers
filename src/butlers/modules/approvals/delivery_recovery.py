@@ -22,12 +22,14 @@ from butlers.metrics_registry import get_or_create_gauge
 from butlers.modules.approvals.notifications import (
     build_approval_digest_envelope,
     build_approval_request_envelope,
+    card_envelope_digest,
 )
 from butlers.modules.approvals.owner_delivery_bridge import (
     action_effect_class,
     open_approval_subject,
     owner_presentation_for,
     prepare_telegram_presentation,
+    recorded_envelope_digest,
 )
 from butlers.modules.approvals.previews import args_digest
 from butlers.perception import flags
@@ -42,6 +44,30 @@ approval_delivery_backlog = get_or_create_gauge(
     "Current content-blind approval delivery backlog by owning schema and kind.",
     labelnames=["schema", "kind"],
 )
+
+
+def _card_action(row: Any, tool_args: Any) -> dict[str, Any]:
+    """The action mapping the card renderer reads, from a locked or claimed action row."""
+    return {
+        "tool_args": tool_args,
+        "origin": row["origin"],
+        "id": row["id"],
+        "tool_name": row["tool_name"],
+        "requested_at": row["requested_at"],
+        "expires_at": row["expires_at"],
+        "why": row["why"],
+        "blast_radius": row["blast_radius"],
+        "reversibility": row["reversibility"],
+        "goal_id": row["goal_id"],
+        "goal_invocation_id": row["goal_invocation_id"],
+        "goal_depth": row["goal_depth"],
+        "goal_exposed": row["goal_exposed"],
+        "goal_origin": row["goal_origin"],
+        "goal_exposure_cause": row["goal_exposure_cause"],
+        "goal_rule_possible": row["goal_rule_possible"],
+        "goal_audience": row["goal_audience"],
+        "goal_envelope": row["goal_envelope"],
+    }
 
 
 def _claim_key(claim: DeliveryClaim) -> tuple[Any, int, int]:
@@ -116,6 +142,8 @@ class ApprovalDeliveryRepository:
         # Digest of the stored call each fenced claim last rendered; consumed by
         # mark_handoff_started so the persisted digest is the one the card showed.
         self._rendered_digests: dict[tuple[Any, int, int], str] = {}
+        # The timer-wait envelope digest the rendered card text contains (None: it shows none).
+        self._rendered_envelopes: dict[tuple[Any, int, int], str | None] = {}
         self._holds: bool | None = None
 
     async def _not_held(self, action: str, *, fresh_only: bool = False) -> str:
@@ -413,7 +441,8 @@ class ApprovalDeliveryRepository:
                    pa.id, pa.tool_name, pa.requested_at, pa.expires_at,
                    pa.why, pa.blast_radius, pa.reversibility, pa.tool_args, pa.origin,
                    pa.goal_id, pa.goal_invocation_id, pa.goal_depth, pa.goal_exposed,
-                   pa.goal_origin, pa.goal_exposure_cause, pa.goal_rule_possible, pa.goal_audience
+                   pa.goal_origin, pa.goal_exposure_cause, pa.goal_rule_possible, pa.goal_audience,
+                   pa.goal_envelope
               FROM approval_delivery_presentations AS p
               JOIN approval_delivery_intents AS i ON i.id = p.intent_id
               JOIN pending_actions AS pa ON pa.id = i.action_id
@@ -434,27 +463,14 @@ class ApprovalDeliveryRepository:
                 # One entry per presentation: a re-claim supersedes any abandoned render.
                 for stale in [k for k in self._rendered_digests if k[0] == claim.presentation_id]:
                     del self._rendered_digests[stale]
+                for stale in [k for k in self._rendered_envelopes if k[0] == claim.presentation_id]:
+                    del self._rendered_envelopes[stale]
                 self._rendered_digests[_claim_key(claim)] = args_digest(tool_args)
+                self._rendered_envelopes[_claim_key(claim)] = card_envelope_digest(
+                    _card_action(row, tool_args)
+                )
             return DirectRenderSubject(
-                action={
-                    "tool_args": tool_args,
-                    "origin": row["origin"],
-                    "id": row["id"],
-                    "tool_name": row["tool_name"],
-                    "requested_at": row["requested_at"],
-                    "expires_at": row["expires_at"],
-                    "why": row["why"],
-                    "blast_radius": row["blast_radius"],
-                    "reversibility": row["reversibility"],
-                    "goal_id": row["goal_id"],
-                    "goal_invocation_id": row["goal_invocation_id"],
-                    "goal_depth": row["goal_depth"],
-                    "goal_exposed": row["goal_exposed"],
-                    "goal_origin": row["goal_origin"],
-                    "goal_exposure_cause": row["goal_exposure_cause"],
-                    "goal_rule_possible": row["goal_rule_possible"],
-                    "goal_audience": row["goal_audience"],
-                },
+                action=_card_action(row, tool_args),
                 origin_butler=row["origin_butler"],
             )
         counted_free = await self._not_held("i.action_id")
@@ -587,6 +603,7 @@ class ApprovalDeliveryRepository:
         self._validate_reason(reason_code)
         # A retried claim re-renders under a new fence; its old digest is stale.
         self._rendered_digests.pop(_claim_key(claim), None)
+        self._rendered_envelopes.pop(_claim_key(claim), None)
         async with self._pool.acquire() as connection:
             async with connection.transaction():
                 current = await connection.fetchrow(
@@ -637,6 +654,40 @@ class ApprovalDeliveryRepository:
                 )
                 return True
 
+    async def _envelope_still_shown(
+        self, connection: Any, claim: DeliveryClaim, rendered: str | None
+    ) -> bool:
+        """The text about to be sent shows exactly the envelope the presentation recorded.
+
+        Under the action lock: the card the owner will get was rendered from the stored fact
+        (``rendered``, None when its text carries none), the stored fact is still that one, and
+        the owner-delivery presentation recorded the same digest. Any difference refuses the
+        start, so a digest is never recorded for terms the sent text does not contain.
+        """
+        row = await connection.fetchrow(
+            """
+            SELECT pa.id, pa.tool_name, pa.tool_args, pa.requested_at, pa.expires_at,
+                   pa.why, pa.blast_radius, pa.reversibility, pa.origin,
+                   pa.goal_id, pa.goal_invocation_id, pa.goal_depth, pa.goal_exposed,
+                   pa.goal_origin, pa.goal_exposure_cause, pa.goal_rule_possible,
+                   pa.goal_audience, pa.goal_envelope
+              FROM approval_delivery_presentations AS p
+              JOIN approval_delivery_intents AS i ON i.id = p.intent_id
+              JOIN pending_actions AS pa ON pa.id = i.action_id
+             WHERE p.id = $1
+            """,
+            claim.presentation_id,
+        )
+        if row is None:
+            return False
+        current = card_envelope_digest(_card_action(row, _as_tool_args(row["tool_args"])))
+        if current != rendered:
+            return False
+        recorded = await recorded_envelope_digest(
+            connection, claim.presentation_id, claim.presentation_generation
+        )
+        return recorded == rendered
+
     async def mark_handoff_started(self, claim: DeliveryClaim) -> bool:
         """Commit the final cancellation-safe marker under action-first locks."""
         async with self._pool.acquire() as connection:
@@ -646,6 +697,11 @@ class ApprovalDeliveryRepository:
                 if not eligible:
                     return False
                 rendered_digest = self._rendered_digests.pop(_claim_key(claim), None)
+                rendered_envelope = self._rendered_envelopes.pop(_claim_key(claim), None)
+                if claim.presentation_mode == "single" and not await self._envelope_still_shown(
+                    connection, claim, rendered_envelope
+                ):
+                    return False
                 current_args = await connection.fetchval(
                     """
                     SELECT pa.tool_args

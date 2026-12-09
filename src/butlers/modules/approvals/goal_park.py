@@ -33,7 +33,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from butlers.modules.approvals.delivery_lifecycle import transition_pending_action
+from butlers.modules.approvals.delivery_lifecycle import (
+    requeue_push_after_supersede,
+    transition_pending_action,
+)
 from butlers.modules.approvals.events import ApprovalEventType, record_approval_event
 from butlers.modules.approvals.gate import RULE_PREPARED_TOOLS, admit_standing_rule
 from butlers.modules.approvals.goal_claim import GOAL_CLAIM_PREDICATE
@@ -479,6 +482,10 @@ async def supersede_goal_card(
         )
         if subject_id is not None:
             await od.advance_generation(connection, subject_id)
+            # Sent push cards are stale now; the owner is asked again with a fresh one.
+            await requeue_push_after_supersede(
+                connection, action_id, await connection.fetchval("SELECT clock_timestamp()")
+            )
         await connection.execute(
             "UPDATE pending_actions SET goal_envelope = ($2::text)::jsonb WHERE id = $1",
             action_id,

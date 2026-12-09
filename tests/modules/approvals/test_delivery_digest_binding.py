@@ -39,6 +39,7 @@ class _Pool:
             "goal_exposure_cause": "read",
             "goal_rule_possible": False,
             "goal_audience": None,
+            "goal_envelope": None,
         }
 
 

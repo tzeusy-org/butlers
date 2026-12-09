@@ -9,6 +9,7 @@ real one against the wait gate).
 
 from __future__ import annotations
 
+import json
 import shutil
 import uuid
 from datetime import UTC, datetime
@@ -20,15 +21,23 @@ from fastapi import HTTPException
 
 from butlers.api.routers import approvals as routes
 from butlers.core import owner_delivery as od
+from butlers.core.approval_delivery_worker import ApprovalDeliveryWorker, HandoffResult
 from butlers.core.wait_approval import envelope_digest, envelope_fact
+from butlers.modules.approvals.delivery_recovery import (
+    ApprovalDeliveryRenderer,
+    ApprovalDeliveryRepository,
+)
 from butlers.modules.approvals.goal_park import supersede_goal_card
 from butlers.modules.approvals.owner_delivery_bridge import (
     dashboard_envelope_fact,
     present_on_dashboard,
 )
 from tests.integration.test_owner_delivery_ledger import (  # noqa: F401
+    _RECIPIENT,
+    _card_tokens,
     _enable,
     _park,
+    _Runtime,
     ledger_pool,
 )
 
@@ -258,3 +267,121 @@ async def test_a_presentations_shown_digest_is_immutable(ledger_pool) -> None:  
                 card.id,
                 value,
             )
+
+
+# --- the push surface (bu-dhloi1.305.4) ----------------------------------------------------
+
+_SENT = "Follow-up this approval allows:"
+
+
+async def _presentations(pool: Any, action_id: uuid.UUID) -> list[tuple[int, str]]:
+    rows = await pool.fetch(
+        "SELECT p.presentation_generation g, p.state FROM approval_delivery_presentations p "
+        "JOIN approval_delivery_intents i ON i.id = p.intent_id WHERE i.action_id = $1 "
+        "ORDER BY 1",
+        action_id,
+    )
+    return [(r["g"], r["state"]) for r in rows]
+
+
+async def _drain(pool: Any, result: Any) -> _Runtime:
+    runtime = _Runtime(result)
+    worker = ApprovalDeliveryWorker(
+        ApprovalDeliveryRepository(pool), ApprovalDeliveryRenderer(), runtime
+    )
+    while await worker.process_one():
+        pass
+    return runtime
+
+
+async def test_supersede_queues_one_successor_push_and_a_retry_queues_none(
+    ledger_pool,  # noqa: F811
+) -> None:
+    pool = ledger_pool
+    action_id, goal = await _goal_card(pool)
+    await _drain(pool, HandoffResult("confirmed", provider_reference="8"))
+    before = await _presentations(pool, action_id)
+    assert [s for _, s in before] == ["delivered"]
+
+    await supersede_goal_card(pool, goal, action_id, _fact())
+    once = await _presentations(pool, action_id)
+    await supersede_goal_card(pool, goal, action_id, _fact())
+
+    assert await _presentations(pool, action_id) == once
+    assert [s for _, s in once].count("ready") == 1
+    assert len(once) == len(before) + 1
+    assert once[-1][0] == max(g for g, _ in before) + 1
+
+
+async def test_the_sent_card_shows_the_terms_and_a_tap_on_it_needs_no_echo(
+    ledger_pool,  # noqa: F811
+) -> None:
+    pool = ledger_pool
+    action_id, goal = await _goal_card(pool)
+    fact = _fact()
+    await supersede_goal_card(pool, goal, action_id, fact)
+
+    runtime = await _drain(pool, HandoffResult("confirmed", provider_reference="9"))
+
+    sent = runtime.envelopes[-1]
+    assert _SENT in sent["delivery"]["message"]
+    token = _card_tokens(sent)[0]
+    assert await od.shown_envelope_of(pool, token) == ("telegram", fact["approval_digest"])
+
+    decisions = _Decisions()
+    await routes.approve_owning_action(
+        parsed_id=action_id,
+        actor_id="owner:synthetic",
+        edits=None,
+        action_butler="relationship",
+        target_pool=pool,
+        db_mgr=object(),
+        mcp_mgr=object(),
+        owner_delivery_token=token,
+        owner_delivery_surface="telegram",
+        owner_decisions=decisions,
+        echoed_envelope=None,
+    )
+    assert decisions.shown == [fact["approval_digest"]]
+
+
+async def test_a_card_that_cannot_hold_the_terms_records_no_digest(
+    ledger_pool,  # noqa: F811
+) -> None:
+    pool = ledger_pool
+    action_id, goal = await _goal_card(pool)
+    await pool.execute(
+        "UPDATE pending_actions SET tool_args = jsonb_build_object('chat_id', 'synthetic', "
+        "'text', repeat('x', 3450)) WHERE id = $1",
+        action_id,
+    )
+    await supersede_goal_card(pool, goal, action_id, _fact())
+
+    runtime = await _drain(pool, HandoffResult("confirmed", provider_reference="9"))
+
+    sent = runtime.envelopes[-1]
+    assert _SENT not in sent["delivery"]["message"]
+    for token in _card_tokens(sent):
+        assert await od.shown_envelope_of(pool, token) is None
+
+
+async def test_the_start_is_refused_when_the_stored_fact_changed_after_the_render(
+    ledger_pool,  # noqa: F811
+) -> None:
+    pool = ledger_pool
+    action_id, goal = await _goal_card(pool)
+    await supersede_goal_card(pool, goal, action_id, _fact())
+    repository = ApprovalDeliveryRepository(pool)
+    claim = await repository.claim_next()
+    assert claim is not None
+    assert await repository.load_render_subject(claim) is not None
+    assert await repository.prepare_owner_delivery(claim, _RECIPIENT)
+
+    other = _fact("c")
+    await pool.execute(
+        "UPDATE pending_actions SET goal_envelope = ($2::text)::jsonb WHERE id = $1",
+        action_id,
+        json.dumps(other),
+    )
+
+    assert await repository.mark_handoff_started(claim) is False
