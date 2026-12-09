@@ -2066,6 +2066,10 @@ domain the Luhn rule is unchanged.
 The only blocked page was `finance_records` `facts`: each fact's generated
 `idempotency_key` scored as entropy, so seven rows reached the drop threshold.
 Marking `idempotency_key` and `request_id` on both fact tables removes that.
+A mark trusts its column to hold generated references: these two are hashes
+or request ids written by the fact tools, and a caller-supplied value that is
+a bare random secret is the accepted residual, while every prefixed token
+shape, PEM block and signed URL is still redacted.
 The remaining hits are single attachment filenames and alert reasons in
 transaction `metadata`, at most four per 200-row page; their JSON paths carry
 a list index, which the path mark does not match, so they stay scanned.
