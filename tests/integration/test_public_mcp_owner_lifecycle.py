@@ -3,6 +3,26 @@
 One genuine topology amortizes full nine-schema migration. Every case restores
 its own state; these tests never replace the renderer, publication, peer path,
 apply worker, source migrations or owning source triggers with stand-ins.
+
+Requirement coverage, by test:
+
+- REQ-public-mcp-projection-003: ``test_actual_full_copy_catalog_views_freshness_and_noop`` (the
+  subscription, the initial copy and the rerun no-op), the interruption, journal and teardown
+  cases (a rebuild leaves no slot, a stopped run resumes).
+- REQ-public-mcp-projection-008: ``test_actual_tcp_principals_and_no_credential_guards`` and
+  ``test_primary_isolation_grants_stats_connection_limit_and_credential_custody``; the rebuild
+  from scratch is the missing-slot case. The restore-drill scenario is
+  ``tests/scripts/test_public_mcp_restore_scope.py``.
+- REQ-database-security-016: ``test_actual_tcp_principals_and_no_credential_guards`` (local peer
+  login only, TCP refused, no publisher credential, no member) and
+  ``test_primary_isolation_grants_stats_connection_limit_and_credential_custody``.
+- REQ-public-mcp-projection-009: ``test_real_privileges_inbox_cap_and_definer_search_path``.
+- REQ-public-mcp-projection-010: ``test_actual_full_copy_catalog_views_freshness_and_noop``
+  (``mcp_read.replication_as_of()`` reads the subscription) and the privileges case.
+- REQ-public-mcp-projection-011: ``test_missing_slot_rebuilds_stale_data_and_invalid_slot_refuses``.
+- REQ-public-mcp-projection-012: ``test_filtered_families_propagate_real_iud_with_healthy_neighbors``,
+  ``test_hiding_an_entity_hides_its_facts_edges_and_counts_until_it_returns`` and
+  ``test_canaries_in_excluded_sources_are_absent_after_a_full_sync``.
 """
 
 from __future__ import annotations

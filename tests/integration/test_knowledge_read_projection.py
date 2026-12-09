@@ -1019,7 +1019,10 @@ async def _general_edge(conn, subject, obj, predicate="knows", *, withheld=False
 async def test_search_and_fetch_keep_the_chatgpt_shape_and_never_reach_finance(
     projected, primary, reader
 ):
-    """REQ-public-mcp-surface-003/004: exact shapes, no finance item, a 16 KiB cut, proposals."""
+    """REQ-public-mcp-surface-003 and REQ-public-mcp-surface-004.
+
+    Exact shapes, no finance item, a 16 KiB cut and proposal status.
+    """
     from butlers.knowledge_read.search import FETCH_TEXT_BYTES, fetch, search
 
     person = await _entity(primary, "Quillonar Vargastead", aliases=["Quill V"])

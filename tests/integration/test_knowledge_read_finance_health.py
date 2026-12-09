@@ -1,7 +1,7 @@
 """Finance and health readers over a genuinely replicated projection (RFC 0039 D10).
 
 Source rows are written on the primary, replicate through the real publication and are read as
-``mcp_public_ro``. Covers REQ-public-mcp-surface-009, -010, -011 and -014.
+``mcp_public_ro``. Covers REQ-public-mcp-surface-009, -010, -011 and REQ-public-mcp-surface-014.
 """
 
 from __future__ import annotations

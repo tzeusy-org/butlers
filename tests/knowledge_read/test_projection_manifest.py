@@ -1,4 +1,8 @@
-"""The exposure decision stays explicit, closed and independent of live discovery."""
+"""The exposure decision stays explicit, closed and independent of live discovery.
+
+REQ-public-mcp-projection-001: a column or table with no manifest entry is never published, and
+every published column carries a publishable class.
+"""
 
 import tomllib
 from dataclasses import FrozenInstanceError

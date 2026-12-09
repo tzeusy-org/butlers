@@ -2,6 +2,15 @@
 
 One module topology amortizes the nine-schema migration cost. Each control owns
 and rolls back its changes, so malformed catalog cases do not rebuild 479 tables.
+
+REQ-public-mcp-projection-001: the publication equals the manifest and reconcile is a real no-op
+(``test_complete_manifest_reconcile_is_real_noop_and_primary_only``), a column or table the
+manifest does not name is not published (``test_publication_action_explicit_columns_filters_and_wildcards``,
+``test_catalog_guards_precede_ddl_with_healthy_companions``) and a dropped or renamed published
+column fails the catalog check.
+REQ-public-mcp-projection-012: ``test_fact_and_entity_filter_iud_uses_actual_publication_expressions``
+and ``test_remaining_filtered_sources_iud_through_owning_writers`` run the row filters of the
+published fact, entity and edge tables through their real writers.
 """
 
 from __future__ import annotations

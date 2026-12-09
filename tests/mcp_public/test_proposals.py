@@ -1,4 +1,4 @@
-"""``propose_fact`` arguments, ids and inbox write mapping (REQ-public-mcp-proposals-001, -002, -003).
+"""``propose_fact`` arguments, ids and inbox write mapping (REQ-public-mcp-proposals-001, -002 and REQ-public-mcp-proposals-003).
 
 Unit level, over a recording connection. The real inbox, grants and cap trigger are exercised in
 ``tests/integration/test_public_mcp_proposals.py``.

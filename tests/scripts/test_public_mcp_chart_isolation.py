@@ -1,5 +1,8 @@
 """Rendered-chart password distribution for the public MCP roles (bu-y66o00.4, tasks 1.6, 1.8).
 
+REQ-public-mcp-projection-008 (only the right pod mounts each role's password) and
+REQ-database-security-016 (no workload references the subscription owner's credential).
+
 RFC 0039 D9: the address range does not separate pods, so custody does. No Butlers chart
 references the publisher or the subscription owner (OD14, OD15), the ``mcp_public_ro``
 password belongs to the public chart only, and the ``mcp_proposals_reader`` password is

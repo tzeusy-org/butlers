@@ -3,6 +3,8 @@
 The owner step pipes a generated file to psql as the CNPG superuser. psql meta-commands can run
 shell commands on the primary (`\\!`, backticks in `\\set`/`\\if`, `\\o |cmd`, `\\copy ... program`),
 so only the forms the renderer emits may reach it.
+
+REQ-public-mcp-projection-003 (a planted meta-command feeds psql nothing).
 """
 
 from __future__ import annotations

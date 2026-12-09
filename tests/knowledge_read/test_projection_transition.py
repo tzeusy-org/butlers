@@ -1,4 +1,9 @@
-"""Closed already-applied JSON and the shared owner/request transition."""
+"""Closed already-applied JSON and the shared owner/request transition.
+
+REQ-public-mcp-projection-003: the rebuild and narrowing decision, the deterministic file, and
+(REQ-public-mcp-proposals-003) that the rendered program admits no trigger on the inbox but the
+cap, so a proposal wakes nothing.
+"""
 
 import json
 from dataclasses import replace
@@ -279,3 +284,26 @@ def test_episode_search_columns_are_declared_once_for_the_view_the_index_and_the
         assert column.expression not in narrow_program
         assert f'DROP INDEX IF EXISTS "chronicler"."{column.index}";' in narrow_program
         assert f'"{column.index}" ON' not in narrow_program
+
+
+def test_an_inbox_row_can_cause_no_effect_beyond_its_cap():
+    """REQ-public-mcp-proposals-003: nothing on the projection reacts to an inbox insert.
+
+    The rendered program creates exactly one trigger on the inbox (the cap, which only counts and
+    refuses), its function body signals nothing, and its guard refuses any other trigger or
+    function in the projection database, so no listener, job or session can be hung on a row.
+    """
+    program = render_owner_program(load_manifest())
+    assert program.count("CREATE TRIGGER") == 1
+    assert "CREATE TRIGGER mcp_inbox_cap BEFORE INSERT ON mcp_inbox.proposals" in program
+    cap = program[
+        program.index("CREATE OR REPLACE FUNCTION mcp_inbox.cap_proposals()") : program.index(
+            "$cap$;"
+        )
+    ]
+    assert "RAISE EXCEPTION 'public MCP inbox full'" in cap
+    for effect in ("pg_notify", "NOTIFY", "LISTEN", "INSERT", "UPDATE", "DELETE", "dblink"):
+        assert effect not in cap
+    assert "pg_notify" not in program
+    assert "foreign projection trigger refused" in program
+    assert "foreign projection function refused" in program

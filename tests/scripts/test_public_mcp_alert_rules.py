@@ -1,5 +1,8 @@
 """Alert rules of the public MCP surface, run through promtool (REQ-public-mcp-authorization-014).
 
+REQ-database-security-016: a foreign logical slot raises ``PublicMcpForeignLogicalSlot``, and the
+subscription's own ``pg_<oid>_sync_*`` table-sync slots during an initial copy do not.
+
 The chart's ``PrometheusRule`` is rendered with ``helm template`` and its ``spec`` is fed to
 ``promtool test rules`` with synthetic series, one case per condition that must drive a flag to 0,
 plus the healthy case and the two pending-owner-step scenarios. promtool is the pinned, checksum

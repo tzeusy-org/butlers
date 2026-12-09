@@ -1,4 +1,8 @@
-"""`butlers public-mcp owner-sql` prints the owner-step file from the manifest alone (RFC 0039 D3)."""
+"""`butlers public-mcp owner-sql` prints the owner-step file from the manifest alone (RFC 0039 D3).
+
+REQ-public-mcp-projection-003: same manifest, same file; no connection and no secret; the slot
+is created by a top-level statement and a subscription drop waits for its workers.
+"""
 
 from __future__ import annotations
 

@@ -204,7 +204,11 @@ async def test_entity_lookup_without_the_trigram_extension_is_unavailable(missin
 
 
 async def test_a_cancelled_write_is_unavailable_and_rolls_back():
-    """``in_write_transaction`` maps the 2 s statement_timeout to D17 ``unavailable``."""
+    """``in_write_transaction`` maps the 2 s statement_timeout to D17 ``unavailable``.
+
+    REQ-public-mcp-projection-009 (a long query is cancelled and the tool says ``unavailable``);
+    the role setting itself is pinned in ``tests/config/test_init_db_bootstrap.py``.
+    """
     import asyncpg
 
     from butlers.knowledge_read.core import in_write_transaction

@@ -3,6 +3,11 @@
 Stubs play the cluster (`kubectl`: the dashboard-api pods and the CNPG primary), the checkout
 (`git`: the tag's commit and tree) and the renderer (`uv run --project <tree> butlers ...`).
 Nothing reaches a cluster. The real meta-command guard runs on the rendered file.
+
+REQ-public-mcp-projection-003: the dev deploy runs the owner step after its migrations, a pod
+never supplies the file, a planted meta-command feeds psql nothing, a guard stop fails the
+deploy, only a rolled-out tag is applied, the public chart follows the step and the off switch
+keeps a dev teardown down.
 """
 
 from __future__ import annotations

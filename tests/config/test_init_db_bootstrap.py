@@ -1612,7 +1612,12 @@ def public_mcp_postgres_container():
 def test_public_mcp_primary_bootstrap_is_guarded_private_and_repeatable(
     public_mcp_postgres_container,
 ):
-    """Real script: absent owner prerequisites skip, then precise metadata ACLs survive rerun."""
+    """Real script: absent owner prerequisites skip, then precise metadata ACLs survive rerun.
+
+    REQ-database-security-016: the publisher's connect and schema grants are synced by the
+    script, neither the publisher nor a Butlers runtime role keeps a write on the controls or the
+    manifest digest after a rerun, and the statement timeout is set on the public reader.
+    """
     from butlers.testing.migration import (
         create_migration_db,
         migration_bootstrap_db_url,

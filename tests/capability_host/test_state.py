@@ -2,6 +2,10 @@
 
 REQ-public-mcp-authorization-009, REQ-public-mcp-surface-002/-013 and
 REQ-public-mcp-projection-015. The native PG17 file proves the same against real views.
+
+REQ-public-mcp-projection-011: a stale projection (an invalidated slot stops replication) makes
+the public surface answer ``projection_stale`` once the threshold passes, which is the only
+effect the public surface has on the rest of the system.
 """
 
 from __future__ import annotations
