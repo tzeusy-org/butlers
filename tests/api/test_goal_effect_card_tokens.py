@@ -101,9 +101,12 @@ def wired(monkeypatch: pytest.MonkeyPatch):
     """Stub the redemption and the legacy decision; report the order things happen in."""
     log: list[str] = []
 
-    async def redeem(conn, parsed_id, stored, *, decide, expected_action, **_kw):
+    async def redeem(conn, parsed_id, stored, *, decide, expected_action, finalize=None, **_kw):
         log.append("redeem:start")
         result = await decide(conn, expected_action)
+        if finalize is not None:
+            log.append("redeem:decided")
+            result = await finalize()  # after the consume, receipt and audit: the last write
         log.append("redeem:end")
         return {**result, "_owner_delivery": "won"}
 
@@ -214,7 +217,7 @@ async def test_a_live_goal_effect_approve_records_inside_the_redeem_and_drives_a
         ("record", (GOAL, EFFECT, "telegram", "approve", None)),
         ("drive", "approved"),
     ]
-    assert wired.log == ["redeem:start", "redeem:end"]
+    assert wired.log == ["redeem:start", "redeem:decided", "redeem:end"]
     assert response.data.status == "after-drive", "the answer is the action as it now stands"
 
 

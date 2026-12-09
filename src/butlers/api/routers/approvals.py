@@ -18,10 +18,10 @@ import json
 import logging
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -3788,8 +3788,19 @@ async def _redeem_owner_delivery(
     audit_actor: str,
     audit_action: str,
     audit_note: str | None = None,
+    finalize: Callable[[], Awaitable[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Redeem one card token on the locked action; mark the result for the caller."""
+    """Redeem one card token on the locked action; mark the result for the caller.
+
+    ``finalize`` runs last, after the token consume, the subject receipt and the audit append, and
+    its result replaces the redeem's. A goal effect's owner decision is recorded there: it commits
+    on the broker's own connection, so nothing that can still fail and roll this transaction back
+    may run after it. The one gap left is the outer commit itself failing, which is fail-safe: the
+    receipt and the effect's ledger transition are durable, the token stays redeemable (a retry
+    refuses ``decision_stale``), and ``OwnerDecisions.redrive`` mirrors the decision to the domain
+    row and dispatches it. The owner-decision receipt names who decided and through which surface,
+    so the missing ``approval.approve`` audit row loses no fact the ledger does not hold.
+    """
     raw = json.loads(stored_tool_args) if isinstance(stored_tool_args, str) else stored_tool_args
     redemption = await owner_delivery.redeem(
         conn,
@@ -3817,15 +3828,21 @@ async def _redeem_owner_delivery(
         note=audit_note,
         result="success",
     )
-    return {**redemption.result, "_owner_delivery": "won"}
+    result = {**redemption.result, "_owner_delivery": "won"}
+    if finalize is not None:
+        result = {**await finalize(), "_owner_delivery": "won"}
+    return result
 
 
-async def _record_goal_decision(
-    goal_decision: GoalEffectDecision, verb: str, expected: str
-) -> dict[str, Any]:
-    """The redeem's ``decide`` for a goal effect: record it on the owner-decision path."""
+def _goal_decision_placeholder(verb: str, expected: str, action_id: UUID) -> dict[str, Any]:
+    """The redeem's ``decide`` for a goal effect: check the verb; the decision is recorded last."""
     if verb != expected:
         raise _OwnerDeliveryDecisionRefused({"error": "Decision refused"})
+    return {"id": str(action_id)}
+
+
+async def _record_goal_decision(goal_decision: GoalEffectDecision, verb: str) -> dict[str, Any]:
+    """Record a goal effect's decision on the owner-decision path; a refusal rolls back."""
     try:
         return await goal_decision.record(verb)
     except OwnerDecisionRefused as refused:
@@ -3965,7 +3982,7 @@ async def approve_owning_action(
 
             async def _approve(locked: Any, verb: str) -> dict[str, Any]:
                 if goal_decision is not None:
-                    return await _record_goal_decision(goal_decision, verb, "approve")
+                    return _goal_decision_placeholder(verb, "approve", parsed_id)
                 outcome = await approvals_ops.approve_action(
                     locked,
                     action_id=action_id,
@@ -3988,6 +4005,11 @@ async def approve_owning_action(
                 decide=_approve,
                 audit_actor=actor_id,
                 audit_action="approval.approve",
+                finalize=(
+                    None
+                    if goal_decision is None
+                    else partial(_record_goal_decision, goal_decision, "approve")
+                ),
             )
 
         if expected_tool_args is not None:
@@ -4254,8 +4276,7 @@ async def deny_owning_action(
                             )
 
                             async def decide_reject(locked: Any, verb: str) -> dict[str, Any]:
-                                assert goal_decision is not None
-                                return await _record_goal_decision(goal_decision, verb, "reject")
+                                return _goal_decision_placeholder(verb, "reject", parsed_id)
 
                     result = await _redeem_owner_delivery(
                         conn,
@@ -4268,6 +4289,11 @@ async def deny_owning_action(
                         audit_actor=actor_id,
                         audit_action="approval.deny",
                         audit_note=reason,
+                        finalize=(
+                            None
+                            if goal_decision is None
+                            else partial(_record_goal_decision, goal_decision, "reject")
+                        ),
                     )
             else:
                 result = await approvals_ops.reject_action(

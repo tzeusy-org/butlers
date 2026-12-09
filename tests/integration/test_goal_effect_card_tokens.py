@@ -134,3 +134,53 @@ async def test_the_decision_is_driven_only_after_the_redeem_committed(ledger_poo
     await _approve(pool, action_id, cards["telegram"].tokens["approve"], decisions)
 
     assert decisions.seen_when_driven == ("decided", "approve")
+
+
+async def test_a_failing_audit_append_leaves_the_decision_unrecorded(ledger_pool) -> None:  # noqa: F811
+    """The decision is the last write before the commit: nothing earlier may still roll it back."""
+    from unittest.mock import AsyncMock, patch
+
+    from butlers.api.routers.audit import AuditTableNotAvailableError
+
+    pool = ledger_pool
+    action_id, cards = await _goal_action(pool)
+    token = cards["telegram"].tokens["approve"]
+    before = await _state(pool, action_id, token)
+    decisions = _Decisions(pool, action_id)
+
+    with (
+        patch.object(
+            routes.audit_router, "append", AsyncMock(side_effect=AuditTableNotAvailableError)
+        ),
+        pytest.raises(AuditTableNotAvailableError),
+    ):
+        await _approve(pool, action_id, token, decisions)
+
+    assert decisions.recorded == [] and decisions.seen_when_driven is None
+    assert await _state(pool, action_id, token) == before
+
+    await _approve(pool, action_id, token, decisions)  # the token is still redeemable
+    assert decisions.recorded == ["approve"]
+
+
+async def test_an_unexpected_error_while_recording_is_a_409_and_rolls_back(
+    ledger_pool,  # noqa: F811
+) -> None:
+    pool = ledger_pool
+    action_id, cards = await _goal_action(pool)
+    token = cards["telegram"].tokens["approve"]
+    before = await _state(pool, action_id, token)
+
+    class _Broken(_Decisions):
+        async def record(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("database went away")
+
+    with pytest.raises(HTTPException) as refused:
+        await _approve(pool, action_id, token, _Broken(pool, action_id))
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail == {
+        "error": "owner_delivery_refused",
+        "reason": "decision_unavailable",
+    }
+    assert await _state(pool, action_id, token) == before

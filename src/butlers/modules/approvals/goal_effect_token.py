@@ -50,16 +50,26 @@ class GoalEffectDecision:
 
     async def record(self, action: str) -> dict[str, Any]:
         """Step 1 for the redeem's ``decide`` callback; raises :class:`OwnerDecisionRefused`."""
-        effect_id = await self.decisions.effect_for_approval(self.goal_id, str(self.action_id))
-        if effect_id is None:
-            raise OwnerDecisionRefused("resource")
-        self.decided = await self.decisions.record(
-            self.goal_id,
-            effect_id,
-            self.owner,
-            action,
-            self.shown_envelope if action == "approve" else None,
-        )
+        try:
+            effect_id = await self.decisions.effect_for_approval(self.goal_id, str(self.action_id))
+            if effect_id is None:
+                raise OwnerDecisionRefused("resource")
+            self.decided = await self.decisions.record(
+                self.goal_id,
+                effect_id,
+                self.owner,
+                action,
+                self.shown_envelope if action == "approve" else None,
+            )
+        except OwnerDecisionRefused:
+            raise
+        except Exception:
+            # A broker refusal or a failed read or write is not a decision: answer 409 with a
+            # closed reason, never 500, and let the caller roll the redeem back.
+            logger.warning(
+                "goal effect owner decision unavailable goal=%s", self.goal_id, exc_info=True
+            )
+            raise OwnerDecisionRefused("unavailable") from None
         return {"id": str(self.action_id), "status": self.decided.outcome}
 
     async def drive(self) -> None:
