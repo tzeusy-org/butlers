@@ -2026,7 +2026,8 @@ clinician's or pharmacy's phone number) and, counted, drop whole pages. The
 credential rules still run on every field. Two of them, the high-entropy rule
 and the long URL path segment, would also hit opaque references that finance
 and health store on purpose (`external_ref`, `source_message_id`,
-`receipt_url` paths, `payment_destinations.fingerprint`, calendar event ids).
+`receipt_url` paths, `payment_destinations.fingerprint`, calendar event ids,
+and the generated `idempotency_key` and `request_id` of finance and health facts).
 The manifest therefore marks such columns `dlp = "identifier"`, and on a
 marked column those two rules are skipped while every other credential rule
 still applies, so a signed `receipt_url` with a `token` or `X-Amz-Signature`
@@ -2058,6 +2059,18 @@ not redacted, and counted in the `dlp_luhn_uncontexted_total` metric by tool,
 which task 4.2 reviews. The accepted residual is a bare full card number
 with no card word nearby in finance or health free text. In every other
 domain the Luhn rule is unchanged.
+
+**Measured false positives (task 4.2)** [Observed: dev Prometheus
+2026-11-22 to 2026-12-09, tens of tool calls a week; a page-by-page re-read of
+`finance_records` on 2026-12-09]. Every redaction was the high-entropy rule.
+The only blocked page was `finance_records` `facts`: each fact's generated
+`idempotency_key` scored as entropy, so seven rows reached the drop threshold.
+Marking `idempotency_key` and `request_id` on both fact tables removes that.
+The remaining hits are single attachment filenames and alert reasons in
+transaction `metadata`, at most four per 200-row page; their JSON paths carry
+a list index, which the path mark does not match, so they stay scanned.
+Uncontexted Luhn hits were two, both on `finance_records`, so the card-context
+rule stays as written.
 
 A match is redacted to `[redacted:<rule>]`. A response with more than 5
 counted redactions is dropped whole, with the D17 error. Labels in Butlers

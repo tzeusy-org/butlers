@@ -133,6 +133,7 @@ tools = ["finance_records"]
 time_column = "created_at"
 uri = "butlers://finance/facts/{id}"
 row_filter = { "validity" = ["active"] }
+identifiers = ["idempotency_key", "request_id"]
 json_identifiers = ["metadata.external_ref", "metadata.source_message_id", "metadata.receipt_url"]
 
 [[table]]
@@ -320,6 +321,7 @@ tools = ["health_records", "health_profile"]
 time_column = "created_at"
 uri = "butlers://health/facts/{id}"
 row_filter = { "validity" = ["active"] }
+identifiers = ["idempotency_key", "request_id"]
 json_identifiers = ["metadata.calendar_event_id", "metadata.event_id"]
 
 [[table]]

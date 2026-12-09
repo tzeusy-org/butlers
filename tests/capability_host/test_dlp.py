@@ -211,6 +211,25 @@ def test_marked_json_paths_keep_long_opaque_ids_and_others_are_scanned():
     assert fields["metadata.note_blob"] == "[redacted:entropy]" and scan.counted == 1
 
 
+@pytest.mark.parametrize(
+    ("tool", "domain"), [("finance_records", "finance"), ("health_records", "health")]
+)
+def test_a_page_of_facts_with_generated_keys_is_not_blocked(tool, domain):
+    # bu-y66o00.7 task 4.2: on dev, a finance facts page of 7 rows was blocked because each
+    # row's system-generated idempotency_key tripped the entropy rule.
+    items = [
+        {
+            "kind": "facts",
+            "id": f"f{i}",
+            "fields": {"idempotency_key": ENTROPIC, "request_id": ENTROPIC},
+        }
+        for i in range(7)
+    ]
+    out, scan = scan_result(tool, domain, {"items": items})
+    assert scan.counted == 0
+    assert out["items"][6]["fields"] == {"idempotency_key": ENTROPIC, "request_id": ENTROPIC}
+
+
 def test_json_fields_rows_honour_their_source_path_mark():
     def row(path: str):
         fields = {"source_table": "finance.facts", "path": path, "value_text": B64_REF}
