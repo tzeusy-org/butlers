@@ -11,13 +11,15 @@ downgrade.
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 from alembic import command
 from butlers.migrations import _build_alembic_config
-from butlers.testing.migration import create_migration_db, migration_db_name
+from butlers.testing.migration import create_migration_db, load_migration, migration_db_name
 
 pytestmark = [pytest.mark.integration, pytest.mark.db]
 
@@ -37,6 +39,16 @@ def db(postgres_container):
     db_url = create_migration_db(postgres_container, migration_db_name())
     engine = create_engine(db_url, isolation_level="AUTOCOMMIT")
     yield db_url, engine
+    engine.dispose()
+
+
+@pytest.fixture
+def admin(postgres_container, db):
+    """The cluster superuser, connected to the test database."""
+    _, migrator = db
+    url = make_url(postgres_container.get_connection_url()).set(database=migrator.url.database)
+    engine = create_engine(url, isolation_level="AUTOCOMMIT")
+    yield engine
     engine.dispose()
 
 
@@ -216,3 +228,79 @@ def test_a_migrated_database_has_no_runtime_trigger_or_references_anywhere(db) -
             )
         ).fetchall()
     assert offenders == []
+
+
+def test_a_default_acl_row_of_a_second_grantor_is_removed_too(db, admin) -> None:
+    db_url, engine = db
+    grantor = f"zz_core_400_grantor_{uuid4().hex[:8]}"
+    migrator = engine.url.username
+    _migrate_to_legacy(db_url, engine)
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE ROLE "{grantor}"'))
+        conn.execute(text(f'GRANT "{grantor}" TO "{migrator}" WITH INHERIT TRUE'))
+        conn.execute(
+            text(
+                f'ALTER DEFAULT PRIVILEGES FOR ROLE "{grantor}" IN SCHEMA general '
+                f'GRANT TRIGGER, REFERENCES ON TABLES TO "{_role("general")}"'
+            )
+        )
+    try:
+        with engine.connect() as conn:
+            seeded = conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_default_acl d JOIN pg_roles r ON r.oid = d.defaclrole "
+                    "WHERE r.rolname = :grantor AND d.defaclacl::text <> '{}'"
+                ),
+                {"grantor": grantor},
+            ).scalar()
+        assert seeded == 1
+        command.upgrade(_config(db_url, "general"), "core_400")
+        with engine.connect() as conn:
+            left = conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_default_acl d JOIN pg_roles r ON r.oid = d.defaclrole "
+                    "CROSS JOIN LATERAL aclexplode(d.defaclacl) a "
+                    "WHERE r.rolname = :grantor AND a.privilege_type IN ('TRIGGER', 'REFERENCES') "
+                    "AND a.grantee = CAST(:runtime AS regrole)"
+                ),
+                {"grantor": grantor, "runtime": _role("general")},
+            ).scalar()
+        assert left == 0
+        assert not _default_acl_privileges(engine, "general") & _REVOKED
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP OWNED BY "{grantor}"'))
+            conn.execute(text(f'DROP ROLE "{grantor}"'))
+
+
+def test_a_table_the_migrator_cannot_touch_is_skipped_loudly_not_everything(db, admin) -> None:
+    """One table the migrator cannot touch must not discard the revoke for every other table."""
+    db_url, engine = db
+    _migrate_to_legacy(db_url, engine)
+    tables = [t for t in _tables(engine, "general") if t != "alembic_version"]
+    foreign, others = tables[0], tables[1:]
+    assert others
+    # A table the runtime role created and owns, while the migrator is not a member of that
+    # role: PostgreSQL refuses the migrator's REVOKE on it ("permission denied for table").
+    runtime = _role("general")
+    with admin.connect() as conn:
+        conn.execute(text(f'REVOKE "{runtime}" FROM "{engine.url.username}"'))
+        conn.execute(text(f'ALTER TABLE general."{foreign}" OWNER TO "{runtime}"'))
+    migration = load_migration(
+        ROOT / "alembic/versions/core/core_400_revoke_runtime_trigger_references.py"
+    )
+    raw = engine.raw_connection()
+    try:
+        cursor = raw.cursor()
+        cursor.execute("SET search_path TO general")
+        cursor.execute(migration._REVOKE)
+        raw.commit()
+        notices = [n for n in raw.notices if "core_400" in n]
+    finally:
+        raw.close()
+    # The table is named in a warning, never skipped quietly ...
+    assert any(f"general.{foreign}" in n for n in notices), notices
+    # ... and every other table is still narrowed.
+    for table in others:
+        assert not _held(engine, "general", table) & _REVOKED, table
+    assert not _default_acl_privileges(engine, "general") & _REVOKED

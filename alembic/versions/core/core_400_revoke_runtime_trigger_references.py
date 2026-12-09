@@ -56,12 +56,22 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
         RETURN;
     END IF;
-    BEGIN
-        EXECUTE 'REVOKE TRIGGER, REFERENCES ON ALL TABLES IN SCHEMA '
-            || quote_ident(schema_name) || ' FROM ' || quote_ident(role_name);
-    EXCEPTION WHEN insufficient_privilege THEN
-        NULL;
-    END;
+    -- One statement per table: a table the migrator cannot touch (one the runtime role created
+    -- and owns) must not discard the revoke for every other table, and is never skipped quietly.
+    FOR entry IN
+        SELECT c.relname AS table_name FROM pg_class c
+         WHERE c.relnamespace = to_regnamespace(quote_ident(schema_name))
+           AND c.relkind IN ('r', 'p')
+         ORDER BY c.relname
+    LOOP
+        BEGIN
+            EXECUTE 'REVOKE TRIGGER, REFERENCES ON TABLE ' || quote_ident(schema_name) || '.'
+                || quote_ident(entry.table_name) || ' FROM ' || quote_ident(role_name);
+        EXCEPTION WHEN insufficient_privilege THEN
+            RAISE WARNING USING MESSAGE = 'core_400 could not revoke TRIGGER, REFERENCES on '
+                || schema_name || '.' || entry.table_name || ' from ' || role_name;
+        END;
+    END LOOP;
     FOR entry IN
         SELECT DISTINCT grantor.rolname AS grantor_name
           FROM pg_default_acl d
@@ -79,7 +89,8 @@ BEGIN
                 || ' IN SCHEMA ' || quote_ident(schema_name)
                 || ' REVOKE TRIGGER, REFERENCES ON TABLES FROM ' || quote_ident(role_name);
         EXCEPTION WHEN insufficient_privilege THEN
-            NULL;
+            RAISE WARNING USING MESSAGE = 'core_400 could not revoke the default privileges of '
+                || entry.grantor_name || ' in ' || schema_name || ' from ' || role_name;
         END;
     END LOOP;
 END
