@@ -111,6 +111,22 @@ def test_dot_and_slash_separate_a_card_grouped_number(grouped):
 
 
 @pytest.mark.parametrize(
+    ("prefix", "grouped"),
+    [
+        ("No.", "4111.1111.1111.1111"),
+        ("paid.", "4111.1111.1111.1111"),
+        ("..", "4111.1111.1111.1111"),
+        ("/", "4111/1111/1111/1111"),
+        ("https://pay.example.com/card/", "4111.1111.1111.1111"),
+    ],
+    ids=["abbrev-dot", "word-dot", "ellipsis", "slash", "url-path"],
+)
+def test_punctuation_before_a_grouped_card_does_not_hide_it(prefix, grouped):
+    text, scan = _text("search", None, f"card {prefix}{grouped} ok")
+    assert "4111" not in text and scan.rules["luhn"] == 1
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "card paid 2026.12.09 2026.12.10 2026.12.11",
