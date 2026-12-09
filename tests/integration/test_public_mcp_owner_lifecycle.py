@@ -1722,32 +1722,25 @@ def test_a_slot_lost_to_the_wal_cap_costs_only_the_projection_and_a_rerun_rebuil
                 "WHERE slot_name='butlers_public_sub'",
             )
         )
-        with topology.admin.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.exec_driver_sql("DROP TABLE IF EXISTS public.mcp_wal_churn")
-            conn.exec_driver_sql("CREATE TABLE public.mcp_wal_churn(payload text)")
-        try:
 
-            def lost():
-                with topology.admin.connect().execution_options(
-                    isolation_level="AUTOCOMMIT"
-                ) as conn:
-                    conn.exec_driver_sql(
-                        "INSERT INTO public.mcp_wal_churn "
-                        "SELECT repeat(md5(g::text), 30) FROM generate_series(1, 120000) g"
-                    )
-                    conn.exec_driver_sql("CHECKPOINT")
-                    conn.exec_driver_sql("CHECKPOINT")
-                    return conn.execute(
-                        text(
-                            "SELECT wal_status='lost' FROM pg_replication_slots "
-                            "WHERE slot_name='butlers_public_sub'"
-                        )
-                    ).scalar_one()
-
-            _wait(lost, seconds=240, message="the WAL cap never invalidated the slot")
-        finally:
+        def lost():
+            # Non-transactional logical messages write WAL directly: no table, no row.
             with topology.admin.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-                conn.exec_driver_sql("DROP TABLE IF EXISTS public.mcp_wal_churn")
+                conn.exec_driver_sql(
+                    "SELECT count(pg_logical_emit_message(false, 'churn', repeat('x', 1000000))) "
+                    "FROM generate_series(1, 300)"
+                )
+                conn.exec_driver_sql("SELECT pg_switch_wal()")
+                conn.exec_driver_sql("CHECKPOINT")
+                conn.exec_driver_sql("CHECKPOINT")
+                return conn.execute(
+                    text(
+                        "SELECT wal_status='lost' FROM pg_replication_slots "
+                        "WHERE slot_name='butlers_public_sub'"
+                    )
+                ).scalar_one()
+
+        _wait(lost, seconds=240, message="the WAL cap never invalidated the slot")
         # The primary keeps accepting writes with the slot lost.
         with topology.engine.begin() as conn:
             conn.execute(
