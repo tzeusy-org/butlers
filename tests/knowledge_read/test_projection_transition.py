@@ -327,9 +327,8 @@ def test_the_subscription_can_only_name_the_instance_socket():
     """
     program = render_owner_program(load_manifest())
     pinned = "host=/controller/run dbname=butlers user=butlers_projection_publisher"
-    assert set(re.findall(r"CONNECTION '([^']*)'", program)) <= {pinned}
-    assert "CONNECTION" in program
+    assert re.findall(r"CONNECTION\s+'([^']*)'", program) == [pinned]
     assert f"subconninfo<>'{pinned}'" in program
     assert "existing subscription identity/options refused" in program
-    for token in ("hostaddr", "port=", "host=1", "sslmode"):
+    for token in ("hostaddr", "port=", "sslmode"):
         assert token not in program

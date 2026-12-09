@@ -1824,6 +1824,19 @@ def test_a_subscription_that_leaves_the_instance_socket_is_refused(copied):
     finally:
         with projection.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             conn.exec_driver_sql(f"ALTER SUBSCRIPTION butlers_public_sub CONNECTION '{pinned}'")
+        # Later tests must not inherit a restarting apply worker or its lag.
+        _wait(
+            lambda: (
+                _scalar(
+                    projection,
+                    "SELECT count(*) FROM pg_stat_subscription WHERE subname='butlers_public_sub' "
+                    "AND relid IS NULL AND pid IS NOT NULL",
+                )
+                == 1
+            ),
+            message="the apply worker did not return after the conninfo was restored",
+        )
+        _wait(lambda: _ready(projection, manifest.digest))
 
 
 @pytest.mark.parametrize(
