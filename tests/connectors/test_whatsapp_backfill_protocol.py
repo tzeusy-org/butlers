@@ -10,6 +10,7 @@ import pytest
 from tests.connectors.test_whatsapp_bridge_client import (
     ACK,
     ack_wire,
+    arm_timeout_after,
     assert_peer_closed,
     bridge_server,
     connector_for,
@@ -71,7 +72,8 @@ async def test_request_backfill_times_out_without_eof_without_stopping_connector
     async with bridge_server(
         tmp_path, b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n", keep_open=True
     ) as server:
-        await connector_for(server.path)._request_backfill()
+        async with arm_timeout_after(server.sent):
+            await connector_for(server.path)._request_backfill()
         await assert_peer_closed(server)
     assert "WhatsApp backfill request failed" in caplog.text
     assert "Backfill request accepted by bridge" not in caplog.text
@@ -79,6 +81,8 @@ async def test_request_backfill_times_out_without_eof_without_stopping_connector
         item for item in caplog.records if item.message == "WhatsApp backfill request failed"
     )
     assert record.failure_class == "TimeoutError"
+    assert len(server.requests) == 1
+    assert server.sent.is_set()
     assert server.closed == 1
 
 

@@ -9,7 +9,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -58,6 +58,7 @@ async def bridge_server(
         requests=[],
         closed=0,
         ready=asyncio.Event(),
+        sent=asyncio.Event(),
         peer_closed=asyncio.Event(),
         peer_close_kind=None,
         tearing_down=False,
@@ -89,6 +90,7 @@ async def bridge_server(
                     await asyncio.sleep(delay)
             if response_eof:
                 writer.write_eof()
+            state.sent.set()
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
@@ -155,6 +157,56 @@ async def wait_until_served(server: SimpleNamespace, task: asyncio.Task) -> None
     if not server.ready.is_set():
         task.result()  # the client finished before the server saw it: surface why
         raise AssertionError("client finished without sending a request")
+
+
+@asynccontextmanager
+async def arm_timeout_after(event: asyncio.Event) -> AsyncIterator[None]:
+    """Hold BridgeClient's asyncio.timeout deadline until *event* is set.
+
+    Keeps the real asyncio.timeout cancellation path and Unix socket intact while
+    preventing runner stalls during connect/request setup from expiring a short
+    deadline before the server has received the request (or flushed its prefix).
+    """
+    orig_timeout = asyncio.timeout
+    arming_tasks: set[asyncio.Task[None]] = set()
+
+    class _DeferredTimeout:
+        def __init__(self, delay: float | None) -> None:
+            self._delay = delay
+            self._inner = orig_timeout(delay if (delay is None or event.is_set()) else None)
+            self._arm_task: asyncio.Task[None] | None = None
+
+        async def __aenter__(self) -> asyncio.Timeout:
+            cm = await self._inner.__aenter__()
+            if self._delay is not None and cm.when() is None:
+                loop = asyncio.get_running_loop()
+                if event.is_set():
+                    cm.reschedule(loop.time() + self._delay)
+                else:
+
+                    async def _arm() -> None:
+                        await event.wait()
+                        with contextlib.suppress(RuntimeError):
+                            cm.reschedule(loop.time() + self._delay)
+
+                    self._arm_task = asyncio.create_task(_arm())
+                    arming_tasks.add(self._arm_task)
+                    self._arm_task.add_done_callback(arming_tasks.discard)
+            return cm
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb) -> bool | None:
+            if self._arm_task is not None and not self._arm_task.done():
+                self._arm_task.cancel()
+            return await self._inner.__aexit__(exc_type, exc_val, exc_tb)
+
+    with patch("asyncio.timeout", _DeferredTimeout):
+        try:
+            yield
+        finally:
+            for task in list(arming_tasks):
+                task.cancel()
+            if arming_tasks:
+                await asyncio.gather(*arming_tasks, return_exceptions=True)
 
 
 def connector_for(path: str) -> WhatsAppUserClientConnector:
@@ -267,8 +319,9 @@ async def test_ack_deadline_is_absolute_during_trickle(tmp_path):
     async with bridge_server(
         tmp_path, ack_wire(), fragments=1, delay=0.005, keep_open=True
     ) as server:
-        with pytest.raises(TimeoutError):
-            await BridgeClient(server.path).request_backfill(24, deadline_s=0.03)
+        async with arm_timeout_after(server.ready):
+            with pytest.raises(TimeoutError):
+                await BridgeClient(server.path).request_backfill(24, deadline_s=0.03)
         await assert_peer_closed(server)
     assert len(server.requests) == 1
     assert server.closed == 1
@@ -374,6 +427,7 @@ async def test_event_partial_chunks_do_not_reset_complete_line_deadline(tmp_path
         finally:
             await events.aclose()
         await assert_peer_closed(server)
+    assert len(server.requests) == 1
     assert server.closed == 1
 
 
@@ -381,13 +435,17 @@ async def test_event_header_deadline_and_bounded_line(tmp_path):
     from butlers.whatsapp_bridge_client import BridgeClient, BridgeProtocolError
 
     async with bridge_server(tmp_path, b"HTTP/1.1 200", keep_open=True) as server:
-        events = BridgeClient(server.path).stream_events(header_timeout=0.02)
-        try:
-            with pytest.raises(TimeoutError):
-                await anext(events)
-        finally:
-            await events.aclose()
+        async with arm_timeout_after(server.sent):
+            events = BridgeClient(server.path).stream_events(header_timeout=0.02)
+            try:
+                with pytest.raises(TimeoutError):
+                    await anext(events)
+            finally:
+                await events.aclose()
         await assert_peer_closed(server)
+    assert len(server.requests) == 1
+    assert server.sent.is_set()
+    assert server.closed == 1
     # A second server has a fresh socket, independently positioned after valid headers.
     response = b"HTTP/1.1 200 OK\r\n\r\ndata: " + b"x" * 65537
     async with bridge_server(tmp_path, response, keep_open=True) as server:
@@ -398,6 +456,7 @@ async def test_event_header_deadline_and_bounded_line(tmp_path):
         finally:
             await events.aclose()
         await assert_peer_closed(server)
+    assert len(server.requests) == 1
     assert server.closed == 1
 
 
