@@ -9,7 +9,7 @@ Synthetic ids only.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -31,7 +31,9 @@ pytestmark = pytest.mark.integration  # the harness module carries the shared ma
 pytest_plugins = ("tests.capability_broker.test_broker_ledger",)
 
 KEY = InviteKey(b"synthetic-test-key")
-END = datetime(2026, 12, 9, 11, 0, tzinfo=UTC)
+# The settle reader only reports events that have not ended (event_ends_at > now()),
+# so the fixture event must end in the future whenever the suite runs.
+END = datetime.now(UTC).replace(microsecond=0) + timedelta(days=30)
 
 
 def accepted(effect: UUID, index: int = 0, *answers: str) -> dict:
