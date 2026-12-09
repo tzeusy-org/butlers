@@ -105,8 +105,11 @@ def oauth_document(account: str = OAUTH_ACCOUNT) -> bytes:
     ).encode()
 
 
-# @openai/codex@0.170.0 (Dockerfile.base), x86_64-unknown-linux-musl native binary.
+# Stock @openai/codex@0.170.0 x86_64-unknown-linux-musl native binary (host-side native runs).
 PINNED_CODEX_SHA256 = "880819aab735adcf16f36cd628940b9f1e652a36c01d10a5d32f83cc84902971"
+# Patched @openai/codex@0.170.0 built by Dockerfile.codex-artifacts and installed in butlers-app
+# (deploy/runtime-clis/native-package-artifacts/build-inputs.json: codex.binary_sha256).
+PINNED_IMAGE_CODEX_SHA256 = "4c51e03790771771746dc3b00e1135d79b657cbe359d9dbfcc751ab91e4a0886"
 
 # The whole permitted model-visible surface. The three resource tools are runtime
 # built-ins with no off switch in the pinned CLI; they only reach configured MCP

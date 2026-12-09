@@ -947,6 +947,68 @@ def test_exact_image_proof_refuses_a_dynamic_shim_before_running(tmp_path, capsy
     assert "static=false" in capsys.readouterr().out
 
 
+def test_exact_image_codex_pin_matches_native_package_build_inputs():
+    manifest = json.loads(
+        (REPO / "deploy/runtime-clis/native-package-artifacts/build-inputs.json").read_text()
+    )
+    assert codex_proof.PINNED_IMAGE_CODEX_SHA256 == manifest["codex"]["binary_sha256"]
+
+
+def test_exact_image_proof_codex_pin_enforcement_and_override(tmp_path, capsys, monkeypatch):
+    codex, shim, out = tmp_path / "codex", tmp_path / "init", tmp_path / "out.json"
+    codex.write_bytes(b"synthetic-codex-binary")
+    shim.write_bytes(_elf())
+    actual_digest = hashlib.sha256(codex.read_bytes()).hexdigest()
+
+    # Default pin refuses any binary other than PINNED_IMAGE_CODEX_SHA256.
+    assert exact_image_codex_proof.main(codex, shim, out) == 2
+    stdout = capsys.readouterr().out
+    assert f"expected={codex_proof.PINNED_IMAGE_CODEX_SHA256}" in stdout
+    assert "pinned=false" in stdout
+
+    # Malformed override fails closed before hashing or running.
+    assert exact_image_codex_proof.main(codex, shim, out, expected_codex_sha256="not-a-sha256") == 2
+    assert "valid=false" in capsys.readouterr().out
+
+    # Valid explicit provenance digest passes the pin check and records pin provenance.
+    args = exact_image_codex_proof.parse_args(
+        ["--expected-codex-sha256", actual_digest, str(codex), str(shim), str(out)]
+    )
+    assert args.expected_codex_sha256 == actual_digest
+    monkeypatch.setattr(exact_image_codex_proof.codex_proof, "MUTATIONS", {})
+    monkeypatch.setattr(
+        exact_image_codex_proof.codex_proof,
+        "run",
+        lambda _scenario, _images, _work: {
+            **clean_observation(),
+            "settled": True,
+            "stage_empty": True,
+        },
+    )
+    assert (
+        exact_image_codex_proof.main(
+            args.codex,
+            args.shim,
+            args.output,
+            expected_codex_sha256=args.expected_codex_sha256,
+        )
+        == 0
+    )
+    report = json.loads(out.read_text())
+    assert report["codex_sha256"] == actual_digest
+    assert report["expected_codex_sha256"] == actual_digest
+    assert report["matches_recorded_image_pin"] is False
+
+    # Matching PINNED_IMAGE_CODEX_SHA256 sets matches_recorded_image_pin=True by default.
+    monkeypatch.setattr(
+        exact_image_codex_proof.codex_proof, "PINNED_IMAGE_CODEX_SHA256", actual_digest
+    )
+    assert exact_image_codex_proof.main(codex, shim, out) == 0
+    report = json.loads(out.read_text())
+    assert report["expected_codex_sha256"] == actual_digest
+    assert report["matches_recorded_image_pin"] is True
+
+
 # Native proof -------------------------------------------------------------
 
 
