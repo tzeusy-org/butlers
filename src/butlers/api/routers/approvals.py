@@ -87,6 +87,7 @@ from butlers.api.models.approval import (
 from butlers.api.owner_auth.service import AuthError
 from butlers.api.pagination import Page, decode_cursor, encode_cursor
 from butlers.api.routers import audit as audit_router
+from butlers.capability_broker.owner_decisions import OwnerContext, OwnerDecisionRefused
 from butlers.core import owner_delivery
 from butlers.core.audit_transaction import audit_transaction
 from butlers.core.dashboard_stepup import verified_dashboard_session
@@ -120,6 +121,11 @@ from butlers.modules.approvals.external_proposals import (
     is_external_proposal_action,
     is_external_proposal_key,
     is_external_proposal_row,
+)
+from butlers.modules.approvals.goal_effect_token import (
+    GoalEffectDecision,
+    refusal_reason,
+    routes_through_owner_decisions,
 )
 from butlers.modules.approvals.goal_fence import GOAL_EFFECT_REQUIRES_BROKER, is_goal_effect
 from butlers.modules.approvals.lineage_facts import lineage_facts
@@ -3814,6 +3820,36 @@ async def _redeem_owner_delivery(
     return {**redemption.result, "_owner_delivery": "won"}
 
 
+async def _record_goal_decision(
+    goal_decision: GoalEffectDecision, verb: str, expected: str
+) -> dict[str, Any]:
+    """The redeem's ``decide`` for a goal effect: record it on the owner-decision path."""
+    if verb != expected:
+        raise _OwnerDeliveryDecisionRefused({"error": "Decision refused"})
+    try:
+        return await goal_decision.record(verb)
+    except OwnerDecisionRefused as refused:
+        raise _OwnerDeliveryDecisionRefused(
+            {"error": "owner_delivery_refused", "reason": refusal_reason(refused)}
+        ) from None
+
+
+async def _after_goal_decision(
+    goal_decision: GoalEffectDecision | None,
+    outcome: str | None,
+    target_pool: Any,
+    parsed_id: UUID,
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    """Steps 2 and 3 once the redeem committed, then the action as it now stands."""
+    if goal_decision is None or outcome != "won":
+        return result
+    await goal_decision.drive()
+    async with target_pool.acquire() as conn:
+        latest = await conn.fetchrow("SELECT * FROM pending_actions WHERE id = $1", parsed_id)
+    return result if latest is None else PendingAction.from_row(latest).to_dict()
+
+
 async def approve_owning_action(
     *,
     parsed_id: UUID,
@@ -3832,6 +3868,7 @@ async def approve_owning_action(
     decision_memory_writer: DecisionMemoryWriter | None = None,
     owner_delivery_token: str | None = None,
     owner_delivery_surface: owner_delivery.Surface | None = None,
+    owner_decisions: Any = None,
 ) -> ApiResponse[ApprovalAction]:
     """Shared verified decision/audit/dispatch on an already selected owner.
 
@@ -3839,9 +3876,11 @@ async def approve_owning_action(
     callers cannot select an approval id or standing rule through that API.
     ``owner_delivery_token`` (bu-dhloi1.13) redeems one single-use card token in the
     same transaction as the decision: a refused, stale or replayed token decides and
-    dispatches nothing.
+    dispatches nothing. A goal effect's token decides through ``owner_decisions``
+    (bu-dhloi1.305.3) when that path is live, and as before otherwise.
     """
     action_id = str(parsed_id)
+    goal_decision: GoalEffectDecision | None = None
     if owner_delivery_token is not None and (edits or create_rule):
         raise HTTPException(status_code=403, detail="Card tokens decide the call as shown.")
     # Use a single connection + transaction for the read, optional edits update,
@@ -3915,7 +3954,18 @@ async def approve_owning_action(
             if action_row is None:
                 return {"error": f"Approval not found: {action_id}"}
 
+            nonlocal goal_decision
+            if routes_through_owner_decisions(owner_decisions, action_row):
+                goal_decision = GoalEffectDecision(
+                    owner_decisions,
+                    action_row["goal_id"],
+                    parsed_id,
+                    OwnerContext(actor_id, owner_delivery_surface or "dashboard"),
+                )
+
             async def _approve(locked: Any, verb: str) -> dict[str, Any]:
+                if goal_decision is not None:
+                    return await _record_goal_decision(goal_decision, verb, "approve")
                 outcome = await approvals_ops.approve_action(
                     locked,
                     action_id=action_id,
@@ -4045,6 +4095,9 @@ async def approve_owning_action(
         if "cannot transition" in error_msg.lower():
             raise HTTPException(status_code=409, detail=error_msg)
         raise HTTPException(status_code=400, detail=error_msg)
+    result = await _after_goal_decision(
+        goal_decision, owner_delivery_outcome, target_pool, parsed_id, result
+    )
 
     created_rule = result.get("created_rule")
     if not is_receipt(result) and decision_memory_writer is not None and created_rule is not None:
@@ -4155,9 +4208,14 @@ async def deny_owning_action(
     db_mgr: DatabaseManager,
     owner_delivery_token: str | None = None,
     owner_delivery_surface: owner_delivery.Surface | None = None,
+    owner_decisions: Any = None,
 ) -> ApiResponse[ApprovalAction]:
-    """Shared reject/audit/memory path; a card token redeems in the same transaction."""
+    """Shared reject/audit/memory path; a card token redeems in the same transaction.
+
+    A goal effect's token decides through ``owner_decisions`` when that path is live.
+    """
     action_id = str(parsed_id)
+    goal_decision: GoalEffectDecision | None = None
     decision_memory_writer = _decision_memory_writer_for(db_mgr, action_butler, target_pool)
     result: dict[str, Any]
 
@@ -4182,6 +4240,23 @@ async def deny_owning_action(
                 if locked_row is None:
                     result = {"error": f"Approval not found: {action_id}"}
                 else:
+                    decide_reject = _reject
+                    if owner_decisions is not None and owner_decisions.live:
+                        goal_id = await conn.fetchval(
+                            "SELECT goal_id FROM pending_actions WHERE id = $1", parsed_id
+                        )
+                        if goal_id is not None:
+                            goal_decision = GoalEffectDecision(
+                                owner_decisions,
+                                goal_id,
+                                parsed_id,
+                                OwnerContext(actor_id, owner_delivery_surface or "dashboard"),
+                            )
+
+                            async def decide_reject(locked: Any, verb: str) -> dict[str, Any]:
+                                assert goal_decision is not None
+                                return await _record_goal_decision(goal_decision, verb, "reject")
+
                     result = await _redeem_owner_delivery(
                         conn,
                         parsed_id,
@@ -4189,7 +4264,7 @@ async def deny_owning_action(
                         token=owner_delivery_token,
                         expected_action="reject",
                         surface=owner_delivery_surface or "dashboard",
-                        decide=_reject,
+                        decide=decide_reject,
                         audit_actor=actor_id,
                         audit_action="approval.deny",
                         audit_note=reason,
@@ -4225,6 +4300,9 @@ async def deny_owning_action(
             raise HTTPException(status_code=409, detail=error_msg)
         raise HTTPException(status_code=400, detail=error_msg)
 
+    result = await _after_goal_decision(
+        goal_decision, owner_delivery_outcome, target_pool, parsed_id, result
+    )
     duplicate = owner_delivery_outcome == "duplicate"
     # The audit transaction above is the state boundary. Write memory only
     # after it commits, otherwise an audit failure could leave a false tally.

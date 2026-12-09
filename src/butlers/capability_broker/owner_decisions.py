@@ -139,6 +139,10 @@ class _Decided:
     decided_by: str
 
 
+#: The public name of one decided effect, as :meth:`OwnerDecisions.record` returns it.
+Decided = _Decided
+
+
 def plan_outcomes(
     items: Sequence[DecisionSetItem],
     selected: Mapping[UUID, str],
@@ -349,6 +353,40 @@ class OwnerDecisions:
         """The owner rejected one parked effect: record it, end it, mirror it."""
         return await self._decide_one(goal_id, effect_id, owner, "reject")
 
+    async def record(
+        self,
+        goal_id: UUID,
+        effect_id: UUID,
+        owner: OwnerContext,
+        decision: str,
+        shown_envelope: str | None = None,
+    ) -> _Decided:
+        """Step 1 only: record the owner's decision of one parked effect and commit it.
+
+        For a caller that holds locks of its own (a card token's subject and approval row) and so
+        must not mirror the decision to the domain on its connection: it calls :meth:`drive` with
+        the result once its own transaction has committed. A crash in between is finished by
+        :meth:`redrive`. Refusals are the same as :meth:`approve` and :meth:`reject`.
+        """
+        self.require_live()
+        async with self.broker._transaction() as ledger:
+            recorded = await self._record_one(
+                ledger, goal_id, effect_id, owner, decision, shown_envelope
+            )
+        if isinstance(recorded, OwnerDecisionRefused):
+            raise recorded
+        return recorded
+
+    async def effect_for_approval(self, goal_id: UUID, approval_ref: str) -> UUID | None:
+        """The goal's effect parked under this approval reference (the domain action id)."""
+        async with self.broker._transaction() as ledger:
+            found = await ledger.connection.fetchval(
+                "SELECT id FROM switchboard.effects WHERE goal_id = $1 AND approval_ref = $2",
+                goal_id,
+                approval_ref,
+            )
+        return None if found is None else UUID(str(found))
+
     async def _decide_one(
         self,
         goal_id: UUID,
@@ -357,14 +395,9 @@ class OwnerDecisions:
         decision: str,
         shown_envelope: str | None = None,
     ) -> ItemOutcome:
-        self.require_live()
-        async with self.broker._transaction() as ledger:
-            recorded = await self._record_one(
-                ledger, goal_id, effect_id, owner, decision, shown_envelope
-            )
-        if isinstance(recorded, OwnerDecisionRefused):
-            raise recorded
-        return await self.drive(recorded)
+        return await self.drive(
+            await self.record(goal_id, effect_id, owner, decision, shown_envelope)
+        )
 
     async def _record_one(
         self,

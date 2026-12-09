@@ -122,6 +122,31 @@ async def test_an_owner_approval_runs_the_stored_call_once_through_the_shared_pa
         assert again == "stale" and len(w.forwarder.calls) == 1
 
 
+async def test_record_commits_the_receipt_alone_and_drive_mirrors_and_dispatches_after(
+    broker_db_url,
+):
+    """A caller holding locks of its own records first and drives once its transaction commits."""
+    async with world(broker_db_url) as w:
+        goal, _, (effect, _) = await _parked(w)
+        decisions = OwnerDecisions(w.broker, live=True)
+        approval_ref = (await w.effect(effect))["approval_ref"]
+        assert await decisions.effect_for_approval(goal, approval_ref) == effect
+        assert await decisions.effect_for_approval(goal, str(UUID(int=0))) is None
+
+        decided = await decisions.record(goal, effect, OWNER_CTX, "approve")
+
+        # Step 1 only: the receipt and the ledger transition committed, nothing mirrored or run.
+        assert (await w.effect(effect))["status"] == "approved"
+        assert (await w.action(effect))["status"] == "pending"
+        assert w.forwarder.calls == []
+        assert [tuple(r)[3] for r in await _receipt_items(w, effect)] == ["approved"]
+
+        outcome = await decisions.drive(decided)
+        assert (outcome.outcome, outcome.status) == ("approved", "committed")
+        assert (await w.action(effect))["status"] == "executed"
+        assert len(w.forwarder.calls) == 1
+
+
 async def test_an_owner_rejection_ends_the_effect_and_its_domain_action(broker_db_url):
     async with world(broker_db_url) as w:
         goal, _, (effect, _) = await _parked(w)

@@ -616,6 +616,16 @@ the other leaves do not.
   owner declined and is never stranded in `waiting`. A goal not waiting on it has the
   envelope cancelled instead. A set decision wakes after the set is marked decided, because the new
   lead epoch supersedes any set still open at an earlier one.
+- Card tokens on the owner-decision path (T2b-A, dark): with `OWNER_DECISIONS_LIVE` on and an
+  `OwnerDecisions` wired (`app.state.owner_decisions`), a goal effect's `od1` approve or reject
+  token no longer flips the domain row alone. Inside the redeem it calls `OwnerDecisions.record`
+  (the receipt, the effect's ledger transition, a rejected effect's timer wait; committed on the
+  broker's own connection and never touching the approval row or subject the redeem holds), and
+  after the redeem committed it calls `OwnerDecisions.drive` (domain mirror and dispatch; a crash
+  in between is finished by `redrive`). A refusal (`resource`, `goal`, `stale`, `unavailable`) is
+  answered `owner_delivery_refused` with reason `decision_<reason>` and rolls the subject CAS back,
+  so the token stays redeemable. Dark, or for an action with no goal lineage, the legacy decision
+  runs unchanged. The token passes no `shown_envelope` yet (the card that shows one is T2b-B).
 - Not yet: the card that shows the envelope and supplies the digest, and the supersede that stales
   an already-sent card (T2b, the domain's delivery layer). Until then nothing supplies a shown
   digest, so a timer wait registers and never wakes. This is the fail-closed state.

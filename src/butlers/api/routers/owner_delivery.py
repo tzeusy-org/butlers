@@ -45,6 +45,7 @@ from butlers.api.routers.decision_sets import (
     DecisionSetDecisionResult,
     DecisionSetItemOutcome,
     get_decision_set_resolver,
+    get_owner_decisions,
     read_set_view,
 )
 from butlers.capability_broker.owner_decisions import OwnerContext, OwnerDecisionRefused
@@ -221,6 +222,7 @@ async def redeem_owner_action(
     mcp_mgr: MCPClientManager = Depends(get_mcp_manager),
     callback_actor: str | None = Header(default=None, alias="X-Butlers-Decision-Actor"),
     set_resolver: Resolver | None = Depends(get_decision_set_resolver),
+    owner_decisions: Any = Depends(get_owner_decisions),
 ) -> ApiResponse[ApprovalAction] | ApiResponse[DecisionSetDecisionResult]:
     """Decide one owner card through its single-use token."""
     callback = _callback_authenticated(http_request)
@@ -277,6 +279,7 @@ async def redeem_owner_action(
             require_displayed_call=not callback,
             owner_delivery_token=request.token,
             owner_delivery_surface=surface,
+            owner_decisions=owner_decisions,
         )
     return await deny_owning_action(
         parsed_id=parsed_id,
@@ -287,6 +290,7 @@ async def redeem_owner_action(
         db_mgr=db_mgr,
         owner_delivery_token=request.token,
         owner_delivery_surface=surface,
+        owner_decisions=owner_decisions,
     )
 
 

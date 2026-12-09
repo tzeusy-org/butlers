@@ -99,6 +99,14 @@ def get_decision_set_resolver(request: Request) -> Resolver | None:
     return getattr(request.app.state, "decision_set_resolver", None)
 
 
+def get_owner_decisions(request: Request) -> Any:
+    """The app's owner-decision path, or ``None`` while it is not wired (dark).
+
+    A goal effect's card token decides through it only when it is live as well.
+    """
+    return getattr(request.app.state, "owner_decisions", None)
+
+
 def refusal(reason: str) -> HTTPException:
     """The closed refusal of a decision that decided nothing."""
     return HTTPException(
