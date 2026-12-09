@@ -1,8 +1,10 @@
+# Public MCP projection
+
 ## Purpose
 
 Give the public MCP server a separate, read-only copy of exactly the Butlers data the owner chose to expose, fed one way by PostgreSQL logical replication from one checked-in allowlist manifest. Credentials and private material never reach it, later restrictions remove rows from it, drift fails CI, and the public server cannot log in to the live database: the projection is a second database on the primary's cluster, and `pg_hba` and grants keep the public roles out of every other database. The migration Job owns the publication; the slot and subscription work is one generated owner step, run as the CNPG superuser by every `make deploy-dev` on dev (owner decision OD20) and by the owner elsewhere, and the public server refuses while that step is pending.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: One allowlist manifest decides all exposure
 `src/butlers/knowledge_read/projection.toml` SHALL be the only place where published tables, columns, row filters, domains and tool sources are declared. The primary SHALL have exactly one publication, `butlers_public_v1`, whose tables, column lists and row filters equal the manifest exactly, and the projection SHALL have exactly one subscription to it. A table or column not named in the manifest SHALL never be published, including tables and columns created after the manifest was written. Every published column SHALL declare exactly one data class (`personal_record`, `third_party_content` or `system`) in the manifest, and the loader SHALL refuse a column with no class, an unknown class, or the classes `credential` and `third_party_pii`. Classes are not part of the manifest digest or the applied state, so the packaged manifest is their only source of truth.
@@ -613,7 +615,6 @@ Scope: v1-mandatory
 - **THEN** the query SHALL fail with `insufficient_privilege`, while the same columns SHALL be readable through `mcp_read.manifest_applied`
 
 ## Source References
-
 - Non-Negotiable Rule 3 (cross-domain access; RFC 0039 is a named exception that reads a replicated copy, not the live store), `about/heart-and-soul/vision.md`.
 - `about/heart-and-soul/architecture.md` exception mechanism and single-PostgreSQL anti-pattern, as amended by RFC 0039.
 - RFC 0039 (`about/legends-and-lore/rfcs/0039-public-mcp-read-surface.md`), D2 to D4, D8, D9, D15 to D17; owner decisions OD1, OD3, OD10, OD14, OD15, OD17 and OD19 to OD21.

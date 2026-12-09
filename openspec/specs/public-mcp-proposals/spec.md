@@ -1,8 +1,10 @@
+# Public MCP proposals
+
 ## Purpose
 
 Let the owner's external AI clients propose a Relationship fact without gaining any write authority. A proposal is stored as quarantined input, deterministically validated and parked for the owner's per-event review, and becomes a fact only after the owner approves it; until then it has no effect anywhere in Butlers.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: propose_fact accepts only proposable relational triples
 `propose_fact` SHALL accept `subject_entity_id`, `predicate`, `object_entity_id`, an optional `evidence_url`, an optional `note` of at most 500 characters and an `idempotency_key` of at most 64 characters, and nothing else. `predicate` SHALL be in the literal allowlist `src/butlers/knowledge_read/proposable.toml`, which in v1 holds only relational-kind predicates whose object is an entity (`knows`, `colleague-of`, `friend-of`, `co-attended`, `visited`, `works-at`, `member-of`). An `evidence_url`, when given, SHALL be an absolute `http` or `https` URL with a host, at most 2048 characters, with no userinfo (user name or password) and no whitespace or control characters. A family-gated, contact-kind or override-kind predicate, a literal object, or an `evidence_url` breaking that rule SHALL be refused with `invalid_argument` and SHALL write nothing. On acceptance the tool SHALL return `{proposal_id, status: "received"}`.
@@ -184,7 +186,6 @@ Scope: v1-mandatory
 - **THEN** it SHALL not approve the action, and the action SHALL stay `pending` until the owner decides or it expires
 
 ## Source References
-
 - Non-Negotiable Rule 1 (owner sovereignty: no outside system obtains an unreviewed write) and Rule 4 (deterministic infrastructure: importer and apply are model-free jobs), `about/heart-and-soul/vision.md`.
 - `about/heart-and-soul/security.md`, untrusted senders and Approval Gates (exact stored call; timeouts deny).
 - RFC 0039 (`about/legends-and-lore/rfcs/0039-public-mcp-read-surface.md`), D13 to D16; owner decisions OD4 and OD8.

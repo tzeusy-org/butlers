@@ -12,7 +12,7 @@ implementation choices, automate the owner step on dev and publish facts about
 people other than the owner.
 **Date:** 2026-11-04
 **Baseline:** `9f723b9468`
-**OpenSpec change:** `add-public-mcp-read-surface`
+**OpenSpec specs:** `openspec/specs/public-mcp-surface`, `public-mcp-authorization`, `public-mcp-projection`, `public-mcp-proposals`
 
 ## Decision
 

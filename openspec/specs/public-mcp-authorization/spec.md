@@ -1,8 +1,10 @@
+# Public MCP authorization
+
 ## Purpose
 
 Make the public MCP server safe to reach from the internet even if the Cloudflare gateway or anything between it and the server is compromised. Every data call needs a hop bearer and a fresh Worker-signed assertion bound to its exact body; the server is network-confined; and the owner can switch off any domain, contain leaks, cap use and audit every call.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Hop bearer verification before body parsing
 The public server SHALL refuse with HTTP 401, before reading or parsing the request body, any request whose `Authorization` header is not `Bearer <token>` with `SHA-256(token)` equal, by constant-time comparison, to a configured bearer digest. It SHALL hold only bearer digests, file-mounted from a Secret in its own namespace, and SHALL accept at most two digests (current and next) so the bearer can rotate without downtime. A valid bearer SHALL never establish a user identity and SHALL never by itself authorize a `tools/call`.
@@ -386,7 +388,6 @@ Scope: v1-mandatory
 - **THEN** `butlers_public_mcp:warning_ok` SHALL be 0, and the underlying alert SHALL carry the domain and the client label, with no row content
 
 ## Source References
-
 - Non-Negotiable Rule 1 (owner sovereignty: owner-operated edge is not tenancy), Rule 3 (RFC 0039 named exception) and Rule 7 (transport and auth live in the edge process), `about/heart-and-soul/vision.md`.
 - RFC 0039 (`about/legends-and-lore/rfcs/0039-public-mcp-read-surface.md`), D3, D5 to D8 and D14 to D17; owner decisions OD3, OD5, OD10, OD11 and OD17.
 - Owner decision OD17 threat-model assumption (RFC 0039 D15): the surface is reachable only by the owner, through the gateway's GitHub-id allowlist and the home-side allowlist; these requirements relax no layer on its account. A security audit of ingress and egress is future work and is not filed yet.

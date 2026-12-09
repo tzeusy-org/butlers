@@ -17,7 +17,7 @@ no LLM runs on the request path, writes are proposals the owner gates, and the
 owner holds kill switches. The exception does not generalize. See
 [Doctrine relationship](#doctrine-relationship).
 **Decision record:** [`decisions/2026-11-04-doctrine-public-mcp-read-surface.md`](../decisions/2026-11-04-doctrine-public-mcp-read-surface.md)
-**OpenSpec change:** `add-public-mcp-read-surface` (capabilities
+**OpenSpec specs:** (capabilities
 `public-mcp-surface`, `public-mcp-authorization`, `public-mcp-projection`,
 `public-mcp-proposals`)
 **Amends:** RFC 0038 D5, D6, D7 and D13, in place in `generalist-lead-focused-delegation`
@@ -2576,7 +2576,7 @@ their number and state the rule.
 
 ## Traceability
 
-| This RFC | Spec capability (in `add-public-mcp-read-surface`) |
+| This RFC | Spec capability (in `openspec/specs`) |
 |---|---|
 | D1, D10, D11, D12, D14, D17 | `public-mcp-surface` |
 | D5, D6, D7, D8, D15 | `public-mcp-authorization` |

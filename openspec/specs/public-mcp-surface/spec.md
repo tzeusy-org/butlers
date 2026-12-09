@@ -1,8 +1,10 @@
+# Public MCP surface
+
 ## Purpose
 
 Serve the owner's own external AI clients (ChatGPT, including Dots, and claude.ai) a deterministic, read-only MCP tool surface over the Butlers projection database. Every result carries provenance and a freshness stamp; no request reaches a Butlers model, mutates Butlers state, or reveals data the allowlist manifest does not publish.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Standalone deterministic server with no model path
 The public MCP server SHALL run as its own process (`butlers-public-mcp`) built from `butlers.mcp_public`, `butlers.capability_host` and `butlers.knowledge_read`, with no roster entry, scheduler, spawner, state store or Switchboard client. Its declared MCP server capabilities SHALL be exactly `tools`. No MCP call, of any method or tool, SHALL create a Butlers session, route, goal, schedule or ingestion event, or attempt a model-provider request. A contract check SHALL fail if any of the three packages imports, directly or transitively, a spawner, runtime, embedding, model SDK, Switchboard, notify, route or delegate module.
@@ -381,7 +383,6 @@ Scope: v1-mandatory
 - **THEN** the result SHALL be `domain_disabled` naming `health`
 
 ## Source References
-
 - Non-Negotiable Rule 2 (modules only add tools), Rule 3 (cross-domain access; RFC 0039 is a named exception), Rule 4 (deterministic infrastructure) and Rule 7 (transport is an edge responsibility), `about/heart-and-soul/vision.md`.
 - RFC 0039 (`about/legends-and-lore/rfcs/0039-public-mcp-read-surface.md`), D1, D4, D5, D10 to D14 and D17; owner decisions OD3, OD6, OD8 and OD17.
 - RFC 0031 (public entity graph projection) and `openspec/specs/entity-graph/spec.md` REQ-entity-graph-003, -005, -006 and -009.

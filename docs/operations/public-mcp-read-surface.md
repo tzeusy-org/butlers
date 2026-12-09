@@ -1292,7 +1292,7 @@ report `BLOCKED` with the review's stated reason for the applied path; the rejec
 - [Kubernetes Deployment](kubernetes-deployment.md) and
   [Reviewed bootstrap](../data_and_storage/reviewed-bootstrap.md): the `butlers` release and
   `init-db.sql`.
-- OpenSpec change `openspec/changes/add-public-mcp-read-surface/` (`tasks.md` is the work map).
+- OpenSpec specs `openspec/specs/public-mcp-surface`, `public-mcp-authorization`, `public-mcp-projection` and `public-mcp-proposals`.
 
 ## Proposal intake: `propose_fact`
 
