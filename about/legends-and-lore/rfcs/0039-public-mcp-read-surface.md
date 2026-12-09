@@ -1992,8 +1992,8 @@ cannot split a match.
   13- to 19-digit runs, matched after removing spaces and dashes, or dots or
   slashes when one of them repeats in a card grouping (4-4-4 then 1 to 7
   digits, or 4-6-5), so dates, IP lists and version strings never join into a
-  run; a digit group joined on either side by the same kind of separator
-  marks a longer dotted list and is not a card (a full card number is payment credential material, and finance stores
+  run; a digit group joined on either side by a dot or slash
+  marks a longer list and is not a card (a full card number is payment credential material, and finance stores
   only `last_four`), except a run inside a UUID-shaped token, which is an
   identifier the caller needs intact; `AKIA…`, `ghp_…`, `xox…`, `sk-…` and JWT-shaped tokens; PEM
   blocks; URLs whose authority carries userinfo with a password
