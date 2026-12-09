@@ -534,7 +534,7 @@ Same-chat non-reply joining of a running goal is not part of this change.
 `goal__wait_until {predicate, deadline, max_wakes}` is for a lead that has nothing to do until
 something of its own goal happens (bu-dhloi1.305). It is dark: `tools.WAIT_UNTIL_LIVE` is off, so
 the tool is neither listed nor callable (`capability`) until the goal-event feed (below) is wired
-into the sweep, because until then a wait that is not already true can only expire. The runner and
+into the sweep (hooked, behind `GoalRunner.wait_feed_live`), because until then a wait that is not already true can only expire. The runner and
 ledger path below exists and is tested directly. The predicate is the closed S4 language
 (`all`/`any`, at most two levels and 16 leaves) restricted to the goal's own leaves, which need no
 approval:
@@ -583,7 +583,7 @@ change position is the registration floor and their revisions are kept in the ge
 registration cursor, so an old answer fed again never wakes a later generation. A settled goal
 whose accept later stops being `accepted` is a flip (`RunnerLedger.settled_flips`, ids and closed
 values only); nothing reopens the goal. `GoalRunner.raise_answer_changes` (dark, called by the
-sweep at PR5) keeps those goals' echoes read until the event ends and raises one owner condition
+sweep while `wait_feed_live` holds) keeps those goals' echoes read until the event ends and raises one owner condition
 `calendar:invite_answer_changed` per flip (goal, effect, attendee position, echo revision). It
 resolves at event end, when the answer is accepted again, or when the owner resolves it, and an
 unavailable read raises and resolves nothing. Nothing is sent.
@@ -695,11 +695,14 @@ arrival. Once a lead reads the row it is no longer fed. The feed evaluates only 
 goal itself registered (instance ids are global, as for Stop's cancel), and one goal's failure is
 logged and skipped so the rest are still fed.
 
-The feed is dark: `supervise_once` does not call it. A feed-triggered wake comes from evidence
+The feed is dark: `supervise_once` calls it, and `raise_answer_changes`, as two isolated stages (a
+failure of either is logged and never blocks the other stages) only while
+`GoalRunner.wait_feed_live` holds. That setting defaults to `tools.WAIT_UNTIL_LIVE` (off), read at
+each sweep, so the tool listing and the feed flip together. A feed-triggered wake comes from evidence
 outside the waiting lead (the owner's or a domain's action), and its lead holds the envelope's
 waiting grant. Under the bu-dhloi1.305 ruling, such a wake goes live only once its lead is
-narrowed by the label of what woke it (below, PR5a); wiring the feed into the sweep and listing
-`goal__wait_until` is a separate flip (PR5b).
+narrowed by the label of what woke it (below, PR5a); the sweep hooks are wired, and turning the
+setting on and listing `goal__wait_until` is the PR5b flip, owner-gated.
 
 #### What a wake lead starts with (S1, S2.2; dark)
 

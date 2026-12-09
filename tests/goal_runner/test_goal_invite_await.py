@@ -2,7 +2,7 @@
 
 ``attendee_response`` is registered under the goal-own checks (its own committed invite, a
 recorded attendee, never a room or the owner), always includes ``cancelled``, and is fed from the
-calendar domain's echoes. Everything is called at the runner seam: ``feed_conditions`` is dark.
+calendar domain's echoes. Everything is called at the runner seam: ``feed_conditions`` is dark (the sweep hook is off by default).
 Synthetic ids only.
 """
 

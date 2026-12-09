@@ -172,6 +172,7 @@ class GoalRunner:
         owner_failures: OwnerFailures | None = None,
         decision_set_cards: DecisionSetCardSweep | None = None,
         timeline: TimelineSource | None = None,
+        wait_feed_live: bool | None = None,
     ):
         self.broker = broker
         self.host = host
@@ -184,8 +185,20 @@ class GoalRunner:
         self.owner_failures = owner_failures
         self.decision_set_cards = decision_set_cards
         self.timeline = timeline
+        # Whether the sweep feeds condition waits and raises invite answer changes. None follows
+        # ``tools.WAIT_UNTIL_LIVE`` (dark) at each sweep, so the tool and the feed flip together.
+        self._wait_feed_live = wait_feed_live
         self._tasks: set[asyncio.Task] = set()
         self._admit_failures: dict[UUID, int] = {}
+
+    @property
+    def wait_feed_live(self) -> bool:
+        """The sweep feeds condition waits and raises invite answer changes (bu-dhloi1.305.5)."""
+        if self._wait_feed_live is not None:
+            return self._wait_feed_live
+        from . import tools  # tools imports this module; the flag is read at sweep time
+
+        return tools.WAIT_UNTIL_LIVE
 
     # -- plumbing -------------------------------------------------------------
 
@@ -1048,9 +1061,29 @@ class GoalRunner:
         await self._resolve_approvals()
         await self._resolve_decision_sets()
         await self._sweep_decision_set_cards()
+        await self._feed_condition_waits()
         await self._admit_fires()
         await self._launch_wakes()
+        await self._raise_invite_answer_changes()
         await self._report_owner_failures()
+
+    async def _feed_condition_waits(self) -> None:
+        """Feed each waiting goal's own events to its conditions; dark, never raises."""
+        if not self.wait_feed_live:
+            return
+        try:
+            await self.feed_conditions()
+        except Exception:
+            logger.exception("goal runner conditions feed failed")
+
+    async def _raise_invite_answer_changes(self) -> None:
+        """Tell the owner when a settled invite's answer later flips; dark, never raises."""
+        if not self.wait_feed_live:
+            return
+        try:
+            await self.raise_answer_changes()
+        except Exception:
+            logger.exception("goal runner invite answer change pass failed")
 
     async def _redrive_owner_decisions(self) -> None:
         """Finish owner decisions a crash interrupted after their receipt; never raises."""
@@ -1090,10 +1123,11 @@ class GoalRunner:
         ``_admit_fires`` sweep completes any that fails here). Only an instance the goal itself
         registered is fed, and one goal's failure is logged and skipped, never raised.
 
-        Dark: ``supervise_once`` does not call this. A feed-triggered wake is third-party
-        sourced, and its lead would hold the envelope's full waiting grant; under the
-        bu-dhloi1.305 ruling such a wake's lead starts with the label of what woke it (PR5a);
-        wiring this into the sweep is the separate PR5b flip.
+        Dark: ``supervise_once`` calls this only while ``wait_feed_live`` holds (it follows
+        ``tools.WAIT_UNTIL_LIVE``, off). A feed-triggered wake is third-party sourced,
+        and its lead would hold the envelope's full waiting grant; under the bu-dhloi1.305
+        ruling such a wake's lead starts with the label of what woke it (PR5a);
+        the sweep hook is wired behind that setting, and flipping it is the PR5b flip.
         """
         async with self._txn() as ledger:
             waits = await ledger.condition_waits()
@@ -1114,7 +1148,7 @@ class GoalRunner:
         The goal stays completed and nothing is sent. An unavailable read raises and resolves
         nothing. Returns how many conditions opened.
 
-        Dark: ``supervise_once`` does not call this; the sweep hook is PR5 (tasks 2.5).
+        Dark: ``supervise_once`` calls this only while ``wait_feed_live`` holds (off by default).
         """
         async with self._txn() as ledger:
             goals = await ledger.settled_watch(limit)

@@ -2,18 +2,19 @@
 
 ``GoalRunner.feed_conditions`` syncs the domain's decisions onto the goal's parked effects, feeds
 the goal's own decision and settlement events to its condition instance, and admits the fire as
-the wait's one wake. It is dark: the sweep does not call it until feed-triggered wakes are
-narrowed (PR5), so these tests call it directly.
+the wait's one wake. The sweep calls it only while ``wait_feed_live`` holds (default
+``tools.WAIT_UNTIL_LIVE``, off), so most of these tests call it directly.
 """
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import pytest
 
 from butlers.conditions import ConditionEvaluator
+from butlers.goal_runner import tools
 from tests.capability_broker.test_broker_ledger import NOTIFY
 from tests.goal_runner.test_goal_runner import SEARCH, _grant, harness
 from tests.goal_runner.test_goal_wait_until import (
@@ -228,3 +229,65 @@ async def test_a_generation_naming_another_goals_instance_is_not_fed(broker_db_u
 
         assert fed == [theirs]  # once, for the goal that owns it
         assert await h.goal_status(goal) == "waiting"
+
+
+async def test_the_sweep_feeds_and_wakes_once_the_feed_is_live(broker_db_url):
+    async with harness(broker_db_url) as h:
+        goal, lead, effect = await parked(h)
+        await wait_until(h, goal, lead.token, wait_args(decision(effect)))
+        await set_status(h, effect, "approved")
+        h.runner._wait_feed_live = True
+
+        await h.runner.supervise_once()
+
+        assert (await envelope(h, goal))["state"] == "fired"
+        await h.launched(2)
+
+
+async def test_the_feed_setting_defaults_to_the_tools_flag(broker_db_url, monkeypatch):
+    async with harness(broker_db_url) as h:
+        assert h.runner.wait_feed_live is False
+        monkeypatch.setattr(tools, "WAIT_UNTIL_LIVE", True)
+        assert h.runner.wait_feed_live is True
+        h.runner._wait_feed_live = False
+        assert h.runner.wait_feed_live is False
+
+
+async def test_the_sweep_calls_neither_hook_while_dark(broker_db_url):
+    async with harness(broker_db_url) as h:
+        with (
+            patch.object(h.runner, "feed_conditions", AsyncMock()) as feed,
+            patch.object(h.runner, "raise_answer_changes", AsyncMock()) as raise_,
+        ):
+            await h.runner.supervise_once()
+        feed.assert_not_awaited()
+        raise_.assert_not_awaited()
+
+
+async def test_the_sweep_calls_both_hooks_when_live(broker_db_url):
+    async with harness(broker_db_url) as h:
+        h.runner._wait_feed_live = True
+        with (
+            patch.object(h.runner, "feed_conditions", AsyncMock()) as feed,
+            patch.object(h.runner, "raise_answer_changes", AsyncMock()) as raise_,
+        ):
+            await h.runner.supervise_once()
+        feed.assert_awaited_once()
+        raise_.assert_awaited_once()
+
+
+async def test_a_failing_hook_never_blocks_the_other_stages(broker_db_url):
+    async with harness(broker_db_url) as h:
+        h.runner._wait_feed_live = True
+        with (
+            patch.object(h.runner, "feed_conditions", AsyncMock(side_effect=RuntimeError("x"))),
+            patch.object(
+                h.runner, "raise_answer_changes", AsyncMock(side_effect=RuntimeError("y"))
+            ) as raise_,
+            patch.object(h.runner, "_report_owner_failures", AsyncMock()) as report,
+            patch.object(h.runner, "_launch_wakes", AsyncMock()) as launch,
+        ):
+            await h.runner.supervise_once()
+        launch.assert_awaited_once()
+        raise_.assert_awaited_once()
+        report.assert_awaited_once()
