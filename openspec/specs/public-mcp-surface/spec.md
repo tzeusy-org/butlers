@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Serve the owner's own external AI clients (ChatGPT, including Dots, and claude.ai) a deterministic, read-only MCP tool surface over the Butlers projection database. Every result carries provenance and a freshness stamp; no request reaches a Butlers model, mutates Butlers state, or reveals data the allowlist manifest does not publish.
+Serve the owner's own external AI clients (ChatGPT, including Dots, and claude.ai) a deterministic, read-only MCP tool surface over the Butlers projection database. Every result carries provenance and a freshness stamp; no request reaches a Butlers model, mutates Butlers state, or reveals data the allowlist manifest does not publish. The surface runs on dev only; a prod rollout is deferred (owner decision OD18, RFC 0039), and no requirement here describes prod behaviour.
 
 ## Requirements
 
