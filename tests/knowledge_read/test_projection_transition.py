@@ -6,6 +6,7 @@ cap, so a proposal wakes nothing.
 """
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -316,3 +317,19 @@ def test_the_owner_step_demands_a_finite_wal_cap_before_it_creates_the_slot():
     assert "pg_size_bytes(current_setting('max_slot_wal_keep_size'))>0" in program
     assert guard < program.index("pg_create_logical_replication_slot")
     assert guard < program.index("CREATE SUBSCRIPTION")
+
+
+def test_the_subscription_can_only_name_the_instance_socket():
+    """REQ-public-mcp-projection-008: a restored subscription replicates from its own instance.
+
+    Every conninfo the program creates is the one socket form, and an existing subscription with
+    any other conninfo is refused, so no restored copy can reach a live primary.
+    """
+    program = render_owner_program(load_manifest())
+    pinned = "host=/controller/run dbname=butlers user=butlers_projection_publisher"
+    assert set(re.findall(r"CONNECTION '([^']*)'", program)) <= {pinned}
+    assert "CONNECTION" in program
+    assert f"subconninfo<>'{pinned}'" in program
+    assert "existing subscription identity/options refused" in program
+    for token in ("hostaddr", "port=", "host=1", "sslmode"):
+        assert token not in program

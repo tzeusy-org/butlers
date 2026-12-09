@@ -194,7 +194,7 @@ projection roles only to `butlers_public` from the single-node pod range `10.42.
 them everywhere else, and rejects every TCP login as the publisher; that, with the grants, is the
 boundary between projection and primary, since the network cannot separate two databases on one
 instance and the shared pod range cannot separate pods. The projection shares the primary's
-volume, WAL, backups and restore drill (the drill drops it or keeps its subscription disabled).
+volume, WAL, backups and restore drill (a restored subscription connects only through its own instance socket).
 `max_slot_wal_keep_size = 10GB` caps a stalled slot [Observed: homelab `values.dev.yaml`]. [Observed] Dev
 and prod data share one 1.4T disk, 90 % full with 144G free, with PVC sizes not enforced, so a
 full disk stops both clusters.

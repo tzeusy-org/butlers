@@ -3,8 +3,10 @@
 Scope of what this proves: the restore-drill path (``deploy/backup/pg_dump.sh``,
 ``scripts/pg_restore.sh``, ``scripts/pg_verify_restore.sh``) is one logical dump of the
 application database, so a drill copy holds no projection database, subscription or slot. It
-does not prove anything about a CNPG cluster-level restore; no guard for that lives in this
-repository (see docs/operations/public-mcp-read-surface.md, "Restore drill").
+does not exercise a CNPG cluster-level restore. That scenario (REQ-public-mcp-projection-008)
+rests on the conninfo pin: ``tests/knowledge_read/test_projection_transition.py`` pins the
+socket-only conninfo and its refusal text, and
+``test_a_subscription_that_leaves_the_instance_socket_is_refused`` runs the refusal.
 """
 
 from __future__ import annotations

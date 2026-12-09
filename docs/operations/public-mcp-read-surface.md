@@ -1169,8 +1169,8 @@ disable the `time` domain first if the server is serving. Rolling forward again 
 the new step appends the columns and recreates the indexes and the grant.
 
 **Restore drill.** CNPG backups include `butlers_public`, but nothing restores from it. A restored
-instance drops `butlers_public` or keeps its subscription disabled, so a restored copy never
-replicates from a live primary (D3 "Shared fate and capacity";
+instance's subscription connects only through that instance's own socket (the owner step refuses
+any other conninfo), so a restored copy replicates from itself and never from a live primary (D3 "Shared fate and capacity";
 [Backup and Restore](backup-restore.md)).
 
 ## 8. Custody

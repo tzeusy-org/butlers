@@ -965,9 +965,10 @@ storage volume, WAL, backups and restore drill.
   from the publication, and the inbox is transient (D13), so losing undrained
   proposals is an accepted loss. CNPG's cluster backups include
   `butlers_public` anyway. Nothing restores from that copy, and the restore
-  drill tolerates or drops it: a restored instance drops `butlers_public` or
-  keeps its subscription disabled, so a restored copy never replicates from a
-  live primary [Inferred].
+  drill tolerates it: a restored instance's subscription connects only through
+  that instance's own socket, so a restored copy replicates from itself and
+  never from a live primary [Observed: the owner step refuses any other
+  conninfo].
 - [Inferred] Public reads share the instance's CPU and connections.
   `mcp_public_ro` carries a connection limit of 10 [Observed] and the
   2-second `statement_timeout` (D9), which bound the load a compromised
