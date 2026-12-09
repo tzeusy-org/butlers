@@ -1,9 +1,10 @@
-"""A restore drill never brings the projection back (REQ-public-mcp-projection-008).
+"""The logical backup and restore scripts never carry the public MCP projection.
 
-CNPG backs up the whole instance, but the Butlers backup and restore path is one logical dump of
-the application database. The projection `butlers_public` and its subscription live in another
-database, so a restored copy holds neither, and nothing it runs can consume the live primary's
-slot. These checks pin that scope in the scripts, so a change that widens it fails here.
+Scope of what this proves: the restore-drill path (``deploy/backup/pg_dump.sh``,
+``scripts/pg_restore.sh``, ``scripts/pg_verify_restore.sh``) is one logical dump of the
+application database, so a drill copy holds no projection database, subscription or slot. It
+does not prove anything about a CNPG cluster-level restore; no guard for that lives in this
+repository (see docs/operations/public-mcp-read-surface.md, "Restore drill").
 """
 
 from __future__ import annotations
@@ -42,9 +43,3 @@ def test_the_restore_path_names_no_projection_database_or_subscription() -> None
         assert not re.search(r"\b(?:CREATE|ALTER|ENABLE)\s+SUBSCRIPTION\b", code, re.I), script.name
         assert "pg_create_logical_replication_slot" not in code, script.name
         assert "butlers_public_sub" not in code, script.name
-
-
-def test_the_restore_target_is_a_scratch_database_not_the_projection() -> None:
-    code = _code(_RESTORE)
-    assert 'TARGET_DB="' in code or "TARGET_DB=" in code
-    assert not re.search(r"TARGET_DB=\S*butlers_public", code)

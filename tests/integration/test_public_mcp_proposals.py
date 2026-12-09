@@ -1,4 +1,6 @@
-"""``propose_fact`` over the real topology (REQ-public-mcp-proposals-001, -002, -003, -007; REQ-public-mcp-proposals-003 is the full inbox).
+"""``propose_fact`` over the real topology.
+
+REQ-public-mcp-proposals-001, -002, -007 and REQ-public-mcp-proposals-003 (the full inbox).
 
 The production reader pool (``mcp_public_ro`` over TCP) and the real host, against the real
 ``mcp_inbox.proposals`` table, its column-limited grants and its 1,000-row cap trigger. The

@@ -307,3 +307,12 @@ def test_an_inbox_row_can_cause_no_effect_beyond_its_cap():
     assert "pg_notify" not in program
     assert "foreign projection trigger refused" in program
     assert "foreign projection function refused" in program
+
+
+def test_the_owner_step_demands_a_finite_wal_cap_before_it_creates_the_slot():
+    """REQ-public-mcp-projection-011: the cap is checked on the primary before any slot exists."""
+    program = render_owner_program(load_manifest())
+    guard = program.index("public MCP finite slot WAL cap required")
+    assert "pg_size_bytes(current_setting('max_slot_wal_keep_size'))>0" in program
+    assert guard < program.index("pg_create_logical_replication_slot")
+    assert guard < program.index("CREATE SUBSCRIPTION")

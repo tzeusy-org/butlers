@@ -11,15 +11,19 @@ Requirement coverage, by test:
   cases (a rebuild leaves no slot, a stopped run resumes).
 - REQ-public-mcp-projection-008: ``test_actual_tcp_principals_and_no_credential_guards`` and
   ``test_primary_isolation_grants_stats_connection_limit_and_credential_custody``; the rebuild
-  from scratch is the missing-slot case. The restore-drill scenario is
-  ``tests/scripts/test_public_mcp_restore_scope.py``.
+  from scratch is the missing-slot case. The "restored cluster" scenario has no proving test (no
+  cluster-restore guard exists in this repository); the logical restore-drill path is bounded
+  by ``tests/scripts/test_public_mcp_restore_scope.py``.
 - REQ-database-security-016: ``test_actual_tcp_principals_and_no_credential_guards`` (local peer
   login only, TCP refused, no publisher credential, no member) and
   ``test_primary_isolation_grants_stats_connection_limit_and_credential_custody``.
 - REQ-public-mcp-projection-009: ``test_real_privileges_inbox_cap_and_definer_search_path``.
 - REQ-public-mcp-projection-010: ``test_actual_full_copy_catalog_views_freshness_and_noop``
   (``mcp_read.replication_as_of()`` reads the subscription) and the privileges case.
-- REQ-public-mcp-projection-011: ``test_missing_slot_rebuilds_stale_data_and_invalid_slot_refuses``.
+- REQ-public-mcp-projection-011:
+  ``test_a_slot_lost_to_the_wal_cap_costs_only_the_projection_and_a_rerun_rebuilds`` (a lost slot,
+  primary writes continue, the rerun rebuilds) and
+  ``test_missing_slot_rebuilds_stale_data_and_invalid_slot_refuses``.
 - REQ-public-mcp-projection-012: ``test_filtered_families_propagate_real_iud_with_healthy_neighbors``,
   ``test_hiding_an_entity_hides_its_facts_edges_and_counts_until_it_returns`` and
   ``test_canaries_in_excluded_sources_are_absent_after_a_full_sync``.
@@ -1690,6 +1694,100 @@ def test_missing_slot_rebuilds_stale_data_and_invalid_slot_refuses(copied, fault
                 )
             finally:
                 unrelated.close()
+        _apply(topology, projection, manifest)
+
+
+def test_a_slot_lost_to_the_wal_cap_costs_only_the_projection_and_a_rerun_rebuilds(copied):
+    """REQ-public-mcp-projection-011: the cap invalidates the slot, the primary is unaffected.
+
+    The topology starts the primary with ``max_slot_wal_keep_size=256MB``. With the subscription
+    stopped, WAL churn past that cap and a checkpoint take the slot to ``wal_status='lost'``. The
+    primary keeps accepting writes, the projection stops advancing while its public reader still
+    answers, and the next owner-step run (the recovery) rebuilds from a fresh copy.
+    """
+    topology, projection, manifest = copied
+    reader = topology.reader_engine("mcp_public_ro")
+    marker = uuid.uuid4()
+    try:
+        with projection.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.exec_driver_sql("ALTER SUBSCRIPTION butlers_public_sub DISABLE")
+        _wait(
+            lambda: _scalar(
+                topology.admin,
+                "SELECT active_pid IS NULL FROM pg_replication_slots "
+                "WHERE slot_name='butlers_public_sub'",
+            )
+        )
+        as_of = _scalar(reader, "SELECT mcp_read.replication_as_of()")
+        with topology.admin.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.exec_driver_sql("DROP TABLE IF EXISTS public.mcp_wal_churn")
+            conn.exec_driver_sql("CREATE TABLE public.mcp_wal_churn(payload text)")
+        try:
+
+            def lost():
+                with topology.admin.connect().execution_options(
+                    isolation_level="AUTOCOMMIT"
+                ) as conn:
+                    conn.exec_driver_sql(
+                        "INSERT INTO public.mcp_wal_churn "
+                        "SELECT repeat(md5(g::text), 30) FROM generate_series(1, 120000) g"
+                    )
+                    conn.exec_driver_sql("CHECKPOINT")
+                    conn.exec_driver_sql("CHECKPOINT")
+                    return conn.execute(
+                        text(
+                            "SELECT wal_status='lost' FROM pg_replication_slots "
+                            "WHERE slot_name='butlers_public_sub'"
+                        )
+                    ).scalar_one()
+
+            _wait(lost, seconds=240, message="the WAL cap never invalidated the slot")
+        finally:
+            with topology.admin.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                conn.exec_driver_sql("DROP TABLE IF EXISTS public.mcp_wal_churn")
+        # The primary keeps accepting writes with the slot lost.
+        with topology.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO finance.accounts(id,institution,type,currency,name) "
+                    "VALUES (:id,'Synthetic lost slot','checking','USD','written after loss')"
+                ),
+                {"id": marker},
+            )
+        assert (
+            _scalar(
+                topology.engine,
+                "SELECT count(*) FROM finance.accounts WHERE id=:id",
+                {"id": marker},
+            )
+            == 1
+        )
+        # The projection is frozen, not broken: its reader answers and its freshness stands still.
+        assert _scalar(reader, "SELECT mcp_read.replication_as_of()") == as_of
+        assert (
+            _scalar(
+                projection, "SELECT count(*) FROM finance.accounts WHERE id=:id", {"id": marker}
+            )
+            == 0
+        )
+        # Recovery is a rebuild: the same owner step, no manual repair.
+        _run(topology, render_owner_program(manifest))
+        _wait(lambda: _ready(projection, manifest.digest))
+        assert (
+            _scalar(
+                projection, "SELECT count(*) FROM finance.accounts WHERE id=:id", {"id": marker}
+            )
+            == 1
+        )
+        assert _scalar(
+            topology.admin,
+            "SELECT wal_status<>'lost' AND plugin='pgoutput' FROM pg_replication_slots "
+            "WHERE slot_name='butlers_public_sub'",
+        )
+    finally:
+        reader.dispose()
+        with topology.engine.begin() as conn:
+            conn.execute(text("DELETE FROM finance.accounts WHERE id=:id"), {"id": marker})
         _apply(topology, projection, manifest)
 
 
