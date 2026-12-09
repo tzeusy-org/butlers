@@ -139,7 +139,7 @@ def wired(monkeypatch: pytest.MonkeyPatch):
     return SimpleNamespace(log=log, approve=approve, reject=reject)
 
 
-async def _approve(pool: _Pool, decisions: Any) -> Any:
+async def _approve(pool: _Pool, decisions: Any, echoed_envelope: str | None = None) -> Any:
     return await routes.approve_owning_action(
         parsed_id=ACTION,
         actor_id="owner:synthetic",
@@ -151,6 +151,7 @@ async def _approve(pool: _Pool, decisions: Any) -> Any:
         owner_delivery_token="od1:synthetic",
         owner_delivery_surface="telegram",
         owner_decisions=decisions,
+        echoed_envelope=echoed_envelope,
     )
 
 
@@ -251,3 +252,42 @@ async def test_a_refused_decision_decides_and_drives_nothing(wired, reason: str)
         "reason": f"decision_{reason}",
     }
     assert [kind for kind, _ in decisions.events] == ["effect", "record"], "nothing was driven"
+
+
+RECORDED = "c" * 64
+
+
+@pytest.mark.parametrize(
+    ("echoed", "passed"),
+    [
+        (RECORDED, RECORDED),  # the client rendered exactly what the card recorded
+        (None, None),  # an old client that echoes nothing
+        ("d" * 64, None),  # an echo of other terms
+    ],
+)
+async def test_the_shown_envelope_counts_only_when_the_client_echoed_it(
+    wired, monkeypatch: pytest.MonkeyPatch, echoed: str | None, passed: str | None
+) -> None:
+    async def recorded(conn: Any, token: Any) -> str:
+        return RECORDED
+
+    monkeypatch.setattr(routes.owner_delivery, "shown_envelope_of", recorded)
+    decisions = _Decisions()
+
+    await _approve(_Pool(GOAL), decisions, echoed)
+
+    assert decisions.events[1] == ("record", (GOAL, EFFECT, "telegram", "approve", passed))
+
+
+async def test_an_echo_without_a_recorded_digest_passes_none(
+    wired, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def none(conn: Any, token: Any) -> None:
+        return None
+
+    monkeypatch.setattr(routes.owner_delivery, "shown_envelope_of", none)
+    decisions = _Decisions()
+
+    await _approve(_Pool(GOAL), decisions, RECORDED)
+
+    assert decisions.events[1][1][-1] is None

@@ -1172,6 +1172,23 @@ function Dossier({
           </section>
         )}
 
+        {/* Timer-wait terms this approval is bound to: server-built text, rendered as given. */}
+        {detail.owner_delivery?.envelope?.length ? (
+          <section
+            data-testid="dossier-timer-envelope"
+            className="border-t border-border pt-4"
+          >
+            <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">
+              Follow-up this approval allows
+            </div>
+            <ul className="text-sm text-foreground space-y-1">
+              {detail.owner_delivery.envelope.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
         {/* Why — serif paragraph, max-width 50ch */}
         <div className="border-t border-border pt-4">
           <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">

@@ -4092,11 +4092,17 @@ export interface OwnerDeliveryCard {
   generation: number;
   approve_token: string;
   reject_token: string;
+  /** Server-built terms of a timer wait this card approves; render them as given. */
+  envelope?: string[] | null;
+  /** Digest of those terms; echoed on approve only after they were rendered. */
+  envelope_digest?: string | null;
 }
 
 export interface OwnerDeliveryActionRequest {
   token: string;
   displayed_call?: DisplayedApprovalCall | null;
+  /** The envelope digest the client rendered from the card; absent when none was shown. */
+  shown_envelope?: string | null;
   reason?: string | null;
 }
 

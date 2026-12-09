@@ -3555,6 +3555,7 @@ async def _dashboard_owner_delivery_card(pool: Any, action_id: UUID) -> OwnerDel
         approve_token=presentation.tokens["approve"],
         reject_token=presentation.tokens["reject"],
         envelope=None if fact is None else render_envelope_fact(fact),
+        envelope_digest=None if fact is None else fact["approval_digest"],
     )
 
 
@@ -3840,6 +3841,11 @@ async def _redeem_owner_delivery(
     return result
 
 
+def _echoed_envelope(recorded: str | None, echoed: str | None) -> str | None:
+    """The recorded digest, only when the client echoed exactly it; else none (wait stays held)."""
+    return recorded if recorded is not None and echoed == recorded else None
+
+
 def _goal_decision_placeholder(verb: str, expected: str, action_id: UUID) -> dict[str, Any]:
     """The redeem's ``decide`` for a goal effect: check the verb; the decision is recorded last."""
     if verb != expected:
@@ -3892,6 +3898,7 @@ async def approve_owning_action(
     owner_delivery_token: str | None = None,
     owner_delivery_surface: owner_delivery.Surface | None = None,
     owner_decisions: Any = None,
+    echoed_envelope: str | None = None,
 ) -> ApiResponse[ApprovalAction]:
     """Shared verified decision/audit/dispatch on an already selected owner.
 
@@ -3900,7 +3907,9 @@ async def approve_owning_action(
     ``owner_delivery_token`` (bu-dhloi1.13) redeems one single-use card token in the
     same transaction as the decision: a refused, stale or replayed token decides and
     dispatches nothing. A goal effect's token decides through ``owner_decisions``
-    (bu-dhloi1.305.3) when that path is live, and as before otherwise.
+    (bu-dhloi1.305.3) when that path is live, and as before otherwise. The timer-wait envelope it
+    passes as shown is the digest its presentation recorded, and only when the client echoed that
+    same digest: an absent or different echo passes none, so the wait stays held (bu-dhloi1.305.2).
     """
     action_id = str(parsed_id)
     goal_decision: GoalEffectDecision | None = None
@@ -3984,9 +3993,10 @@ async def approve_owning_action(
                     action_row["goal_id"],
                     parsed_id,
                     OwnerContext(actor_id, owner_delivery_surface or "dashboard"),
-                    # The digest of the envelope the token's own card showed, if any.
-                    shown_envelope=await owner_delivery.shown_envelope_of(
-                        conn, owner_delivery_token
+                    # What the token's own card showed, counted only if the client rendered it too.
+                    shown_envelope=_echoed_envelope(
+                        await owner_delivery.shown_envelope_of(conn, owner_delivery_token),
+                        echoed_envelope,
                     ),
                 )
 

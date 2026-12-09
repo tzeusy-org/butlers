@@ -214,6 +214,8 @@ class OwnerDeliveryCard(BaseModel):
     reject_token: str
     #: The timer-wait terms this card shows and the owner's approve is bound to (bu-dhloi1.305.2).
     envelope: list[str] | None = None
+    #: The digest of those terms; the client echoes it back only after rendering ``envelope``.
+    envelope_digest: str | None = None
 
 
 class ApprovalDetail(BaseModel):

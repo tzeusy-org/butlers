@@ -176,3 +176,25 @@ async def test_connector_token_cannot_add_a_denial_reason(app, monkeypatch) -> N
 
     assert response.status_code == 403
     redeem.assert_not_awaited()
+
+
+async def test_the_echoed_envelope_digest_reaches_the_approval(app, monkeypatch) -> None:
+    _wire(app, monkeypatch, action="approve")
+    approve = AsyncMock(return_value={"data": {}})
+    monkeypatch.setattr(od_routes, "approve_owning_action", approve)
+    token, _ = mint_token()
+
+    await _post(app, {"token": token, "shown_envelope": "e" * 64})
+    await _post(app, {"token": token})
+
+    assert [call.kwargs["echoed_envelope"] for call in approve.await_args_list] == ["e" * 64, None]
+
+
+async def test_a_malformed_envelope_echo_is_refused_before_anything_runs(app, monkeypatch) -> None:
+    redeem = _wire(app, monkeypatch, action="approve")
+    token, _ = mint_token()
+
+    response = await _post(app, {"token": token, "shown_envelope": "not-a-digest"})
+
+    assert response.status_code == 422
+    redeem.assert_not_awaited()

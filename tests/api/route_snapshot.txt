@@ -2357,8 +2357,8 @@ SCHEMA OwnTracksConnectionState 43585505910a
 SCHEMA OwnTracksSetupInstructions a8cbffa6fb9c
 SCHEMA OwnTracksStatusResponse 8b7b7bdb8832
 SCHEMA OwnTracksTokenResponse 8f03dcfca4e8
-SCHEMA OwnerDeliveryActionRequest 14d512dadf87
-SCHEMA OwnerDeliveryCard 26c1a45d1b35
+SCHEMA OwnerDeliveryActionRequest 04a463e49653
+SCHEMA OwnerDeliveryCard f52401e3dee8
 SCHEMA OwnerDeliveryRetraction b83839dbad06
 SCHEMA OwnerDeliveryRetractionReport 086e02926afd
 SCHEMA OwnerEntityInfoResponse d596c1058f5d

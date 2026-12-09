@@ -89,7 +89,9 @@ async def _goal_card(pool: Any) -> tuple[uuid.UUID, uuid.UUID]:
     return action_id, goal
 
 
-async def _approve(pool: Any, action_id: uuid.UUID, token: str, decisions: Any) -> Any:
+async def _approve(
+    pool: Any, action_id: uuid.UUID, token: str, decisions: Any, echoed: str | None = None
+) -> Any:
     return await routes.approve_owning_action(
         parsed_id=action_id,
         actor_id="owner:synthetic",
@@ -101,6 +103,7 @@ async def _approve(pool: Any, action_id: uuid.UUID, token: str, decisions: Any) 
         owner_delivery_token=token,
         owner_delivery_surface="dashboard",
         owner_decisions=decisions,
+        echoed_envelope=echoed,
     )
 
 
@@ -137,8 +140,33 @@ async def test_the_pre_wait_card_goes_stale_and_the_new_card_records_what_it_sho
         == fact["approval_digest"]
     )
 
-    await _approve(pool, action_id, new.tokens["approve"], decisions)
+    await _approve(
+        pool, action_id, new.tokens["approve"], decisions, echoed=fact["approval_digest"]
+    )
     assert decisions.shown == [fact["approval_digest"]]
+
+
+@pytest.mark.parametrize("echo", ["missing", "other"])
+async def test_a_card_whose_terms_the_client_did_not_echo_passes_no_digest(
+    ledger_pool,  # noqa: F811
+    echo: str,
+) -> None:
+    """An old client, or one that rendered other terms, approves the call and taps nothing."""
+    pool = ledger_pool
+    action_id, goal = await _goal_card(pool)
+    await supersede_goal_card(pool, goal, action_id, _fact())
+    card = await _card(pool, action_id)
+    decisions = _Decisions()
+
+    await _approve(
+        pool,
+        action_id,
+        card.tokens["approve"],
+        decisions,
+        echoed=None if echo == "missing" else "0" * 64,
+    )
+
+    assert decisions.shown == [None]
 
 
 async def test_the_card_renders_the_server_built_fact(ledger_pool) -> None:  # noqa: F811

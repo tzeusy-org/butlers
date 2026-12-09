@@ -73,6 +73,9 @@ class OwnerDeliveryActionRequest(BaseModel):
     token: str = Field(min_length=1, max_length=64)
     # Dashboard only: the call the owner was shown (required to approve) and a denial note.
     displayed_call: DisplayedApprovalCall | None = None
+    # Dashboard only: the digest of the timer-wait envelope the client rendered from the card.
+    # Counts only when it equals the digest the card's presentation recorded (bu-dhloi1.305.2).
+    shown_envelope: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     reason: str | None = None
 
 
@@ -280,6 +283,7 @@ async def redeem_owner_action(
             owner_delivery_token=request.token,
             owner_delivery_surface=surface,
             owner_decisions=owner_decisions,
+            echoed_envelope=request.shown_envelope,
         )
     return await deny_owning_action(
         parsed_id=parsed_id,

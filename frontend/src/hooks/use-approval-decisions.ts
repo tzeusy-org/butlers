@@ -237,7 +237,14 @@ export function useApprovalDecisionMutations(
 
   const approveMut = useOptimisticMutation<ApiResponse<ApprovalAction>, ViewedApproval, PendingSnapshot>({
     mutationFn: ({ id, displayed_call, owner_delivery }) => owner_delivery
-      ? redeemOwnerDeliveryAction({ token: owner_delivery.approve_token, displayed_call })
+      ? redeemOwnerDeliveryAction({
+        token: owner_delivery.approve_token,
+        displayed_call,
+        // Echo the envelope digest only when its terms were on the card the owner saw.
+        ...(owner_delivery.envelope?.length && owner_delivery.envelope_digest
+          ? { shown_envelope: owner_delivery.envelope_digest }
+          : {}),
+      })
       : approveApproval(id, { displayed_call }),
     applyOptimisticUpdate: ({ id }) => dropFromPending(id),
     rollback,

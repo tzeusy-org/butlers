@@ -1344,6 +1344,81 @@ describe("ApprovalsPage — honest dispatch status + retry (bu-j1xkd)", () => {
     expect(denyApproval).not.toHaveBeenCalled();
   });
 
+  it("renders the card's timer-wait terms and echoes their digest on approve", async () => {
+    const digest = "d".repeat(64);
+    const tokens = {
+      subject_id: "s1",
+      generation: 2,
+      approve_token: "od1:approve",
+      reject_token: "od1:reject",
+      envelope: [
+        "Wakes this goal on its own, no later than 2026-12-20 14:30 UTC",
+        "At most 2 wakes",
+        "Wakes on: at",
+      ],
+      envelope_digest: digest,
+    };
+    vi.mocked(getApprovalsFlat).mockReturnValue(
+      makeApiResponse([makeSummary("a1")]) as AnyMock,
+    );
+    const detail = await makePendingDetail("a1");
+    vi.mocked(getApprovalDetail).mockReturnValue(
+      makeApiResponse({ ...detail.data, owner_delivery: tokens }) as AnyMock,
+    );
+    vi.mocked(redeemOwnerDeliveryAction).mockReturnValue(
+      makeApiResponse({ id: "a1", status: "approved" }) as AnyMock,
+    );
+
+    renderPage();
+    await flushUntil(() => findButton(container, "Approve") !== undefined);
+
+    const shown = container.querySelector('[data-testid="dossier-timer-envelope"]');
+    expect(shown?.textContent).toContain("At most 2 wakes");
+    expect(shown?.textContent).toContain("no later than 2026-12-20 14:30 UTC");
+
+    await act(async () => {
+      findButton(container, "Approve")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await flush();
+    });
+
+    expect(redeemOwnerDeliveryAction).toHaveBeenCalledWith(
+      expect.objectContaining({ token: "od1:approve", shown_envelope: digest }),
+    );
+  });
+
+  it("echoes no digest when the card carries no terms to render", async () => {
+    const tokens = {
+      subject_id: "s1",
+      generation: 1,
+      approve_token: "od1:approve",
+      reject_token: "od1:reject",
+      envelope_digest: "d".repeat(64),
+    };
+    vi.mocked(getApprovalsFlat).mockReturnValue(
+      makeApiResponse([makeSummary("a1")]) as AnyMock,
+    );
+    const detail = await makePendingDetail("a1");
+    vi.mocked(getApprovalDetail).mockReturnValue(
+      makeApiResponse({ ...detail.data, owner_delivery: tokens }) as AnyMock,
+    );
+    vi.mocked(redeemOwnerDeliveryAction).mockReturnValue(
+      makeApiResponse({ id: "a1", status: "approved" }) as AnyMock,
+    );
+
+    renderPage();
+    await flushUntil(() => findButton(container, "Approve") !== undefined);
+    expect(container.querySelector('[data-testid="dossier-timer-envelope"]')).toBeNull();
+
+    await act(async () => {
+      findButton(container, "Approve")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await flush();
+    });
+
+    const sent = vi.mocked(redeemOwnerDeliveryAction).mock.calls[0]?.[0] as unknown as Record<string, unknown>;
+    expect(sent.token).toBe("od1:approve");
+    expect("shown_envelope" in sent).toBe(false);
+  });
+
   it("toasts success when approve actually dispatches (executed)", async () => {
     vi.mocked(getApprovalsFlat).mockReturnValue(
       makeApiResponse([makeSummary("a2")]) as AnyMock,
