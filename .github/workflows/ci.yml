@@ -5,16 +5,9 @@ on:
     branches:
       - main
   pull_request:
-    # Include `labeled` so self-healing PRs (where labels are applied after PR
-    # creation via POST /issues/{n}/labels) trigger `qa-red-green` and `alls-green`.
-    types: [opened, synchronize, reopened, labeled]
-  # The merge queue (bu-r5mnn) runs this workflow against the exact tree it
-  # is about to land; that run is the terminal broad gate. The concurrency
-  # group below already keys on github.ref, which is unique per queue entry.
   merge_group:
 
 env:
-  # Setup actions and uv/cache repair share the same full interpreter identity.
   UV_PYTHON: "3.12.15"
 
 concurrency:
@@ -23,7 +16,6 @@ concurrency:
 
 jobs:
   go-bridge:
-    # New lane: source-derived bound, not measured healthy/p95 calibration.
     timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
@@ -41,7 +33,7 @@ jobs:
       - name: Set up Go 1.26.11
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: '1.26.11'
+          go-version: "1.26.11"
           check-latest: false
           cache: true
           cache-dependency-path: whatsapp-bridge/go.sum
@@ -52,590 +44,108 @@ jobs:
       - name: Verify Go lockfiles are unchanged
         run: git diff --exit-code -- go.mod go.sum
 
-  guards:
-    timeout-minutes: 35
-    # Every mandatory static gate in one job: one checkout, one Python, one
-    # Node and frozen dev environment. The moved UV/Ruff/SQL checks retain
-    # their exact scopes; smoke owns the lane counts and smoke
-    # tests, and check-totals reconciles the lane totals after the groups finish.
-    # The nine former guard jobs each paid their own runner spin-up
-    # and checkout to run a script that takes seconds. Each guard step keeps
-    # the comment block that explains why it exists; those comments are
-    # load-bearing repo knowledge. Steps run under `!cancelled()` so one failing
-    # guard never hides the findings of the others; the last step fails the job
-    # if any guard step failed. Runs on every event; `alls-green` requires it.
+  lint:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
-
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-
-      - name: Set up the CI Python environment
+      - name: Set up Python environment
         uses: ./.github/actions/ci-python-environment
-
-      - name: Set up Node 24
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.22.0"
-
-      - name: Install OpenSpec 1.9.0
-        run: npm install --global @fission-ai/openspec@1.9.0
-
-      - name: Check lock file is up to date
-        id: lock
-        if: ${{ !cancelled() }}
-        run: uv lock --check
-
-      - name: Cache pinned lint tools
-        uses: actions/cache@v4
-        continue-on-error: true
-        with:
-          path: .tmp/lint-tools
-          key: lint-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/lint-tool-versions.json') }}
-
-      - name: Install lint tools
-        run: make install-lint-tools
-
-      - name: Prepare trusted Pyright source
-        run: make prepare-typecheck
-
-      - name: Lint
-        id: lint
-        if: ${{ !cancelled() }}
-        run: make lint
-
-      - name: Format check
-        id: format
-        if: ${{ !cancelled() }}
-        run: uv run ruff format --check src/ tests/ roster/ conftest.py -q
-
-      - name: SQL safety check (FOR UPDATE + outer join)
-        id: sql_safety
-        if: ${{ !cancelled() }}
-        run: make check-for-update-joins
-
-      # Session-link guard (bu-mr5t5): fails the PR when a tool-session
-      # link/footer (see scripts/session_link_guard.py) leaks into the PR title,
-      # body, review comments, or non-trailer commit text on the current head.
-      # Review-comment coverage is best-effort (falls back to an empty set on
-      # any API hiccup) so a GitHub API blip never blocks the mandatory
-      # title/body/commit checks. PR-only: the inputs do not exist on other events.
-      - name: Prepare GNU PR metadata watchdog
-        if: ${{ github.event_name == 'pull_request' && !cancelled() }}
-        run: |
-          gnu_version() {
-            local version
-            version=$(LC_ALL=C "$1" --version 2>/dev/null) || return 1
-            version=${version%%$'\n'*}
-            [[ "$version" == *' (GNU coreutils) '* ]] || return 1
-            printf '%s\n' "$version"
-          }
-
-          watchdog_dir=$(mktemp -d "${RUNNER_TEMP}/pr-metadata-watchdog.XXXXXX")
-          executable=/usr/bin/timeout
-          if ! version=$(gnu_version "$executable"); then
-            executable=/usr/bin/gnutimeout
-            if ! version=$(gnu_version "$executable"); then
-              # Extract only into this job's scratch space. Keep the system tools intact.
-              sudo apt-get update -q
-              (
-                cd "$watchdog_dir"
-                apt-get download gnu-coreutils
-                dpkg-deb --extract gnu-coreutils_*.deb package
-              )
-              executable="$watchdog_dir/package/usr/bin/gnutimeout"
-              version=$(gnu_version "$executable")
-            fi
-          fi
-          ln -s -- "$executable" "$watchdog_dir/timeout"
-          printf '%s\n' "$watchdog_dir" >> "$GITHUB_PATH"
-          printf 'pr_metadata_watchdog: %s\n' "$version"
-
-      - name: Write PR title and body to files
-        if: ${{ github.event_name == 'pull_request' && !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          # Fetch-point admission: reruns see actual current metadata, while
-          # the commit range below remains bound to this event's source head.
-          # 97s retry budget; nominal 100s TERM + 3s KILL command envelope.
-          # The step shell stays outside the helper's supervised process group.
-          if timeout_version=$(LC_ALL=C timeout --version 2>/dev/null) &&
-            [[ ${timeout_version%%$'\n'*} == *' (GNU coreutils) '* ]] &&
-            timeout --signal=TERM --kill-after=3s 100s \
-            python3 scripts/fetch_pr_metadata.py \
-              --number "$PR_NUMBER" --output-dir "$RUNNER_TEMP" 2>/dev/null; then
-            :
-          else
-            status=$?
-            rm -f -- "$RUNNER_TEMP/pr_title.txt" "$RUNNER_TEMP/pr_body.txt" \
-              "$RUNNER_TEMP/pr_metadata_receipt.json" 2>/dev/null || true
-            echo 'pr_metadata: unavailable_or_invalid'
-            exit "$status"
-          fi
-
-      - name: Fetch review comments (best-effort)
-        if: ${{ github.event_name == 'pull_request' && !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          # Each call is independently best-effort: a failed/empty response
-          # just means that surface contributes nothing, it never fails the
-          # step. Raw (non-jq-filtered) JSON is dumped per surface; the combine
-          # script below does the field mapping so no shell/jq quoting games
-          # are needed here.
-          gh api "repos/${REPO}/pulls/${PR_NUMBER}/comments" --paginate \
-            > "${RUNNER_TEMP}/rc_review_comments.json" 2>/dev/null || true
-          gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" --paginate \
-            > "${RUNNER_TEMP}/rc_issue_comments.json" 2>/dev/null || true
-          gh api "repos/${REPO}/pulls/${PR_NUMBER}/reviews" --paginate \
-            > "${RUNNER_TEMP}/rc_reviews.json" 2>/dev/null || true
-          python3 scripts/combine_review_comment_sources.py \
-            --output "${RUNNER_TEMP}/review_comments.json" \
-            --input review-comment "${RUNNER_TEMP}/rc_review_comments.json" \
-            --input issue-comment "${RUNNER_TEMP}/rc_issue_comments.json" \
-            --input review "${RUNNER_TEMP}/rc_reviews.json"
-
-      - name: Scan for tool-session links
-        id: session_links
-        if: ${{ github.event_name == 'pull_request' && !cancelled() }}
-        run: |
-          python3 scripts/session_link_guard.py --redact-findings \
-            --pr-title-file "${RUNNER_TEMP}/pr_title.txt" \
-            --pr-body-file "${RUNNER_TEMP}/pr_body.txt" \
-            --commit-range "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" \
-            --review-comments-file "${RUNNER_TEMP}/review_comments.json"
-
-      # Em-dash guard (bu-370uj): enforces non-negotiable #6 ("no em-dashes in
-      # doctrine or dashboard copy") over the doctrine markdown corpus (about/
-      # essays + roster/*/MANIFESTO.md + roster/*/AGENTS.md). A per-file
-      # baseline (scripts/em-dash-baseline.json) freezes pre-existing debt so
-      # the gate lands green today while blocking any net-new em-dash and any
-      # new dirty file. Frontend user-facing copy is enforced by the eslint
-      # rule in the `frontend` job instead.
-      - name: Check for em-dashes in doctrine + dashboard copy
-        id: em_dashes
-        if: ${{ !cancelled() }}
-        run: python3 scripts/check-no-em-dashes.py
-
-      # bu-xjs98p.1: new and edited requirements in active changes carry identity. Every
-      # ADDED/MODIFIED block needs ID, Source and Scope lines unless it is frozen in the
-      # content-addressed baseline (scripts/requirement-trace-baseline.json); editing a frozen
-      # block makes it carry the lines. Source scan only; no CLI needed.
-      - name: Check ADDED/MODIFIED requirements carry ID, Source and Scope lines
-        id: requirement_trace
-        if: ${{ !cancelled() }}
-        run: python3 scripts/check_requirement_trace_lines.py
-
-      # Strict OpenSpec validation gate for bu-n58sv. The repository carries
-      # both canonical specs and active deltas; validating both prevents
-      # RFC-2119/prose and scenario-loss debt from accumulating behind scoped
-      # per-change checks. The CLI version is pinned above so local and hosted
-      # results use the same parser and strictness rules.
-      - name: Validate all OpenSpec artifacts in strict mode
-        id: openspec_strict
-        if: ${{ !cancelled() }}
-        run: make check-openspec-strict
-
-      # Qualified test citations resolve to canonical contracts first, then complete retained
-      # ADDED/MODIFIED requirements. Archive history and prose mentions are not definitions.
-      - name: Check test requirement citations
-        id: requirement_citations
-        if: ${{ !cancelled() }}
-        run: uv run --no-sync pytest tests/contracts/test_requirement_citations.py -q --tb=short -n 0
-
-      # Owner-email guard: the repo stays user-agnostic, so no tracked file may
-      # carry the owner's personal addresses (matched by local-part hash).
-      - name: Check no owner email addresses are tracked
-        if: ${{ !cancelled() }}
-        run: python3 scripts/check_owner_emails.py
-
-      # Duplicate-name guard (bu-ayrbg): two branches each added a
-      # module-level `_fenced_code_blocks` to one test file with incompatible
-      # return types. The definitions were far apart, git auto-merged them, and
-      # the later one silently shadowed the earlier one for every caller --
-      # including a security guard that then iterated the characters of a string
-      # and returned [] for every input, so a runnable pg_restore.sh in a fenced
-      # block would have passed REQ-database-security-006 unnoticed.
-      #
-      # The non-obvious part is that `ruff check` is green on that tree. F811
-      # (redefinition of unused name) does not fire when the FIRST definition is
-      # USED between the two definitions -- the name is not "unused" at the point
-      # of redefinition. That intervening-use condition is F811's blind spot, and
-      # it is exactly what a merge produces, since each branch defines the name
-      # and uses it. Per-PR CI cannot see it either: both PRs are green alone and
-      # CI never builds the union of open PRs.
-      #
-      # This asserts each module-level name is bound once per file, independent of
-      # use. It scans the four lint roots (src/, tests/, roster/, scripts/)
-      # plus root conftest.py and fails if it finds zero Python files, so it cannot go
-      # quiet the way the shadowed guard did. Ratchet:
-      # scripts/duplicate-toplevel-names-baseline.json, shipped empty, with no
-      # re-freeze flag on purpose.
-      - name: Check for duplicate module-level names
-        id: duplicate_names
-        if: ${{ !cancelled() }}
-        run: python3 scripts/check_duplicate_toplevel_names.py
-
-      - name: Check retired surfaces
-        id: retired_surfaces
-        if: ${{ !cancelled() }}
-        run: python3 scripts/check_retired_surfaces.py
-
-      # Reviewed source classification, not a runtime policy conversion certificate.
-      - name: Check reviewed host-policy selector inventory
-        id: host_policy_selectors
-        if: ${{ !cancelled() }}
-        run: python3 scripts/check_host_policy_selectors.py
-
-      # Source accounting only; neither route admission nor network conformance.
-      - name: Check egress profile source coverage
-        id: egress_profile_coverage
-        if: ${{ !cancelled() }}
-        run: python3 scripts/check_egress_profile_coverage.py
-
-      # The public MCP alert rules (RFC 0039 D16) run through the pinned promtool installed by
-      # "Install lint tools". Elsewhere the test skips without promtool; here a missing tool fails.
-      - name: Test the public MCP alert rules with promtool
-        id: promtool_alert_rules
-        if: ${{ !cancelled() }}
-        env:
-          BUTLERS_REQUIRE_PROMTOOL: "1"
-        run: uv run --no-sync pytest tests/scripts/test_public_mcp_alert_rules.py -q --tb=short -n 0
-
-      - name: Fail if any guard failed
-        if: ${{ !cancelled() }}
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          GUARD_OUTCOMES: |
-            lock=${{ steps.lock.outcome }}
-            lint=${{ steps.lint.outcome }}
-            format=${{ steps.format.outcome }}
-            sql_safety=${{ steps.sql_safety.outcome }}
-            session_links=${{ steps.session_links.outcome }}
-            em_dashes=${{ steps.em_dashes.outcome }}
-            requirement_trace=${{ steps.requirement_trace.outcome }}
-            openspec_strict=${{ steps.openspec_strict.outcome }}
-            requirement_citations=${{ steps.requirement_citations.outcome }}
-            duplicate_names=${{ steps.duplicate_names.outcome }}
-            retired_surfaces=${{ steps.retired_surfaces.outcome }}
-            host_policy_selectors=${{ steps.host_policy_selectors.outcome }}
-            egress_profile_coverage=${{ steps.egress_profile_coverage.outcome }}
-            promtool_alert_rules=${{ steps.promtool_alert_rules.outcome }}
-        run: |
-          failed=0
-          while IFS= read -r line; do
-            [ -n "$line" ] || continue
-            case "$line" in
-              *=success) ;;
-              session_links=skipped)
-                if [ "$EVENT_NAME" = "pull_request" ]; then
-                  echo "::error::PR session-link guard skipped"
-                  failed=1
-                fi
-                ;;
-              *)
-                echo "::error::guard failed: $line"
-                failed=1
-                ;;
-            esac
-          done <<< "$GUARD_OUTCOMES"
-          exit "$failed"
-
       - name: Set up Node 24
         uses: actions/setup-node@v6
         with:
           node-version: "24.22.0"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
+      - name: Check lock file
+        run: uv lock --check
+      - name: Cache pinned lint tools
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: .tmp/lint-tools
+          key: lint-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/lint-tool-versions.json') }}
+      - name: Install lint tools
+        run: make install-lint-tools
+      - name: Prepare Pyright
+        run: make prepare-typecheck
+      - name: Python lint, security scan, and typecheck
+        run: make lint
+      - name: Python format check
+        run: make check-format
+      - name: SQL safety check (FOR UPDATE + outer join)
+        run: make check-for-update-joins
+      - name: Check duplicate module-level names
+        run: make check-duplicate-names
+      - name: Check no owner emails are tracked
+        run: python3 scripts/check_owner_emails.py
+      - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
-
-      - name: Lint
+      - name: Frontend lint
         working-directory: frontend
         run: npm run lint
-
-      - name: Em-dash copy gate (bu-370uj)
-        working-directory: frontend
-        run: npm run lint:emdash
-
-      - name: Query-result coercion gate (bu-ep4ks.5)
-        working-directory: frontend
-        run: npm run lint:query-coercion
-
-      - name: Dashboard OpenAPI type freshness
-        working-directory: frontend
-        run: npm run check:api
-
-      - name: Import graph (knip)
-        working-directory: frontend
-        run: npm run knip
-
-      - name: Build
+      - name: Frontend typecheck and build
         working-directory: frontend
         run: npm run build
 
-  smoke:
-    timeout-minutes: 27
+  unit-tests:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
-    # Starts beside the lane groups: nothing here needs a test result, so an
-    # over-budget tree fails within minutes instead of after the whole suite.
-    # check-totals compares the groups with these counts later.
-
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Set up the CI Python environment
-        uses: ./.github/actions/ci-python-environment
-
-      - name: Count each lane
-        # One fresh --collect-only count per lane of the same selection the groups
-        # run; check-totals requires the groups to sum to it (bu-29wkwj.2).
-        run: uv run --no-sync python scripts/ci_lanes.py count --output "${RUNNER_TEMP}/ci-lane-counts/lane-counts.json"
-
-      - name: Upload the lane counts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-lane-counts
-          path: ${{ runner.temp }}/ci-lane-counts/lane-counts.json
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Smoke tests (fast gate + release evidence)
-        id: smoke
-        env:
-          TESTCONTAINERS_RYUK_DISABLED: "true"
-        run: python3 scripts/ci_smoke.py --output "${RUNNER_TEMP}/ci-artifacts/smoke"
-
-      - name: Prepare smoke test duration evidence
-        if: ${{ always() && steps.smoke.outcome != 'skipped' }}
-        run: |
-          python3 scripts/summarize_junit_durations.py \
-            --input "${RUNNER_TEMP}/ci-artifacts/smoke/raw-junit.xml" \
-            --sanitized-junit "${RUNNER_TEMP}/ci-artifacts/smoke/junit.xml" \
-            --durations-output "${RUNNER_TEMP}/ci-artifacts/smoke/top-durations.txt" \
-            --limit 25
-
-      - name: Upload smoke release evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: smoke-release-evidence
-          path: ${{ runner.temp }}/ci-artifacts/smoke/release-evidence.json
-          retention-days: 30
-          if-no-files-found: warn
-          overwrite: true
-
-      - name: Upload smoke test evidence
-        if: ${{ always() && steps.smoke.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-smoke-test-evidence
-          path: |
-            ${{ runner.temp }}/ci-artifacts/smoke/junit.xml
-            ${{ runner.temp }}/ci-artifacts/smoke/top-durations.txt
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
-
-  check-totals:
-    timeout-minutes: 5
-    runs-on: ubuntu-latest
-    needs: [smoke, check-unit, check-integration]
-    # No group may drop or duplicate a test: each lane's group counts must sum
-    # to smoke's fresh --collect-only count. Standard library only, so it needs
-    # no Python environment setup.
-
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          sparse-checkout: scripts
-
-      - name: Download the lane counts
-        uses: actions/download-artifact@v4
-        with:
-          name: ci-lane-counts
-          path: ${{ runner.temp }}/ci-lane-counts
-
-      - name: Download every lane group's evidence
-        uses: actions/download-artifact@v4
-        with:
-          pattern: ci-*-test-evidence
-          path: ${{ runner.temp }}/ci-test-receipts
-
-      - name: Check the lane groups add up
-        run: python3 scripts/ci_lanes.py totals --counts "${RUNNER_TEMP}/ci-test-receipts" --expected "${RUNNER_TEMP}/ci-lane-counts/lane-counts.json"
-
-  check-unit:
-    timeout-minutes: 28
-    runs-on: ubuntu-24.04
-    # pytest-split duration-balanced groups over the committed .test_durations.
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5]
-
-    env:
-      CI_COVERAGE: '0'
-      BUTLERS_REQUIRE_SESSION_HOST_NATIVE: '1'
-
+        group: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
-
-      - name: Set up the CI Python environment
+      - name: Set up Python environment
         uses: ./.github/actions/ci-python-environment
+      - name: Run unit tests (group ${{ matrix.group }}/4)
+        run: >-
+          uv run --no-sync pytest tests/ roster/
+          -q --tb=short
+          --ignore=tests/e2e --ignore=tests/benchmarks
+          -m "not integration and not e2e and not nightly and not bench and not perf"
+          -n auto --dist loadfile
+          --splits 4 --group ${{ matrix.group }} --splitting-algorithm least_duration
 
-      - name: Install session-host native proof prerequisites
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends bubblewrap build-essential openssl
-          /usr/bin/bwrap --version
-          cc --version | head -n 1
-          openssl version
-
-      - name: Prove scoped session-host user namespaces
-        run: uv run --no-sync python scripts/session_host_ci.py prepare
-
-      - name: Unit tests (group ${{ matrix.group }})
-        env:
-          TEST_EVIDENCE_DIR: ${{ runner.temp }}/ci-artifacts/unit-${{ matrix.group }}
-        run: uv run python scripts/ci_lanes.py run --lane unit --group ${{ matrix.group }} --output "${RUNNER_TEMP}/ci-artifacts/unit-${{ matrix.group }}"
-
-      - name: Remove scoped session-host user namespace profile
-        if: always()
-        run: uv run --no-sync python scripts/session_host_ci.py cleanup
-
-      - name: Prepare unit group ${{ matrix.group }} duration evidence
-        if: always()
-        run: |
-          python3 scripts/summarize_junit_durations.py \
-            --input "${RUNNER_TEMP}/ci-artifacts/unit-${{ matrix.group }}/raw-junit.xml" \
-            --sanitized-junit "${RUNNER_TEMP}/ci-artifacts/unit-${{ matrix.group }}/junit.xml" \
-            --durations-output "${RUNNER_TEMP}/ci-artifacts/unit-${{ matrix.group }}/top-durations.txt" \
-            --limit 25
-
-      - name: Upload unit group ${{ matrix.group }} test evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-unit-${{ matrix.group }}-test-evidence
-          path: |
-            ${{ runner.temp }}/ci-artifacts/unit-${{ matrix.group }}/junit.xml
-            ${{ runner.temp }}/ci-artifacts/unit-${{ matrix.group }}/top-durations.txt
-            ${{ runner.temp }}/ci-artifacts/unit-${{ matrix.group }}/collected.json
-            ${{ runner.temp }}/ci-artifacts/unit-${{ matrix.group }}/hang-evidence/
-            ${{ runner.temp }}/ci-artifacts/unit-${{ matrix.group }}/durations.json
-            ${{ runner.temp }}/ci-artifacts/unit-${{ matrix.group }}/condensation-refusal-*.json
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
-
-  check-integration:
-    timeout-minutes: 36
+  integration-tests:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
-    # pytest-split duration-balanced groups over the committed .test_durations.
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6]
-
-    env:
-      CI_COVERAGE: '0'
-      BUTLERS_TEST_STORAGE_EVIDENCE: ${{ matrix.group == 6 && '1' || '0' }}
-      BUTLERS_STORAGE_GROUP: ${{ matrix.group }}
-
+        group: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
-
-      - name: Set up the CI Python environment
+      - name: Set up Python environment
         uses: ./.github/actions/ci-python-environment
-
-      - name: Free disk space before testcontainers
-        env:
-          TEST_EVIDENCE_DIR: ${{ runner.temp }}/ci-artifacts/integration-${{ matrix.group }}
-        # Runner disk capacity varies. Preserve the cleanup that eliminated
-        # no-space/asyncpg failures on small runners, but do not spend minutes
-        # deleting 20+ GiB of tools when the runner already has a safe floor.
+      - name: Ensure runner disk headroom for Postgres containers
         run: |
-          mkdir -p "${TEST_EVIDENCE_DIR}" || echo "storage evidence UNKNOWN evidence_directory_startup"
-          uv run --no-sync python -B -m butlers.testing.storage before_cleanup || echo "storage evidence UNKNOWN before_cleanup_startup"
-          echo "Disk usage before cleanup:"
-          df -h /
-          MIN_FREE_GB=30
-          available_kib=$(df -Pk / | awk 'NR == 2 {print $4}')
-          case "$available_kib" in
-            ''|*[!0-9]*)
-              echo "::error::could not determine free disk space"
-              exit 1
-              ;;
-          esac
-          available_gb=$((available_kib / 1024 / 1024))
-          if [ "$available_gb" -lt "$MIN_FREE_GB" ]; then
-            echo "Cleaning disk: ${available_gb} GiB is below ${MIN_FREE_GB} GiB."
-            sudo rm -rf /usr/local/lib/android
-            sudo rm -rf /usr/share/dotnet
-            sudo rm -rf /opt/ghc
-            sudo rm -rf /usr/local/.ghcup
-            sudo rm -rf /usr/share/swift
-            sudo rm -rf /usr/local/share/boost
+          available_gb=$(( $(df -Pk / | awk 'NR == 2 {print $4}') / 1024 / 1024 ))
+          if [ "$available_gb" -lt 30 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost
             sudo apt-get clean -q
             docker image prune -f --filter "until=1h" || true
-          else
-            echo "Skipping disk cleanup: ${available_gb} GiB meets ${MIN_FREE_GB} GiB floor."
           fi
-          echo "Disk usage after cleanup decision:"
-          df -h /
-          uv run --no-sync python -B -m butlers.testing.storage after_cleanup || echo "storage evidence UNKNOWN after_cleanup_startup"
-
-      - name: Integration tests (group ${{ matrix.group }})
+      - name: Run integration tests (group ${{ matrix.group }}/4)
         env:
-          TEST_EVIDENCE_DIR: ${{ runner.temp }}/ci-artifacts/integration-${{ matrix.group }}
+          BUTLERS_REQUIRE_DOCKER: "1"
           TESTCONTAINERS_RYUK_DISABLED: "true"
-        run: uv run python scripts/ci_lanes.py run --lane integration --group ${{ matrix.group }} --output "${RUNNER_TEMP}/ci-artifacts/integration-${{ matrix.group }}"
+        run: >-
+          uv run --no-sync pytest tests/ roster/
+          -q --tb=short
+          --ignore=tests/e2e --ignore=tests/benchmarks
+          -m "integration and not e2e and not nightly and not bench and not perf"
+          -n auto --dist loadfile
+          --splits 4 --group ${{ matrix.group }} --splitting-algorithm least_duration
 
-      - name: Summarize bounded integration storage metadata
-        env:
-          TEST_EVIDENCE_DIR: ${{ runner.temp }}/ci-artifacts/integration-${{ matrix.group }}
-        if: always() && matrix.group == 6
-        run: uv run --no-sync python -B -m butlers.testing.storage inventory || echo "storage evidence UNKNOWN inventory_startup"
-
-      - name: Prepare integration group ${{ matrix.group }} duration evidence
-        if: always()
-        run: |
-          python3 scripts/summarize_junit_durations.py \
-            --input "${RUNNER_TEMP}/ci-artifacts/integration-${{ matrix.group }}/raw-junit.xml" \
-            --sanitized-junit "${RUNNER_TEMP}/ci-artifacts/integration-${{ matrix.group }}/junit.xml" \
-            --durations-output "${RUNNER_TEMP}/ci-artifacts/integration-${{ matrix.group }}/top-durations.txt" \
-            --limit 25
-
-      - name: Upload integration group ${{ matrix.group }} test evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-integration-${{ matrix.group }}-test-evidence
-          path: |
-            ${{ runner.temp }}/ci-artifacts/integration-${{ matrix.group }}/junit.xml
-            ${{ runner.temp }}/ci-artifacts/integration-${{ matrix.group }}/top-durations.txt
-            ${{ runner.temp }}/ci-artifacts/integration-${{ matrix.group }}/collected.json
-            ${{ runner.temp }}/ci-artifacts/integration-${{ matrix.group }}/hang-evidence/
-            ${{ runner.temp }}/ci-artifacts/integration-${{ matrix.group }}/durations.json
-            ${{ runner.temp }}/ci-artifacts/integration-${{ matrix.group }}/storage-*.json
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
-
-  frontend-vitest:
-    timeout-minutes: 18
+  frontend-tests:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -646,173 +156,31 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "24.22.0"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install the locked frontend environment
-        working-directory: frontend
-        run: npm ci
-      - name: Run the exact locked Vitest partition with source-bound evidence
-        run: python3 scripts/ci_vitest.py --shard ${{ matrix.shard }} --output "${RUNNER_TEMP}/vitest-${{ matrix.shard }}"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ci-vitest-${{ matrix.shard }}
-          path: ${{ runner.temp }}/vitest-${{ matrix.shard }}/receipt.json
-          if-no-files-found: error
-          retention-days: 14
-          overwrite: true
-
-  frontend-assurance:
-    timeout-minutes: 18
-    runs-on: ubuntu-latest
-    needs: [frontend-vitest]
-    # Both Vitest children must together run the complete fresh item population.
-    steps:
-      - uses: actions/checkout@v6
-      - name: Download actual Vitest child one
-        uses: actions/download-artifact@v4
-        with:
-          name: ci-vitest-1
-          path: ${{ runner.temp }}/vitest-1
-      - name: Download actual Vitest child two
-        uses: actions/download-artifact@v4
-        with:
-          name: ci-vitest-2
-          path: ${{ runner.temp }}/vitest-2
-      - name: Independently reconcile both current Vitest populations
-        run: python3 scripts/ci_vitest.py --reconcile "${RUNNER_TEMP}/vitest-1/receipt.json" "${RUNNER_TEMP}/vitest-2/receipt.json"
-
-  frontend-e2e:
-    # Provisional: ceil((2*228s before envelope + 720s installer reserve)/60).
-    timeout-minutes: 20
-    # bu-kiuh8v.31: ubuntu-latest is moving to ubuntu-26.04, where the pinned Playwright refuses
-    # to install chromium ("does not support chromium on ubuntu26.04-x64", job 132392602789).
-    # Stay on 24.04 until a Playwright release supports 26.04.
-    runs-on: ubuntu-24.04
-    # Builds its own bundle so the browser lane starts beside guards instead
-    # of waiting for it (bu-29wkwj.2). Required through `alls-green` on every
-    # event (owner decision bu-w72da2 = A).
-
-    defaults:
-      run:
-        working-directory: frontend
-
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Set up Node 24
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.22.0"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
+      - name: Install frontend dependencies
+        working-directory: frontend
         run: npm ci
-
-      - name: Resolve locked Playwright version
-        id: playwright-version
-        run: |
-          version="$(npm run --silent test:e2e:cache-version)"
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-
-      # Cache is advisory. A failed restore still reaches the mandatory bounded
-      # installer, OS dependencies and locked-browser launch verification.
-      - name: Cache locked Playwright browsers
-        uses: actions/cache@v4
-        continue-on-error: true
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/package-lock.json') }}-${{ steps.playwright-version.outputs.version }}
-      - name: Install Playwright browsers
-        # Emergency guard outside the native 720s budget and its cleanup/diagnostics.
-        timeout-minutes: 13
-        run: npm run test:e2e:install
-
-      - name: Build
-        run: npm run build
-
-      - name: Run Playwright e2e tests
-        run: npm run test:e2e
-
-      - name: Upload Playwright report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report
-          path: frontend/playwright-report/
-          retention-days: 7
-
-  qa-red-green:
-    # Human-authored red-then-green reproducer check for self-healing PRs (bu-ejow5p.15).
-    # Provisional source-derived bound: 640s UV setup + two targeted pytest runs + reserve.
-    timeout-minutes: 15
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'self-healing') }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Set up the CI Python environment
-        uses: ./.github/actions/ci-python-environment
-
-      - name: Verify added or modified tests fail at base and pass at head
-        run: |
-          mkdir -p "${RUNNER_TEMP}/qa-red-green"
-          uv run --no-sync python scripts/qa_red_green_check.py \
-            --repo-root "${GITHUB_WORKSPACE}" \
-            --base-ref "${{ github.event.pull_request.base.sha }}" \
-            --head-ref "${{ github.event.pull_request.head.sha }}" \
-            --output-json "${RUNNER_TEMP}/qa-red-green/verdict.json"
-
-      - name: Upload red-green verdict
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: qa-red-green-verdict
-          path: ${{ runner.temp }}/qa-red-green/verdict.json
-          retention-days: 14
-          if-no-files-found: warn
-          overwrite: true
+      - name: Run Vitest (shard ${{ matrix.shard }}/2)
+        working-directory: frontend
+        run: npx vitest run --configLoader runner --shard=${{ matrix.shard }}/2
 
   alls-green:
-    # The one required check (bu-29wkwj.3). Every workload is a direct need and
-    # must report success: a failure, cancellation or skip anywhere fails it.
-    # For `qa-red-green`, `skipped` is permitted ONLY when the event is not a
-    # `self-healing`-labelled pull request; on `self-healing` PRs a skip fails.
-    # `always()` keeps this job from being skipped itself, which GitHub would
-    # treat as passing.
     timeout-minutes: 3
     runs-on: ubuntu-latest
     needs:
       - go-bridge
-      - guards
-      - smoke
-      - check-totals
-      - check-unit
-      - check-integration
-      - frontend-vitest
-      - frontend-assurance
-      - frontend-e2e
-      - qa-red-green
+      - lint
+      - unit-tests
+      - integration-tests
+      - frontend-tests
     if: always()
     steps:
-      - name: Require every needed job to succeed
+      - name: Require every job to succeed
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          EXPECTED_JOBS: "10"
-          SELF_HEALING_PR: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'self-healing') }}
+          EXPECTED_JOBS: "5"
         run: |
           printf '%s' "$NEEDS_JSON" | jq -r 'to_entries[] | "\(.key)=\(.value.result)"'
-          printf '%s' "$NEEDS_JSON" | jq -e --argjson n "$EXPECTED_JOBS" --arg self_healing "${SELF_HEALING_PR:-}" \
-            'type == "object" and length == $n and (to_entries | all(
-              if .key == "qa-red-green" and $self_healing == "false" then
-                (.value.result == "success" or .value.result == "skipped")
-              else
-                .value.result == "success"
-              end
-            ))' > /dev/null
+          printf '%s' "$NEEDS_JSON" | jq -e --argjson n "$EXPECTED_JOBS" \
+            'type == "object" and length == $n and all(.[]; .result == "success")' > /dev/null

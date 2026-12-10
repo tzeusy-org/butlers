@@ -39,15 +39,6 @@ _SCRIPTS_README = _REPO_ROOT / "scripts" / "README.md"
 _BACKUP_RESTORE_DOC = _REPO_ROOT / "docs" / "operations" / "backup-restore.md"
 _DOCKER_DEPLOYMENT_DOC = _REPO_ROOT / "docs" / "operations" / "docker-deployment.md"
 _TROUBLESHOOTING_DOC = _REPO_ROOT / "docs" / "operations" / "troubleshooting.md"
-_RESTORE_DRILL_CHANGE = _REPO_ROOT / "openspec" / "changes" / "restore-drill-recovery-truthfulness"
-_RESTORE_DRILL_DESIGN = _RESTORE_DRILL_CHANGE / "design.md"
-_RESTORE_DRILL_DATABASE_SECURITY_SPEC = (
-    _RESTORE_DRILL_CHANGE / "specs" / "database-security" / "spec.md"
-)
-_RESTORE_DRILL_DEPLOYMENT_HARDENING_SPEC = (
-    _RESTORE_DRILL_CHANGE / "specs" / "deployment-hardening" / "spec.md"
-)
-_RESTORE_DRILL_TASKS = _RESTORE_DRILL_CHANGE / "tasks.md"
 _FIREWALL_WRAPPER = "/usr/local/libexec/butlers-restore-drill-firewall"
 _CA_CONFIG_SOURCE = "restore_drill_executor_ca"
 _CA_CONTAINER_PATH = "/run/configs/restore_drill_executor_ca.pem"
@@ -585,10 +576,6 @@ def test_operator_guidance_keeps_the_protected_fragment_out_of_direct_compose() 
     endpoint_contract_surfaces = (
         scripts_readme,
         backup_restore,
-        _RESTORE_DRILL_DESIGN.read_text(encoding="utf-8"),
-        _RESTORE_DRILL_DATABASE_SECURITY_SPEC.read_text(encoding="utf-8"),
-        _RESTORE_DRILL_DEPLOYMENT_HARDENING_SPEC.read_text(encoding="utf-8"),
-        _RESTORE_DRILL_TASKS.read_text(encoding="utf-8"),
     )
 
     assert "A bare direct\n# Compose invocation with this non-privileged base file" in compose

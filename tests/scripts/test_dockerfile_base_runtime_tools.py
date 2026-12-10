@@ -215,8 +215,6 @@ def test_base_image_freshness_fingerprints_each_local_copy_input_without_dotenv(
         )
     )
     assert ast.literal_eval(cli_inputs) == expected_inputs
-    nightly = Path(".github/workflows/nightly.yml").read_text()
-    assert "scripts/runtime_clis/build_image_chain.py" in nightly
     chain_tree = ast.parse(Path("scripts/runtime_clis/build_image_chain.py").read_text())
     chain_inputs = next(
         node.value

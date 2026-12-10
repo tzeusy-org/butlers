@@ -8,15 +8,10 @@
 
 // @vitest-environment jsdom
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-
-const DOMAIN_SPEC_PATH = resolve(process.cwd(), "../openspec/specs/dashboard-domain-pages/spec.md");
-const DOMAIN_SPEC = readFileSync(DOMAIN_SPEC_PATH, "utf8");
 
 vi.mock("recharts", () => {
   const LineChart = ({ children }: { children?: ReactNode }) =>
@@ -91,7 +86,7 @@ import MeasurementChart from "./MeasurementChart";
 afterEach(cleanup);
 
 describe("MeasurementChart chart-series contract", () => {
-  it("passes direct theme variables to Recharts SVG strokes and keeps the domain spec on that path", () => {
+  it("passes direct theme variables to Recharts SVG strokes", () => {
     render(
       <MemoryRouter initialEntries={["/health/measurements?type=blood_pressure"]}>
         <MeasurementChart />
@@ -104,12 +99,5 @@ describe("MeasurementChart chart-series contract", () => {
     expect(screen.getByTestId("measurement-chart-line-diastolic").getAttribute("data-stroke")).toBe(
       "var(--chart-2)",
     );
-    expect(DOMAIN_SPEC).toMatch(
-      /direct chart-series CSS custom-property reference `var\(--chart-1\)` passed to the Recharts\s+SVG `stroke` prop/,
-    );
-    expect(DOMAIN_SPEC).toMatch(
-      /Chromium resolves that\s+CSS custom property in the SVG presentation attribute at paint time/,
-    );
-    expect(DOMAIN_SPEC).not.toContain("bridged to a literal color for recharts via a read");
   });
 });

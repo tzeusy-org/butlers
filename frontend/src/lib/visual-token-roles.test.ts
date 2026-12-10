@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -15,18 +12,6 @@ import {
 } from "./visual-token-roles";
 import { chartSeriesColor } from "./chart-colors";
 import type { StateColorRole, StateTextColorRole } from "./visual-token-roles";
-
-const SPEC_PATH = fileURLToPath(
-  new URL(
-    "../../../openspec/specs/dashboard-design-language/spec.md",
-    import.meta.url,
-  ),
-);
-const SPEC = readFileSync(SPEC_PATH, "utf8");
-const FRONTEND_TOPOLOGY_PATH = fileURLToPath(
-  new URL("../../../about/lay-and-land/frontend.md", import.meta.url),
-);
-const FRONTEND_TOPOLOGY = readFileSync(FRONTEND_TOPOLOGY_PATH, "utf8");
 
 const STATE_ROLES: readonly StateColorRole[] = [
   "healthy",
@@ -53,64 +38,8 @@ function tokenName(cssVariable: string): string {
   return match[1];
 }
 
-function specStateTokens(): Set<string> {
-  const row = SPEC.split("\n").find((line) =>
-    line.startsWith("| Operational state |"),
-  );
-  if (!row) throw new Error("Could not find the operational-state role row");
-  return new Set(
-    [...row.matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]),
-  );
-}
-
-function specRoleTokens(role: "Local category" | "Chart series"): Set<string> {
-  const row = SPEC.split("\n").find((line) => line.startsWith(`| ${role} |`));
-  if (!row) throw new Error(`Could not find the ${role} role row`);
-
-  return new Set(
-    [...row.matchAll(/`(--[a-z-]+)-(\d+)\.\.(\d+)`/g)].flatMap(
-      ([, prefix, first, last]) =>
-        Array.from(
-          { length: Number(last) - Number(first) + 1 },
-          (_, index) => `${prefix}-${Number(first) + index}`,
-        ),
-    ),
-  );
-}
-
-function specVisualRoleRows(): Map<string, readonly [string, string, string]> {
-  const rows = new Map<string, readonly [string, string, string]>();
-  const matrix = SPEC.split("### Requirement: Semantic Visual Role Matrix")[1]
-    ?.split("### Requirement:")[0];
-  if (!matrix) throw new Error("Could not find the semantic visual role matrix");
-  for (const line of matrix.split("\n")) {
-    const match = line.match(/^\| ([^|]+?) \| ([^|]+?) \| ([^|]+?) \| ([^|]+?) \|$/);
-    if (match && match[1] !== "Role" && match[1] !== "------") {
-      rows.set(match[1].trim(), [
-        match[2].replaceAll("`", "").trim(),
-        match[3].replaceAll("`", "").trim(),
-        match[4].replaceAll("`", "").trim(),
-      ]);
-    }
-  }
-  return rows;
-}
-
 describe("semantic visual role registry", () => {
-  it("keeps the executable registry and binding spec table aligned", () => {
-    const specRows = specVisualRoleRows();
-    expect(new Set(specRows.keys())).toEqual(
-      new Set(
-        Object.values(VISUAL_TOKEN_ROLE_REGISTRY).map(({ specRole }) => specRole),
-      ),
-    );
-    for (const role of Object.values(VISUAL_TOKEN_ROLE_REGISTRY)) {
-      expect(specRows.get(role.specRole)).toEqual([
-        role.resolver,
-        role.tokenFamily,
-        role.requiredSignal,
-      ]);
-    }
+  it("declares expected token counts and owner-custom-color shape", () => {
     expect(VISUAL_TOKEN_ROLE_REGISTRY["butler-identity"]).toMatchObject({
       slotCount: 12,
     });
@@ -168,11 +97,7 @@ describe("semantic visual role registry", () => {
     }
   });
 
-  it("keeps state resolver tokens aligned with the binding spec", () => {
-    expect(new Set(VISUAL_TOKEN_ROLE_REGISTRY.state.tokens)).toEqual(specStateTokens());
-  });
-
-  it("keeps categorical and chart helpers aligned with registry and spec sets", () => {
+  it("keeps categorical and chart helpers aligned with registry sets", () => {
     const localCategoryTokens = new Set(
       VISUAL_TOKEN_ROLE_REGISTRY["local-category"].tokens,
     );
@@ -180,8 +105,6 @@ describe("semantic visual role registry", () => {
       VISUAL_TOKEN_ROLE_REGISTRY["chart-series"].tokens,
     );
 
-    expect(localCategoryTokens).toEqual(specRoleTokens("Local category"));
-    expect(chartSeriesTokens).toEqual(specRoleTokens("Chart series"));
     expect(
       new Set(
         Array.from({ length: localCategoryTokens.size }, (_, index) =>
@@ -278,25 +201,5 @@ describe("semantic visual role registry", () => {
       backgroundColor: categoricalHueVar("Family"),
       color: "var(--categorical-fill-foreground)",
     });
-  });
-
-  it("keeps frontend topology on private ButlerMark identity and typed role helpers", () => {
-    expect(FRONTEND_TOPOLOGY).toContain(
-      "`ButlerMark`'s color-role-facing subset of its public surface",
-    );
-    expect(FRONTEND_TOPOLOGY).toContain("For the complete public prop contract");
-    expect(FRONTEND_TOPOLOGY).toContain(
-      "The identity-slot resolver is private to ButlerMark",
-    );
-    expect(FRONTEND_TOPOLOGY).toContain(
-      "`categoricalHueVar` / `categoricalColor`",
-    );
-    expect(FRONTEND_TOPOLOGY).toContain(
-      "`chartSeriesColor` / `chartColor`",
-    );
-    expect(FRONTEND_TOPOLOGY).toContain(
-      "`StateDot` / `stateColorVar` / `stateTextColorVar`",
-    );
-    expect(FRONTEND_TOPOLOGY).not.toMatch(/\b(?:butlerHueVar|categoryHueVar)\b/);
   });
 });

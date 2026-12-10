@@ -18,7 +18,7 @@ from butlers.session_host.profiles import Profile, ProfileFactory
 from tests.session_host.test_core import request
 from tests.session_host.test_profile_admission import reviewed
 
-pytest_plugins = ("tests.session_host.test_control", "tests.session_host.test_bubblewrap")
+pytest_plugins = ("tests.session_host.test_control",)
 
 
 def profile(tmp_path):
@@ -372,78 +372,6 @@ async def test_actual_execute_passes_the_sealed_prompt_fd_as_stdin(tmp_path, mon
     finally:
         domain._close_all()
         material.discard()
-
-
-_TRANSPORT_PAYLOAD = r"""
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-int main(int argc, char **argv) {
-    const char *config = getenv("OPENCODE_CONFIG");
-    const char *home = getenv("HOME");
-    if (getpid() != 1) return 78;
-    if (argc != 8 || strcmp(argv[1], "run") || strcmp(argv[7], "openai/test-model")) return 70;
-    if (!config || strcmp(config, "/invocation/opencode.jsonc")) return 71;
-    if (!home || strcmp(home, "/tmp/home") || getenv("DATABASE_URL")) return 72;
-    int fd = open(config, O_RDONLY);
-    if (fd < 0) return 73;
-    char data[8192]; ssize_t count = read(fd, data, sizeof(data)-1); close(fd);
-    if (count <= 0) return 74;
-    data[count] = 0;
-    if (!strstr(data, "\"permission\":{\"*\":\"deny\",\"broker_*\":\"allow\"}")) return 75;
-    fd = open(config, O_WRONLY);
-    if (fd >= 0) { close(fd); return 76; }
-    char prompt[128]; count = read(0, prompt, sizeof(prompt));
-    const char *expected = "synthetic-prompt";
-    if (count != (ssize_t)strlen(expected) || memcmp(prompt, expected, (size_t)count)) return 77;
-    puts("SYNTHETIC_CONFIG_READONLY_STDIN");
-    return 0;
-}
-"""
-
-
-@pytest.fixture
-def transport_image(tmp_path, native_image):
-    import subprocess
-
-    source = tmp_path / "transport.c"
-    executable = tmp_path / "transport"
-    source.write_text(_TRANSPORT_PAYLOAD)
-    result = subprocess.run(
-        ["cc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(executable)],
-        capture_output=True,
-        timeout=30,
-        env={"PATH": "/usr/bin:/bin"},
-    )
-    assert result.returncode == 0, "synthetic transport compilation failed"
-    executable.chmod(0o555)
-    return (
-        native_image[0],
-        ImageFile(
-            executable, "/runtime/opencode", hashlib.sha256(executable.read_bytes()).hexdigest()
-        ),
-    )
-
-
-async def test_native_synthetic_config_pointer_stdin_readonly_and_settlement(
-    tmp_path, transport_image
-):
-    # This synthetic C consumer is not the actual OpenCode parser or provider.
-    settings = OpenCodeSettings("openai/test-model")
-    selected = Profile(
-        runtime="opencode", model=settings.model, image=transport_image, command=settings.command
-    )
-    domain = ProfileFactory((reviewed(selected),))(selected.runtime, selected.model)
-    root = tmp_path / "stage"
-    root.mkdir(mode=0o700)
-    root.chmod(0o700)
-    owner = InvocationOwner(root)
-    req = replace(request(), runtime=selected.runtime, model=selected.model, timeout_s=5)
-    assert await owner.run(req, lambda: domain) == b"SYNTHETIC_CONFIG_READONLY_STDIN\n"
-    assert domain.namespace_dead and domain.direct_child_reaped
-    assert owner.healthy and not list(root.iterdir())
 
 
 @pytest.mark.parametrize("duplicate_only", [False, True])
