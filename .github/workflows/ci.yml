@@ -99,19 +99,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
+        group: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v6
       - name: Set up Python environment
         uses: ./.github/actions/ci-python-environment
-      - name: Run unit tests (group ${{ matrix.group }}/4)
+      - name: Run unit tests (group ${{ matrix.group }}/5)
         run: >-
           uv run --no-sync pytest tests/ roster/
           -q --tb=short
           --ignore=tests/e2e --ignore=tests/benchmarks
           -m "not integration and not e2e and not nightly and not bench and not perf"
-          -n auto --dist loadfile
-          --splits 4 --group ${{ matrix.group }} --splitting-algorithm least_duration
+          -n 3 --dist loadfile
+          --splits 5 --group ${{ matrix.group }}
+          --splitting-algorithm duration_based_chunks --durations-path .test_durations
 
   integration-tests:
     timeout-minutes: 30
@@ -119,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
+        group: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v6
       - name: Set up Python environment
@@ -132,7 +133,7 @@ jobs:
             sudo apt-get clean -q
             docker image prune -f --filter "until=1h" || true
           fi
-      - name: Run integration tests (group ${{ matrix.group }}/4)
+      - name: Run integration tests (group ${{ matrix.group }}/6)
         env:
           BUTLERS_REQUIRE_DOCKER: "1"
           TESTCONTAINERS_RYUK_DISABLED: "true"
@@ -142,7 +143,8 @@ jobs:
           --ignore=tests/e2e --ignore=tests/benchmarks
           -m "integration and not e2e and not nightly and not bench and not perf"
           -n auto --dist loadfile
-          --splits 4 --group ${{ matrix.group }} --splitting-algorithm least_duration
+          --splits 6 --group ${{ matrix.group }}
+          --splitting-algorithm duration_based_chunks --durations-path .test_durations
 
   frontend-tests:
     timeout-minutes: 15
