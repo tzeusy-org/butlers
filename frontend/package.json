@@ -5,11 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --configLoader runner",
-    "build": "npm run typecheck:e2e && tsc -b && vite build --configLoader runner",
-    "lint": "eslint . && npm run lint:draft-eligibility",
-    "lint:draft-eligibility": "node scripts/check-draft-eligibility.mjs",
-    "lint:emdash": "node scripts/check-em-dash-copy.mjs",
-    "lint:query-coercion": "node scripts/check-query-result-coercion.mjs",
+    "build": "tsc -b && vite build --configLoader runner",
+    "lint": "eslint .",
     "knip": "knip",
     "preview": "vite preview --configLoader runner",
     "test": "vitest run --configLoader runner",

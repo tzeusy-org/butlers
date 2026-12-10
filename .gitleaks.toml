@@ -14,15 +14,6 @@ title = "butlers"
 useDefault = true
 
 [[allowlists]]
-description = "Content digests: generated maps from a test path or requirement to its SHA-256"
-condition = "AND"
-targetRules = ["generic-api-key", "discord-api-token"]
-paths = ['''^scripts/requirement-trace-baseline\.json$''']
-# The match is the tail of a JSON key plus its 64-hex digest value.
-regexTarget = "match"
-regexes = ['''^[\w./ -]*": "[0-9a-f]{64}"$''']
-
-[[allowlists]]
 description = "Model ids in runtime catalog fixtures, matched because an 'api' runtime type precedes them"
 condition = "AND"
 targetRules = ["generic-api-key"]

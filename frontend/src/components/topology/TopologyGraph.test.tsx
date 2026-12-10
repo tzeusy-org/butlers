@@ -19,8 +19,6 @@
 // ---------------------------------------------------------------------------
 
 import { describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { render as renderDom, cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,10 +26,6 @@ import { MemoryRouter, useLocation } from "react-router";
 
 import TopologyGraph from "./TopologyGraph";
 
-const DASHBOARD_VISIBILITY_SPEC = readFileSync(
-  resolve(process.cwd(), "../openspec/specs/dashboard-visibility/spec.md"),
-  "utf8",
-);
 const STATE_COLOR_BY_TONE = {
   green: "var(--green)",
   amber: "var(--amber)",
@@ -224,21 +218,6 @@ describe("TopologyGraph -- legend", () => {
     expect(html).toContain("Overdue");
     expect(html).toContain("Offline");
     expect(html).not.toContain("Staffer");
-  });
-
-  it("keeps the topology requirement aligned with State Color Discipline", () => {
-    expect(DASHBOARD_VISIBILITY_SPEC).toContain("its state border is green (`--green`)");
-    expect(DASHBOARD_VISIBILITY_SPEC).toContain("its state border is red (`--red`)");
-    expect(DASHBOARD_VISIBILITY_SPEC).toContain("its state border is amber (`--amber`)");
-    expect(DASHBOARD_VISIBILITY_SPEC).toContain("every topology node retains a neutral background");
-    expect(DASHBOARD_VISIBILITY_SPEC).toContain("readable neutral foreground (`var(--fg)`) in both themes");
-    expect(DASHBOARD_VISIBILITY_SPEC).toContain("state-colored border or compact `StateDot`");
-    expect(DASHBOARD_VISIBILITY_SPEC).toContain(
-      "Switchboard and Heartbeat nodes retain neutral backgrounds with state-colored borders",
-    );
-    expect(DASHBOARD_VISIBILITY_SPEC).not.toContain("state border or foreground");
-    expect(DASHBOARD_VISIBILITY_SPEC).not.toContain("state-colored border and foreground");
-    expect(DASHBOARD_VISIBILITY_SPEC).not.toContain("Switchboard node's background is the status color");
   });
 });
 

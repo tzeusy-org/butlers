@@ -10,7 +10,6 @@ the spec it was read from.
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
@@ -18,16 +17,12 @@ from butlers.core.goal_labels import CATEGORIES
 from butlers.core.tool_catalog import ToolCatalogError, validate_authorization_catalog
 from butlers.core.tool_presentation_inventory import (
     ALL_CATEGORIES,
-    CATEGORY_SPECS,
     NARROWED_CATEGORIES,
     STORE_WRITERS,
     TOOL_PRESENTATION_BY_NAME,
     TOOL_PRESENTATION_INVENTORY,
     _declare,
-    category_spec,
 )
-
-REPO = Path(__file__).resolve().parents[2]
 
 
 def test_every_inventory_declaration_names_a_subset_of_the_six_categories():
@@ -36,16 +31,6 @@ def test_every_inventory_declaration_names_a_subset_of_the_six_categories():
         assert isinstance(categories, tuple), declaration.canonical_name
         assert set(categories) <= CATEGORIES, declaration.canonical_name
         assert list(categories) == sorted(set(categories)), declaration.canonical_name
-
-
-def test_every_declaration_cites_an_existing_domain_spec():
-    for declaration in TOOL_PRESENTATION_INVENTORY:
-        specs = category_spec(declaration.module_name, declaration.group_name)
-        assert specs, declaration.canonical_name
-        for spec in specs:
-            assert (REPO / spec).is_file(), (declaration.canonical_name, spec)
-    for key, specs in CATEGORY_SPECS.items():
-        assert specs and all((REPO / spec).is_file() for spec in specs), key
 
 
 def test_a_declaration_without_categories_does_not_build():

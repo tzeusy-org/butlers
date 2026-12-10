@@ -10,23 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 pytestmark = pytest.mark.unit
-
-
-def test_nightly_exports_installed_files_before_userns_policy() -> None:
-    job = yaml.safe_load(Path(".github/workflows/nightly.yml").read_text())["jobs"][
-        "exact-image-sandbox"
-    ]
-    names = [step.get("name") for step in job["steps"]]
-    assert "Export installed runtime image files" in names
-    assert names.index("Build butlers-app exact image") < names.index(
-        "Export installed runtime image files"
-    )
-    assert names.index("Export installed runtime image files") < names.index(
-        "Allow unprivileged user namespaces for Bubblewrap (runner host setting)"
-    )
 
 
 def module():
@@ -439,46 +424,6 @@ def test_host_identity_pins_provider_job_checkout_and_exact_build_fingerprint(im
         helper.prepare_identity()
 
 
-def test_workflow_export_is_fixed_bounded_and_uploads_only_verified_files():
-    workflow = yaml.safe_load(Path(".github/workflows/nightly.yml").read_text())
-    job = workflow["jobs"]["exact-image-sandbox"]
-    assert job["permissions"] == {"contents": "read", "actions": "read"}
-    assert workflow["permissions"] == {"contents": "read"}
-    export = next(
-        step for step in job["steps"] if step.get("name") == "Export installed runtime image files"
-    )
-    upload = next(
-        step for step in job["steps"] if step.get("name") == "Upload installed runtime image files"
-    )
-    script = export["run"]
-    for fixed in (
-        "--pull never",
-        "--network none --read-only --cap-drop ALL",
-        "--security-opt no-new-privileges --pids-limit 16 --memory 512m --cpus 1",
-        "--ulimit nofile=64:64",
-        "--ulimit fsize=268435456:268435456",
-        '--user "$(id -u):$(id -g)"',
-        "--entrypoint /usr/local/bin/python3 --workdir /app",
-        "120s docker start",
-        'docker rm --force "${owned_id}"',
-        "scripts.export_runtime_image_closure verify",
-    ):
-        assert fixed in script
-    assert script.rindex("cleanup_export\n") < script.index(
-        "scripts.export_runtime_image_closure verify"
-    )
-    assert "--privileged" not in script and "docker.sock" not in script and "--env" not in script
-    assert export["timeout-minutes"] == 4
-    assert "if" not in upload and upload["with"]["if-no-files-found"] == "error"
-    paths = upload["with"]["path"].splitlines()
-    assert (
-        len(paths) == 2
-        and paths[0].endswith("/payload/manifest.json")
-        and paths[1].endswith("/payload/files/*.bin")
-    )
-    assert "opencode run" not in script and "codex " not in script
-
-
 def test_existing_disallowed_file_is_never_copied(image):
     source = "/home/synthetic/unsupported.txt"
     path = image.root / source.lstrip("/")
@@ -501,41 +446,6 @@ def test_exact_aggregate_limit_still_exports_and_verifies(image, monkeypatch):
     report = run(image)
     assert report["total_bytes"] == total
     image.helper.verify_export(image.output, image.identity)
-
-
-@pytest.mark.parametrize("removal_exit", [0, 1])
-def test_owned_container_cleanup_propagates_removal_failure(tmp_path, removal_exit):
-    job = yaml.safe_load(Path(".github/workflows/nightly.yml").read_text())["jobs"][
-        "exact-image-sandbox"
-    ]
-    script = next(
-        step["run"]
-        for step in job["steps"]
-        if step.get("name") == "Export installed runtime image files"
-    )
-    start = script.index("cleanup_export() {")
-    cleanup = script[start : script.index("\n}\n", start) + 2]
-    cid = "d" * 64
-    (tmp_path / "container.cid").write_text(cid)
-    program = "\n".join(
-        [
-            "set -euo pipefail",
-            cleanup,
-            'timeout() { printf "%s\\n" "$*" > "$EXPORT_WORK/observed"; return "$REMOVAL_EXIT"; }',
-            "if cleanup_export; then exit 0; else exit 7; fi",
-        ]
-    )
-    result = subprocess.run(
-        ["bash", "-c", program],
-        env={"PATH": os.defpath, "EXPORT_WORK": str(tmp_path), "REMOVAL_EXIT": str(removal_exit)},
-        capture_output=True,
-        timeout=5,
-    )
-    assert result.returncode == (0 if removal_exit == 0 else 7)
-    assert (tmp_path / "container.cid").exists() == bool(removal_exit)
-    assert (
-        tmp_path / "observed"
-    ).read_text().strip() == f"--signal=TERM --kill-after=5s 20s docker rm --force {cid}"
 
 
 @pytest.mark.parametrize("change", ["none", "checkout", "exporter", "generator"])

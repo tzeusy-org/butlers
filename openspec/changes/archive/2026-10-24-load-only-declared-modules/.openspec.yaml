@@ -1,3 +1,0 @@
-schema: spec-driven
-created: 2026-10-24
-goal: "Construct only declared modules and reconcile registry, dependencies and directory migration selection."
