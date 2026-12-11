@@ -190,11 +190,11 @@ _EXPECTED_DASHBOARD_READ_TOOLS = {
 
 
 async def test_concierge_outbound_scope_has_no_cross_butler_access():
-    from butlers.config import ButlerType, load_config
+    from butlers.plugins import load_plugin_config
 
-    config = load_config(_REPO_ROOT / "roster" / "concierge")
-    assert config.type is ButlerType.STAFFER
-    assert config.permissions.cross_butler_access == []
+    config = load_plugin_config(_REPO_ROOT / "roster" / "concierge")
+    assert config.name == "concierge"
+    assert config.schema == "concierge"
     assert set(config.modules) == {"dashboard_read"}
 
 
@@ -204,7 +204,7 @@ class TestRosterIntegration:
     ):
         from fastmcp import FastMCP
 
-        from butlers.config import load_config
+        from butlers.config import ButlerConfig, ButlerType
         from butlers.daemon import ButlerDaemon
         from butlers.modules.dashboard_read import DashboardReadModule
 
@@ -217,7 +217,14 @@ class TestRosterIntegration:
             success=True,
         )
 
-        config = load_config(_REPO_ROOT / "roster" / "concierge")
+        config = ButlerConfig(
+            name="concierge",
+            port=41112,
+            type=ButlerType.STAFFER,
+            db_name="butlers",
+            db_schema="concierge",
+            modules={"dashboard_read": {}},
+        )
         module = DashboardReadModule()
         await module.on_startup(None, concierge_db)
 

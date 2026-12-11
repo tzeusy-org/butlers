@@ -174,7 +174,7 @@ def test_roster_skills_use_capabilities_without_shell_or_http() -> None:
         for source in (*roster.glob("**/SKILL.md"), *roster.glob("shared/*.md"))
     }
 
-    for config in sorted(roster.glob("*/butler.toml")):
+    for config in sorted((*roster.glob("*/butler.toml"), *roster.glob("*/plugin.toml"))):
         butler = config.parent.name
         resolved = read_system_prompt_with_sources(config.parent, butler)
         for source in resolved.sources:
@@ -183,12 +183,13 @@ def test_roster_skills_use_capabilities_without_shell_or_http() -> None:
             documents[source.source] = source.content
 
         settings = tomllib.loads(config.read_text(encoding="utf-8"))
-        for schedule in settings["butler"].get("schedule", []):
+        section = settings.get("butler") or settings.get("plugin") or {}
+        for schedule in section.get("schedule", []):
             if prompt := schedule.get("prompt"):
-                documents[f"roster:{butler}/butler.toml:{schedule['name']}"] = prompt
+                documents[f"roster:{butler}/{config.name}:{schedule['name']}"] = prompt
 
     assert "roster:chronicler/AGENTS.md" in documents
-    assert any("butler.toml:" in location for location in documents)
+    assert any("butler.toml:" in location or "plugin.toml:" in location for location in documents)
     violations = {}
     for location, text in sorted(documents.items()):
         if instructions := _skill_execution_instructions(text):

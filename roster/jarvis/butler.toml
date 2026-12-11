@@ -1,0 +1,117 @@
+# Jarvis — Unified Super-Butler configuration (port 41100).
+# Loads all enabled DomainPlugins from roster/*/plugin.toml in-process,
+# eliminating the 12-daemon fleet and cross-daemon Switchboard/Messenger hops.
+
+[butler]
+name = "jarvis"
+port = 41100
+description = "Unified personal Super-Butler running all domain plugins in-process"
+plugins = ["*"]
+
+[butler.runtime_seed]
+max_concurrent_sessions = 4
+max_queued_sessions = 20
+liveness_ttl_seconds = 300
+route_contract_min = 1
+route_contract_max = 1
+
+[buffer]
+worker_count = 4
+
+[butler.db]
+name = "butlers"
+schema = "switchboard"
+
+# Unified memory module (single store + single set of maintenance schedules).
+[modules.memory]
+groups = ["core", "entity", "preferences", "feedback", "admin"]
+
+# Unified approvals queue covering external comms and destructive actions.
+[modules.approvals]
+groups = ["actions", "rules", "promotions"]
+enabled = true
+default_expiry_hours = 48
+default_risk_tier = "medium"
+domain_producers = ["calendar", "google_drive"]
+
+[modules.approvals.gated_tools]
+telegram_send_message = { risk_tier = "medium" }
+telegram_reply_to_message = { risk_tier = "medium" }
+telegram_react_to_message = { risk_tier = "low" }
+telegram_edit_message_text = { risk_tier = "low" }
+email_send_message = { risk_tier = "medium" }
+email_reply_to_thread = { risk_tier = "medium" }
+whatsapp_send_message = { risk_tier = "medium" }
+whatsapp_reply_to_message = { risk_tier = "medium" }
+calendar_respond = { risk_tier = "medium" }
+memory_reclassify = { risk_tier = "medium" }
+connector_disconnect = { risk_tier = "high" }
+identity_ignore_unknown_sender = { risk_tier = "low" }
+spotify_add_to_queue = { risk_tier = "low" }
+spotify_add_tracks_to_playlist = { risk_tier = "low" }
+spotify_create_playlist = { risk_tier = "low" }
+spotify_pause = { risk_tier = "low" }
+spotify_play = { risk_tier = "low" }
+spotify_remove_saved_tracks = { risk_tier = "low" }
+spotify_remove_tracks_from_playlist = { risk_tier = "low" }
+spotify_save_tracks = { risk_tier = "low" }
+spotify_seek = { risk_tier = "low" }
+spotify_set_volume = { risk_tier = "low" }
+spotify_skip_next = { risk_tier = "low" }
+spotify_skip_previous = { risk_tier = "low" }
+spotify_transfer_playback = { risk_tier = "low" }
+
+# Unified calendar and contacts sync (loaded once).
+[modules.calendar]
+provider = "google"
+response_enabled = true
+groups = ["core", "butler_events", "response"]
+
+[modules.calendar.conflicts]
+policy = "suggest"
+
+[modules.contacts]
+providers = [{ type = "google" }, { type = "telegram" }]
+include_other_contacts = false
+
+[modules.contacts.sync]
+enabled = true
+run_on_startup = true
+interval_minutes = 15
+full_sync_interval_days = 6
+
+# Direct in-process messaging channels (replaces separate messenger daemon).
+[modules.telegram]
+[modules.telegram.bot]
+token_env = "BUTLER_TELEGRAM_TOKEN"
+[modules.telegram.user]
+enabled = false
+
+[modules.email]
+send_tools = true
+[modules.email.bot]
+address_env = "BUTLER_EMAIL_ADDRESS"
+password_env = "BUTLER_EMAIL_PASSWORD"
+[modules.email.user]
+enabled = false
+
+[modules.gmail]
+
+[modules.whatsapp]
+send_tools = true
+send_enabled = false
+[modules.whatsapp.user]
+enabled = true
+session_env = "WHATSAPP_USER_SESSION"
+
+[modules.google_drive]
+
+# Unified connector ingress (preserves ingest.v1 & connector.heartbeat on :41100).
+[modules.switchboard]
+groups = ["routing", "lifecycle", "identity"]
+
+[modules.pipeline]
+enable_ingress_dedupe = true
+
+[modules.insight_broker]
+[modules.owner_conditions_broker]

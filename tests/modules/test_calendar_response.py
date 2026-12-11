@@ -702,14 +702,15 @@ async def test_real_daemon_binds_canonical_response_to_captured_owning_executor(
     monkeypatch.setattr(httpx.AsyncClient, "send", request)
     mcp = FastMCP("actual-calendar-startup")
     approvals = ApprovalsModule()
-    daemon = ButlerDaemon(_THIS_FILE.parents[2] / "roster" / "messenger", db=db)
+    daemon = ButlerDaemon(_THIS_FILE.parents[2] / "roster" / "jarvis", db=db)
     daemon.mcp = mcp
     response_config = {
-        **load_config(_THIS_FILE.parents[2] / "roster" / "messenger").modules["calendar"],
+        **load_config(_THIS_FILE.parents[2] / "roster" / "jarvis").modules["calendar"],
+        "groups": ["response"],
         "account": account.email,
     }
     daemon.config = SimpleNamespace(
-        name="messenger",
+        name="jarvis",
         modules={
             "calendar": response_config,
             "approvals": {
@@ -751,7 +752,7 @@ async def test_real_daemon_binds_canonical_response_to_captured_owning_executor(
         (("GOOGLE_OAUTH_CLIENT_SECRET",), {"env_fallback": False}),
     ]
     connection.fetchrow.assert_awaited_once()
-    await module.register_tools(mcp, response_config, db, "messenger")
+    await module.register_tools(mcp, response_config, db, "jarvis")
     assert {tool.name for tool in await mcp.list_tools()} == {
         "calendar_respond",
         "calendar_response_fence_status",
@@ -786,13 +787,12 @@ async def test_real_daemon_binds_canonical_response_to_captured_owning_executor(
             await daemon._apply_approval_gates()
         assert module._response_ready is False
     # Restored real registration uses a new registry rather than double wrapping
-    # the previous gate. The public capability is opt-in and only declared by
-    # the two actual server-configured response owners.
+    # the previous gate. The public capability is opt-in and declared by the
+    # Super-Butler response owner (jarvis).
     root = _THIS_FILE.parents[2]
-    for name in ("messenger", "relationship"):
-        config = load_config(root / "roster" / name)
-        assert config.modules["calendar"]["response_enabled"] is True
-        assert "calendar_respond" in config.modules["approvals"]["gated_tools"]
+    config = load_config(root / "roster" / "jarvis")
+    assert config.modules["calendar"]["response_enabled"] is True
+    assert "calendar_respond" in config.modules["approvals"]["gated_tools"]
     assert CalendarModule().canonical_approval_preparers() == {}
 
     module._config.account = None  # Preserve the implicit-primary revalidation population.

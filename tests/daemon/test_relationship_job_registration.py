@@ -10,7 +10,7 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-_RELATIONSHIP_TOML = Path(__file__).resolve().parents[2] / "roster" / "relationship" / "butler.toml"
+_RELATIONSHIP_TOML = Path(__file__).resolve().parents[2] / "roster" / "relationship" / "plugin.toml"
 
 
 def _load_relationship_schedules() -> list[dict[str, Any]]:
@@ -18,7 +18,7 @@ def _load_relationship_schedules() -> list[dict[str, Any]]:
 
     with _RELATIONSHIP_TOML.open("rb") as fh:
         config = tomllib.load(fh)
-    return config.get("butler", {}).get("schedule", [])
+    return config.get("plugin", {}).get("schedule", [])
 
 
 def test_relationship_job_schedules_have_registered_handlers() -> None:

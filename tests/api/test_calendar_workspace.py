@@ -1462,7 +1462,11 @@ async def test_day_briefing_fail_open_on_missing_view(app):
 # ---------------------------------------------------------------------------
 
 
-async def test_sync_all_triggers_each_target_butler(app):
+async def test_sync_all_triggers_each_target_butler(app, monkeypatch):
+    monkeypatch.setattr(
+        "butlers.api.routers.calendar_workspace._calendar_core_enabled_butlers",
+        lambda: {"general", "relationship"},
+    )
     source_rows = {
         "general": [
             _workspace_source_row(
@@ -1517,7 +1521,7 @@ async def test_sync_all_triggers_each_target_butler(app):
         assert "calendar_id" not in arguments
 
 
-async def test_sync_all_skips_butler_without_calendar_core_group(app):
+async def test_sync_all_skips_butler_without_calendar_core_group(app, monkeypatch):
     """A butler whose calendar module omits the 'core' tool group (e.g. finance,
     ``groups = ["butler_events"]``) never registers ``calendar_force_sync``.
 
@@ -1525,6 +1529,10 @@ async def test_sync_all_skips_butler_without_calendar_core_group(app):
     missing tool: finance is absent from the response targets, its MCP client is
     never even requested, and the healthy target still fires. (bu-4xdno fix 2)
     """
+    monkeypatch.setattr(
+        "butlers.api.routers.calendar_workspace._calendar_core_enabled_butlers",
+        lambda: {"general"},
+    )
     source_rows = {
         "general": [
             _workspace_source_row(
@@ -1578,11 +1586,15 @@ async def test_sync_all_skips_butler_without_calendar_core_group(app):
     assert "finance" not in requested
 
 
-async def test_sync_all_target_toolerror_degrades_to_failed(app):
+async def test_sync_all_target_toolerror_degrades_to_failed(app, monkeypatch):
     """If a target raises ``ToolError`` (e.g. the tool is unregistered), that
     single target degrades to ``status='failed'`` and the endpoint stays 200 —
     one failing source never blows up the aggregate. (bu-4xdno fix 1)
     """
+    monkeypatch.setattr(
+        "butlers.api.routers.calendar_workspace._calendar_core_enabled_butlers",
+        lambda: {"general", "relationship"},
+    )
     source_rows = {
         "general": [
             _workspace_source_row(
@@ -1634,7 +1646,11 @@ async def test_sync_all_target_toolerror_degrades_to_failed(app):
     assert data["triggered_count"] == 1
 
 
-async def test_sync_acknowledgement_exposes_coalesced_command_correlation(app):
+async def test_sync_acknowledgement_exposes_coalesced_command_correlation(app, monkeypatch):
+    monkeypatch.setattr(
+        "butlers.api.routers.calendar_workspace._calendar_core_enabled_butlers",
+        lambda: {"general"},
+    )
     source_rows = {
         "general": [
             _workspace_source_row(
@@ -1681,7 +1697,13 @@ async def test_sync_acknowledgement_exposes_coalesced_command_correlation(app):
     }
 
 
-async def test_sync_all_unreachable_target_is_reported_without_losing_acknowledgement(app):
+async def test_sync_all_unreachable_target_is_reported_without_losing_acknowledgement(
+    app, monkeypatch
+):
+    monkeypatch.setattr(
+        "butlers.api.routers.calendar_workspace._calendar_core_enabled_butlers",
+        lambda: {"general"},
+    )
     source_rows = {
         "general": [
             _workspace_source_row(
@@ -1795,7 +1817,13 @@ async def test_meta_prefers_fresh_core_owner_for_duplicate_provider_source(app):
     assert payload["writable_calendars"][0]["butler_name"] == "general"
 
 
-async def test_sync_all_queues_only_canonical_fresh_core_owner_for_duplicate_provider_source(app):
+async def test_sync_all_queues_only_canonical_fresh_core_owner_for_duplicate_provider_source(
+    app, monkeypatch
+):
+    monkeypatch.setattr(
+        "butlers.api.routers.calendar_workspace._calendar_core_enabled_butlers",
+        lambda: {"general", "relationship"},
+    )
     source_rows, _ = _duplicate_provider_source_rows()
     general_client = AsyncMock()
     general_client.call_tool = AsyncMock(

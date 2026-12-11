@@ -310,6 +310,8 @@ OP GET /api/oauth/{provider}/callback 76631af49c4f
 OP GET /api/oauth/{provider}/start 82205231aab0
 OP GET /api/owner-delivery/retractions 145836752671
 OP GET /api/permissions 09f11c49a328
+OP GET /api/plugins 43e10863c4c7
+OP GET /api/plugins/{name} 2712f425b71d
 OP GET /api/preferences bcf14d3c8bc0
 OP GET /api/projections 694326a0694d
 OP GET /api/projections/{projection_id}/glance 31798c257069
@@ -986,6 +988,8 @@ ROUTE APIRoute GET '/api/oauth/{provider}/callback' name=oauth_provider_callback
 ROUTE APIRoute GET '/api/oauth/{provider}/start' name=oauth_provider_start op=oauth_provider_start_api_oauth__provider__start_get tags=oauth schema=True
 ROUTE APIRoute GET '/api/owner-delivery/retractions' name=list_owner_delivery_retractions op=list_owner_delivery_retractions_api_owner_delivery_retractions_get tags=owner-delivery schema=True
 ROUTE APIRoute GET '/api/permissions' name=get_permissions_matrix op=get_permissions_matrix_api_permissions_get tags=permissions schema=True
+ROUTE APIRoute GET '/api/plugins' name=list_plugins op=list_plugins_api_plugins_get tags=plugins schema=True
+ROUTE APIRoute GET '/api/plugins/{name}' name=get_plugin op=get_plugin_api_plugins__name__get tags=plugins schema=True
 ROUTE APIRoute GET '/api/preferences' name=get_preferences op=get_preferences_api_preferences_get tags=preferences schema=True
 ROUTE APIRoute GET '/api/projections' name=list_projections op=list_projections_api_projections_get tags=projections schema=True
 ROUTE APIRoute GET '/api/projections/{projection_id}/glance' name=get_glance op=get_glance_api_projections__projection_id__glance_get tags=projections schema=True
@@ -1519,6 +1523,7 @@ SCHEMA ApiResponse_NotificationSummary_ f93c713fd366
 SCHEMA ApiResponse_OwnerPlaceResponse_ 42593605fbe9
 SCHEMA ApiResponse_PermissionSetResponse_ bbc0b29c8c20
 SCHEMA ApiResponse_PermissionsMatrix_ 8dca22714444
+SCHEMA ApiResponse_PluginDetail_ 99073b2560f3
 SCHEMA ApiResponse_PresenceOwnerEntitiesResponse_ 3bcdcedaa5ca
 SCHEMA ApiResponse_ProbeAllResponse_ c073da7d79c0
 SCHEMA ApiResponse_ProjectDetail_ 41bfd56c3e2e
@@ -1610,6 +1615,7 @@ SCHEMA ApiResponse_list_ModuleRuntimeStateResponse__ f4763ff27905
 SCHEMA ApiResponse_list_ModuleStatus__ ba909945afa8
 SCHEMA ApiResponse_list_OwnerDeliveryRetraction__ 496cd209181b
 SCHEMA ApiResponse_list_OwnerPlaceResponse__ 80bdba5974c2
+SCHEMA ApiResponse_list_PluginSummary__ bf27dbb31314
 SCHEMA ApiResponse_list_PreferenceEntry__ 5ce0ccbf131c
 SCHEMA ApiResponse_list_ProjectionHealthRow__ d0537591e0fc
 SCHEMA ApiResponse_list_ProjectionView__ 0b458a381843
@@ -2258,6 +2264,9 @@ SCHEMA PermissionCell bdeee98f86ba
 SCHEMA PermissionSetResponse b92a72477a09
 SCHEMA PermissionUpdate 71fccb1a741d
 SCHEMA PermissionsMatrix 69eab06b0634
+SCHEMA PluginDetail 9df3ee1974c5
+SCHEMA PluginScheduleSummary 476f5f1cf34b
+SCHEMA PluginSummary fe3a309a8651
 SCHEMA PolicyCreate dd3193ac1721
 SCHEMA PolicyUpdate f0b7cf576aaf
 SCHEMA PreTripActionModel ca7f0085208b

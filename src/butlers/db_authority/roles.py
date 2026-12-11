@@ -48,6 +48,15 @@ def _manifest_schema(manifest: Path) -> str:
         data = tomllib.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise RosterRoleError(f"unreadable butler manifest: {manifest}") from exc
+    if manifest.name == "plugin.toml":
+        plugin = data.get("plugin")
+        if not isinstance(plugin, dict) or not isinstance(plugin.get("name"), str):
+            raise RosterRoleError(f"plugin manifest has no [plugin] name: {manifest}")
+        schema = plugin.get("schema", plugin["name"])
+        if not isinstance(schema, str):
+            raise RosterRoleError(f"plugin manifest schema is not a string: {manifest}")
+        butler_role(schema)
+        return schema
     butler = data.get("butler")
     if not isinstance(butler, dict) or not isinstance(butler.get("name"), str):
         raise RosterRoleError(f"butler manifest has no [butler] name: {manifest}")
@@ -63,8 +72,22 @@ def _manifest_schema(manifest: Path) -> str:
     return schema
 
 
+def _manifest_declares_plugins(manifest: Path) -> bool:
+    if manifest.name != "butler.toml":
+        return False
+    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    butler = data.get("butler")
+    return isinstance(butler, dict) and bool(butler.get("plugins"))
+
+
 def butler_schemas(roster_dir: Path = ROSTER_DIR) -> tuple[str, ...]:
-    """Return every roster butler's schema, sorted, read from ``butler.toml`` files.
+    """Return every roster butler and domain plugin schema, sorted.
+
+    Reads both ``butler.toml`` and ``plugin.toml`` manifests. When a unified
+    Super-Butler ``butler.toml`` declares ``plugins`` and reuses a domain
+    plugin's schema as its primary schema, the shared schema is deduplicated;
+    duplicate schemas across two ``butler.toml`` or two ``plugin.toml``
+    manifests still fail loudly.
 
     Cached per resolved roster path for the life of the process; a roster edited
     mid-process is not re-read.
@@ -76,12 +99,27 @@ def butler_schemas(roster_dir: Path = ROSTER_DIR) -> tuple[str, ...]:
 def _butler_schemas(roster_dir: Path) -> tuple[str, ...]:
     if not roster_dir.is_dir():
         raise RosterRoleError(f"roster directory not found: {roster_dir}")
-    schemas = sorted(_manifest_schema(path) for path in roster_dir.glob("*/butler.toml"))
-    if not schemas:
+    butler_manifests = sorted(roster_dir.glob("*/butler.toml"))
+    plugin_manifests = sorted(roster_dir.glob("*/plugin.toml"))
+    if not butler_manifests and not plugin_manifests:
         raise RosterRoleError(f"roster has no butler manifests: {roster_dir}")
-    if len(set(schemas)) != len(schemas):
-        raise RosterRoleError(f"roster declares a schema twice: {schemas}")
-    return tuple(schemas)
+
+    butler_schema_list = [_manifest_schema(path) for path in butler_manifests]
+    if len(set(butler_schema_list)) != len(butler_schema_list):
+        raise RosterRoleError(f"roster declares a schema twice: {sorted(butler_schema_list)}")
+
+    plugin_schema_list = [_manifest_schema(path) for path in plugin_manifests]
+    if len(set(plugin_schema_list)) != len(plugin_schema_list):
+        raise RosterRoleError(f"roster declares a schema twice: {sorted(plugin_schema_list)}")
+
+    plugin_schema_set = set(plugin_schema_list)
+    for manifest, schema in zip(butler_manifests, butler_schema_list, strict=True):
+        if schema in plugin_schema_set and not _manifest_declares_plugins(manifest):
+            raise RosterRoleError(
+                f"roster declares a schema twice: {sorted(butler_schema_list + plugin_schema_list)}"
+            )
+
+    return tuple(sorted(set(butler_schema_list) | plugin_schema_set))
 
 
 def butler_roles(roster_dir: Path = ROSTER_DIR) -> tuple[str, ...]:
@@ -90,12 +128,12 @@ def butler_roles(roster_dir: Path = ROSTER_DIR) -> tuple[str, ...]:
 
 
 def module_roles(module: str, roster_dir: Path = ROSTER_DIR) -> tuple[str, ...]:
-    """Return the runtime role of every roster butler that enables ``[modules.<module>]``.
+    """Return the runtime role of every roster butler or plugin enabling ``[modules.<module>]``.
 
-    For a grant only the butlers hosting a module need (a cross-schema read behind a module's
-    tools), so the grant is the roster's own answer instead of a hand list or every butler.
-    Fails closed: a missing or empty roster, an unreadable manifest, or a module that no butler
-    enables raises :class:`RosterRoleError` rather than returning an empty grant list.
+    For a grant only the butlers/plugins hosting a module need (a cross-schema read behind a
+    module's tools), so the grant is the roster's own answer instead of a hand list or every
+    butler. Fails closed: a missing or empty roster, an unreadable manifest, or a module that
+    no manifest enables raises :class:`RosterRoleError` rather than returning an empty list.
     """
     butler_schemas(roster_dir)  # a missing or empty roster raises here, before any manifest scan
     roles = _module_roles(module, roster_dir.resolve())
@@ -106,13 +144,14 @@ def module_roles(module: str, roster_dir: Path = ROSTER_DIR) -> tuple[str, ...]:
 
 @cache
 def _module_roles(module: str, roster_dir: Path) -> tuple[str, ...]:
-    roles = []
-    for manifest in sorted(roster_dir.glob("*/butler.toml")):
+    roles: set[str] = set()
+    manifests = sorted(roster_dir.glob("*/butler.toml")) + sorted(roster_dir.glob("*/plugin.toml"))
+    for manifest in manifests:
         schema = _manifest_schema(manifest)  # an unreadable manifest raises
         data = tomllib.loads(manifest.read_text(encoding="utf-8"))
         modules = data.get("modules", {})
         if isinstance(modules, dict) and isinstance(modules.get(module), dict):
-            roles.append(butler_role(schema))
+            roles.add(butler_role(schema))
     return tuple(sorted(roles))
 
 

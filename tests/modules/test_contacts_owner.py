@@ -87,7 +87,7 @@ async def _registered(pool, groups=None):
     mcp = FastMCP("Contacts-owning-test")
     if groups is None:
         configuration = tomllib.loads(
-            (_THIS_FILE.parents[2] / "roster/relationship/butler.toml").read_text()
+            (_THIS_FILE.parents[2] / "roster/relationship/plugin.toml").read_text()
         )
         groups = configuration["modules"]["relationship"]["groups"]
     await module.register_tools(mcp, RelationshipModuleConfig(groups=groups), db, "relationship")

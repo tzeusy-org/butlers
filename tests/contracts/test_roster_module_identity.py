@@ -44,7 +44,7 @@ async def main():
  app.dependency_overrides[get_db]=lambda:SimpleNamespace(pool=lambda name:pool)
  with patch.object(registry,'register_butler',new=AsyncMock()) as register:
   async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test') as client:
-   response=await client.post('/api/switchboard/heartbeat',json={'butler_name':'general'})
+   response=await client.post('/api/switchboard/heartbeat',json={'butler_name':'jarvis'})
   assert response.status_code==200, response.status_code
   register.assert_awaited_once()
  with patch.object(registry,'seed_missing_roster_butlers',new=AsyncMock()) as seed:

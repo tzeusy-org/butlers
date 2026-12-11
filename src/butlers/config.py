@@ -472,6 +472,8 @@ class ButlerConfig:
     # These declarations are read by the dashboard OAuth router to resolve the
     # scope-set for each provider as the union of all butler declarations.
     oauth: dict[str, list[str]] = field(default_factory=dict)
+    # Optional list of domain plugins to load in-process (e.g. ["*"] for Super-Butler mode).
+    plugins: list[str] = field(default_factory=list)
 
 
 def resolve_env_vars(value: Any) -> Any:
@@ -814,6 +816,7 @@ class _ButlerSection(_StrictModel):
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
     runtime_seed: RuntimeSeedConfig = Field(default_factory=RuntimeSeedConfig)
     schedule: list[ScheduleSpec] = Field(default_factory=list)
+    plugins: list[str] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -939,9 +942,9 @@ def load_config(config_dir: Path) -> ButlerConfig:
         db_schema = name
 
     # Default: derive from the Switchboard butler's known port (41100)
-    # unless this butler IS the switchboard.
+    # unless this butler IS the switchboard or runs in unified Super-Butler mode.
     switchboard_url = section.switchboard.url
-    if switchboard_url is None and name != "switchboard":
+    if switchboard_url is None and name != "switchboard" and not section.plugins:
         switchboard_url = os.environ.get("SWITCHBOARD_MCP_URL", "http://localhost:41100/sse")
     if switchboard_url is not None:
         # Roster TOMLs explicitly describe the colocated canonical endpoint.
@@ -990,4 +993,5 @@ def load_config(config_dir: Path) -> ButlerConfig:
         buffer=parsed.buffer,
         scheduler=scheduler,
         oauth={provider: cfg.scopes for provider, cfg in parsed.oauth.items()},
+        plugins=list(section.plugins),
     )

@@ -1,39 +1,16 @@
-[butler]
+# DomainPlugin manifest for General & Collections (loaded in-process by Jarvis).
+[plugin]
 name = "general"
-port = 41101
+display_name = "General & Collections"
 description = "Flexible catch-all assistant for freeform data"
-
-[butler.runtime_seed]
-max_concurrent_sessions = 3
-liveness_ttl_seconds = 300
-route_contract_min = 1
-route_contract_max = 1
-
-[butler.db]
-name = "butlers"
 schema = "general"
+enabled = true
+keywords = ["collection", "list", "note", "project", "capture", "context", "tomorrow prep"]
 
-[butler.switchboard]
-url = "http://localhost:41100/mcp"
+[modules.general]
 
-[modules.calendar]
-provider = "google"
-groups = ["core", "butler_events"]
-
-[modules.calendar.conflicts]
-policy = "suggest"
-
-[modules.contacts]
-provider = "google"
-include_other_contacts = false
-
-# Relationship is the only butler that syncs contacts (it owns entities).
-[modules.contacts.sync]
-enabled = false
-
-[[butler.schedule]]
+[[plugin.schedule]]
 name = "eod-tomorrow-prep"
-# 23:00 owner-local: hour-pinned crons are evaluated in the owner timezone.
 cron = "0 23 * * *"
 prompt = """
 Tomorrow prep: review tomorrow's calendar and incorporate today's specialist highlights into a
@@ -92,42 +69,14 @@ Steps:
 6. Send the summary via notify(channel="telegram", intent="send", message=<final briefing text>).
 """
 
-[[butler.schedule]]
+[[plugin.schedule]]
 name = "collect_briefing_contributions"
 cron = "58 6 * * *"
 dispatch_mode = "job"
 job_name = "collect_briefing_contributions"
 
-# Situational context-bus producer (RFC 0009): deterministic, zero-LLM.
-# Publishes meeting/focused from the live calendar every 10 minutes so
-# spawned-session preambles and the notify gate see real context.
-[[butler.schedule]]
+[[plugin.schedule]]
 name = "context_producer_calendar"
 cron = "*/10 * * * *"
 dispatch_mode = "job"
 job_name = "context_producer_calendar"
-
-[modules.general]
-
-# Maintenance schedules (memory_decay_sweep, memory_consolidation,
-# memory_episode_cleanup, memory_purge_superseded, memory_consolidation_backfill)
-# are module defaults self-registered by MemoryModule.on_startup — no
-# [[butler.schedule]] block needed here. Add one only to override cadence.
-[modules.memory]
-groups = ["core", "preferences", "entity"]
-
-# Google Drive module (optional — requires 'drive' scope on connected Google account).
-# Enable by uncommenting and re-authorizing via /api/oauth/google/start?force_consent=true
-# [modules.google_drive]
-# account = ""              # Google account email (default: primary account)
-# max_read_size_bytes = 10485760  # 10 MB cap for drive_read_file
-# butler_folder_name = "butlers"  # root folder name at Drive root for butler outputs
-
-# RFC 0015: core always registers the error relay; no module opt-in is required.
-
-# Keep guest invitations on this same provider/account owner.
-# Capability adds no unrelated tool gates or standing rules.
-[modules.approvals]
-groups = ["actions"]
-enabled = false
-domain_producers = ["calendar"]

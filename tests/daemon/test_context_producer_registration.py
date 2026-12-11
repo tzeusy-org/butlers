@@ -33,9 +33,9 @@ _PRODUCERS = [
 
 
 def _schedules(butler: str) -> list[dict[str, Any]]:
-    with (_ROSTER / butler / "butler.toml").open("rb") as fh:
+    with (_ROSTER / butler / "plugin.toml").open("rb") as fh:
         config = tomllib.load(fh)
-    return config.get("butler", {}).get("schedule", [])
+    return config.get("plugin", {}).get("schedule", [])
 
 
 @pytest.mark.parametrize("butler,name,job_name,cron", _PRODUCERS)

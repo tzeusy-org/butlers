@@ -88,7 +88,7 @@ def test_path_word_matches_the_last_name_token(param: str, flagged: bool) -> Non
 
 async def test_no_registered_tool_accepts_a_local_filesystem_path() -> None:
     tools = await _module_tools()
-    for butler_name in ("general", "switchboard", "messenger", "chronicler"):
+    for butler_name in ("jarvis", "general", "switchboard", "messenger", "chronicler"):
         tools.extend(await _core_tools(butler_name))
 
     assert len(tools) > 100, "registration produced too few tools to be a real sweep"

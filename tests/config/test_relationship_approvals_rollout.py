@@ -15,9 +15,9 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_relationship_enables_approvals_for_owner_carveout() -> None:
-    """relationship_assert_fact owner carve-outs require pending_actions storage."""
-    path = REPO_ROOT / "roster" / "relationship" / "butler.toml"
+def test_jarvis_enables_approvals_for_owner_carveout_and_physical_consequence() -> None:
+    """Unified Super-Butler jarvis enables [modules.approvals] for all domain plugins."""
+    path = REPO_ROOT / "roster" / "jarvis" / "butler.toml"
     with path.open("rb") as fh:
         config = tomllib.load(fh)
 
@@ -25,19 +25,11 @@ def test_relationship_enables_approvals_for_owner_carveout() -> None:
     approvals = modules.get("approvals")
 
     assert isinstance(approvals, dict), (
-        "relationship must enable [modules.approvals] so owner carve-outs can "
-        "queue pending_actions instead of failing reconciler writes"
+        "jarvis must enable [modules.approvals] so relationship owner carve-outs and "
+        "home physical-consequence gates queue pending_actions"
     )
     validated = ApprovalsConfig.model_validate(approvals)
     assert "actions" in validated.groups
-
-
-def test_home_enables_approvals_for_physical_consequence_gate() -> None:
-    """RFC 0028 cannot park protected HA calls with the gate disabled."""
-    path = REPO_ROOT / "roster" / "home" / "butler.toml"
-    with path.open("rb") as fh:
-        config = tomllib.load(fh)
-
-    approval_config = parse_approval_config(config["modules"]["approvals"])
+    approval_config = parse_approval_config(approvals)
     assert approval_config is not None
     assert approval_config.enabled is True

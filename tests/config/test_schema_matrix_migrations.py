@@ -153,16 +153,30 @@ CHAIN_TABLES: dict[str, set[str]] = {
 
 
 def _load_one_db_roster_configs() -> list[ButlerConfig]:
+    from butlers.plugins.spec import load_plugin_config
+
     configs: list[ButlerConfig] = []
     for entry in sorted(Path(ROSTER_DIR).iterdir()):
         if not entry.is_dir():
             continue
-        if not (entry / "butler.toml").exists():
-            continue
-        cfg = load_config(entry)
-        if cfg.db_name == "butlers":
-            assert cfg.db_schema is not None, f"{cfg.name}: expected schema in one-db config"
-            configs.append(cfg)
+        if (entry / "butler.toml").exists():
+            cfg = load_config(entry)
+            if cfg.db_name == "butlers":
+                assert cfg.db_schema is not None, f"{cfg.name}: expected schema in one-db config"
+                configs.append(cfg)
+        elif (entry / "plugin.toml").exists():
+            plugin_cfg = load_plugin_config(entry)
+            if not plugin_cfg.enabled:
+                continue
+            configs.append(
+                ButlerConfig(
+                    name=plugin_cfg.name,
+                    port=41100,
+                    db_name="butlers",
+                    db_schema=plugin_cfg.schema or plugin_cfg.name,
+                    modules=dict(plugin_cfg.modules),
+                )
+            )
     assert configs, "Expected at least one one-db roster config"
     return configs
 
@@ -264,10 +278,14 @@ def test_one_db_schema_table_matrix_for_core_and_enabled_modules(postgres_contai
     # schema the fixture had not provisioned yet. Deterministic dependency phases
     # mirror the topology honestly without hand-creating any production
     # relation or weakening the multi-schema assertions below.
+    migrated_core_schemas: set[str] = set()
     for config in configs:
         schema = config.db_schema
         assert schema is not None
+        if schema in migrated_core_schemas:
+            continue
         asyncio.run(run_migrations(db_url, chain="core", schema=schema))
+        migrated_core_schemas.add(schema)
 
     # Module-owned tables are the next shared prerequisite layer. Lifestyle's
     # butler chain seeds the Memory module's predicate registry, so its real

@@ -99,48 +99,50 @@ def _make_mock_steam_client(
 
 @pytest.mark.unit
 class TestButlerTomlSteamConfig:
-    """AC1: butler.toml files for lifestyle and general declare [modules.steam]."""
+    """AC1: lifestyle plugin.toml declares [modules.steam] and general excludes it."""
 
     def test_lifestyle_butler_toml_has_steam_module(self) -> None:
-        """roster/lifestyle/butler.toml declares [modules.steam]."""
-        from butlers.config import load_config
+        """roster/lifestyle/plugin.toml declares [modules.steam]."""
+        from butlers.plugins import load_plugin_config
 
-        cfg = load_config(_LIFESTYLE_ROSTER_DIR)
+        cfg = load_plugin_config(_LIFESTYLE_ROSTER_DIR)
         assert "steam" in cfg.modules, (
-            "steam module is missing from [modules] section in roster/lifestyle/butler.toml"
+            "steam module is missing from [modules] section in roster/lifestyle/plugin.toml"
         )
 
     def test_general_butler_toml_excludes_steam_module(self) -> None:
-        """General keeps its ordinary modules without the specialist Steam module."""
-        from butlers.config import load_config
+        """General plugin excludes the specialist Steam module."""
+        from butlers.plugins import load_plugin_config
 
-        cfg = load_config(_GENERAL_ROSTER_DIR)
+        cfg = load_plugin_config(_GENERAL_ROSTER_DIR)
         assert "steam" not in cfg.modules
-        assert {"general", "calendar", "contacts", "memory", "approvals"} == set(cfg.modules)
+        assert {"general"} == set(cfg.modules)
 
     def test_lifestyle_steam_config_is_empty_dict(self) -> None:
-        """Steam module config in lifestyle butler.toml is an empty dict (no required fields)."""
-        from butlers.config import load_config
+        """Steam module config in lifestyle plugin.toml is an empty dict (no required fields)."""
+        from butlers.plugins import load_plugin_config
 
-        cfg = load_config(_LIFESTYLE_ROSTER_DIR)
+        cfg = load_plugin_config(_LIFESTYLE_ROSTER_DIR)
         steam_cfg = cfg.modules.get("steam", None)
         assert steam_cfg is not None
         assert isinstance(steam_cfg, dict)
 
     def test_lifestyle_is_the_only_roster_that_loads_steam(self) -> None:
-        """Real module discovery loads Steam for Lifestyle and no other roster profile."""
-        from butlers.config import load_config
+        """Real module discovery loads Steam for Lifestyle plugin and no other manifest."""
         from butlers.modules.registry import default_registry
+        from butlers.plugins import discover_plugins, load_plugin_config
 
         registry = default_registry()
-        steam_butlers = set()
-        for config_path in sorted((_REPO_ROOT / "roster").glob("*/butler.toml")):
-            cfg = load_config(config_path.parent)
-            if "steam" in cfg.modules:
-                steam_butlers.add(cfg.name)
-        assert steam_butlers == {"lifestyle"}
-        general_modules = registry.load_from_config(load_config(_GENERAL_ROSTER_DIR).modules)
-        lifestyle_modules = registry.load_from_config(load_config(_LIFESTYLE_ROSTER_DIR).modules)
+        steam_plugins = {
+            plugin.name
+            for plugin in discover_plugins(_REPO_ROOT / "roster")
+            if "steam" in plugin.config.modules
+        }
+        assert steam_plugins == {"lifestyle"}
+        general_modules = registry.load_from_config(load_plugin_config(_GENERAL_ROSTER_DIR).modules)
+        lifestyle_modules = registry.load_from_config(
+            load_plugin_config(_LIFESTYLE_ROSTER_DIR).modules
+        )
         assert "steam" not in {module.name for module in general_modules}
         assert "steam" in {module.name for module in lifestyle_modules}
 

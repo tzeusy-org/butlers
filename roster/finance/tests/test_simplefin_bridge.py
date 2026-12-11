@@ -955,8 +955,8 @@ def test_simplefin_schedule_is_daily_off_the_hour_and_registered() -> None:
 
     from butlers.scheduled_jobs import get_deterministic_schedule_job_registry
 
-    config_path = Path(__file__).parents[1] / "butler.toml"
-    schedules = tomllib.loads(config_path.read_text())["butler"]["schedule"]
+    config_path = Path(__file__).parents[1] / "plugin.toml"
+    schedules = tomllib.loads(config_path.read_text())["plugin"]["schedule"]
     schedule = next(item for item in schedules if item["name"] == "simplefin-sync")
 
     assert schedule == {

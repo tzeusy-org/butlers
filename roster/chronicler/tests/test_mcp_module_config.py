@@ -9,6 +9,7 @@ import pytest
 from butlers.config import load_config
 from butlers.daemon import ButlerDaemon
 from butlers.lifecycle import StartupState, _startup_modules
+from butlers.plugins import load_plugin_config
 
 pytestmark = pytest.mark.unit
 
@@ -18,22 +19,22 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 async def test_chronicler_mcp_module_is_selected_for_startup() -> None:
     """The day-close prompt depends on the ``chronicler_day_close_bundle`` MCP tool."""
-    config_dir = ROSTER_DIR
-    config = load_config(config_dir)
+    plugin_cfg = load_plugin_config(ROSTER_DIR)
+    assert plugin_cfg.modules.get("chronicler") == {}
 
-    assert config.modules.get("chronicler") == {}
-
-    daemon = ButlerDaemon(config_dir=config_dir)
-    daemon.config = config
+    jarvis_dir = PROJECT_ROOT / "roster" / "jarvis"
+    daemon = ButlerDaemon(config_dir=jarvis_dir)
+    daemon.config = load_config(jarvis_dir)
     await _startup_modules(daemon, StartupState())
-    selected_names = {module.name for module in daemon._modules}
-
-    assert "chronicler" in selected_names
+    assert daemon._plugin_registry is not None
+    chronicler_entry = daemon._plugin_registry.get("chronicler")
+    assert chronicler_entry is not None
+    assert "chronicler" in {module.name for module in chronicler_entry.modules}
 
 
 def test_day_close_prompt_keeps_prose_human_readable() -> None:
     """Scheduled day-close prompt should not ask for raw refs in user prose."""
-    config = load_config(ROSTER_DIR)
+    config = load_plugin_config(ROSTER_DIR)
     task = next(t for t in config.schedules if t.name == "chronicler_day_close")
     prompt = task.prompt or ""
     normalized_prompt = " ".join(prompt.lower().split())

@@ -45,7 +45,7 @@ def _write_butler(roster: Path, name: str, body: str) -> None:
 
 
 def test_roles_cover_every_roster_butler_directory() -> None:
-    names = sorted(p.parent.name for p in roles.ROSTER_DIR.glob("*/butler.toml"))
+    names = sorted(p.parent.name for p in roles.ROSTER_DIR.glob("*/plugin.toml"))
     assert names, "the real roster must not be empty"
     assert butler_roles() == tuple(f"butler_{name}_rw" for name in names)
     assert "butler_concierge_rw" in butler_roles()

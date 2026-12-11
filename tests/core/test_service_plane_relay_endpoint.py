@@ -131,7 +131,7 @@ class _Harness:
         (
             CONTACTS_RESOLVE_CHANNEL,
             {**_LOOKUP, "extra_field": "nope"},
-            "lifestyle",
+            "jarvis",
             _up_token(),
             "args_invalid",
         ),
@@ -449,8 +449,8 @@ _REPORT = {
 @pytest.mark.parametrize(
     ("name", "args", "daemon", "tool"),
     [
-        (CONTACTS_RESOLVE_CHANNEL, _LOOKUP, "health", "contacts_resolve_channel"),
-        (CONTACTS_REPORT_CHANNEL, _REPORT, "general", "contacts_report_channel"),
+        (CONTACTS_RESOLVE_CHANNEL, _LOOKUP, "jarvis", "contacts_resolve_channel"),
+        (CONTACTS_REPORT_CHANNEL, _REPORT, "jarvis", "contacts_report_channel"),
     ],
     ids=["resolve", "report"],
 )
@@ -469,7 +469,7 @@ async def test_a_report_without_primary_defaults_it_to_false(tmp_path: Path) -> 
     harness = _Harness()
     args = {key: value for key, value in _REPORT.items() if key != "primary"}
 
-    await harness.call(CONTACTS_REPORT_CHANNEL, args, tmp_path, daemon="home", token=_up_token())
+    await harness.call(CONTACTS_REPORT_CHANNEL, args, tmp_path, daemon="jarvis", token=_up_token())
 
     assert harness.calls == [
         ("relationship", "contacts_report_channel", {**args, "primary": False}, False)
@@ -482,11 +482,11 @@ async def test_a_report_without_primary_defaults_it_to_false(tmp_path: Path) -> 
         # finance has no Contacts module, so it is not on either allowlist.
         (CONTACTS_RESOLVE_CHANNEL, _LOOKUP, "finance", "caller_not_allowed"),
         (CONTACTS_REPORT_CHANNEL, _REPORT, "finance", "caller_not_allowed"),
-        (CONTACTS_RESOLVE_CHANNEL, {**_LOOKUP, "source_butler": "x"}, "health", "args_invalid"),
-        (CONTACTS_RESOLVE_CHANNEL, {**_LOOKUP, "request_id": "r1"}, "health", "args_invalid"),
-        (CONTACTS_REPORT_CHANNEL, {**_REPORT, "subject": "s1"}, "health", "args_invalid"),
-        (CONTACTS_REPORT_CHANNEL, {**_REPORT, "src": "owner"}, "health", "args_invalid"),
-        (CONTACTS_REPORT_CHANNEL, {**_REPORT, "verified": True}, "health", "args_invalid"),
+        (CONTACTS_RESOLVE_CHANNEL, {**_LOOKUP, "source_butler": "x"}, "jarvis", "args_invalid"),
+        (CONTACTS_RESOLVE_CHANNEL, {**_LOOKUP, "request_id": "r1"}, "jarvis", "args_invalid"),
+        (CONTACTS_REPORT_CHANNEL, {**_REPORT, "subject": "s1"}, "jarvis", "args_invalid"),
+        (CONTACTS_REPORT_CHANNEL, {**_REPORT, "src": "owner"}, "jarvis", "args_invalid"),
+        (CONTACTS_REPORT_CHANNEL, {**_REPORT, "verified": True}, "jarvis", "args_invalid"),
     ],
     ids=[
         "resolve-from-non-contacts-daemon",
@@ -511,7 +511,7 @@ async def test_contacts_relays_refuse_other_daemons_and_any_authority_in_the_bod
 
 
 def test_contacts_relays_admit_exactly_the_contacts_daemons_to_relationship_service_tools() -> None:
-    contacts = {"education", "general", "health", "home", "lifestyle", "relationship"}
+    contacts = {"jarvis"}
     assert roster_module_daemons("contacts") == frozenset(contacts)
     for name, tool in [
         (CONTACTS_RESOLVE_CHANNEL, "contacts_resolve_channel"),

@@ -73,6 +73,7 @@ class ButlerConnectionInfo:
     # Registration liveness TTL from ``[butler.runtime_seed]``; deployment
     # readiness derives its sustained window from the roster's longest one.
     liveness_ttl_seconds: int | None = None
+    plugins: tuple[str, ...] = ()
 
     @property
     def sse_url(self) -> str:
@@ -454,6 +455,7 @@ def discover_butlers_with_diagnostics(
                     modules=frozenset(config.modules.keys()),
                     type=config.type.value,
                     liveness_ttl_seconds=config.runtime_seed.liveness_ttl_seconds,
+                    plugins=tuple(config.plugins),
                 )
             )
         except ConfigError as exc:
@@ -679,6 +681,37 @@ async def init_db_manager(
                 cfg.db_schema or "default",
                 exc_info=True,
             )
+
+    # Also ensure schema-scoped DB pools exist for discovered domain plugins so
+    # domain API routers (/api/finance/*, /api/health/*, etc.) remain backed by
+    # their domain schemas when running in single Super-Butler mode.
+    if any(cfg.plugins for cfg in butler_configs):
+        from butlers.plugins import discover_plugins
+
+        existing_pool_names = {cfg.name for cfg, _ in resolved_butler_db_names}
+        for plugin in discover_plugins():
+            if not plugin.enabled or plugin.name in existing_pool_names:
+                continue
+            plugin_schema = plugin.schema or plugin.name
+            try:
+                plugin_db = Database.from_env(shared_db_name)
+                plugin_db.set_schema(plugin_schema)
+                await plugin_db.provision()
+                await mgr.add_butler(
+                    plugin.name,
+                    db_name=plugin_db.db_name,
+                    db_schema=plugin_schema,
+                    modules=frozenset(plugin.config.modules.keys()),
+                )
+                existing_pool_names.add(plugin.name)
+            except Exception:
+                logger.warning(
+                    "Failed to add DB pool for domain plugin %r (schema=%s)",
+                    plugin.name,
+                    plugin_schema,
+                    exc_info=True,
+                )
+
     # The API layer never calls Database.from_env() with a role parameter —
     # schema isolation is enforced at the butler-daemon layer, not here.
     # SET ROLE is therefore always disabled for API-managed pools; report that

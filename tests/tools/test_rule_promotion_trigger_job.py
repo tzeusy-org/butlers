@@ -22,11 +22,11 @@ def test_butler_toml_has_rule_promotion_trigger_schedule():
     import tomllib
     from pathlib import Path
 
-    toml_path = Path(__file__).resolve().parents[2] / "roster" / "switchboard" / "butler.toml"
+    toml_path = Path(__file__).resolve().parents[2] / "roster" / "switchboard" / "plugin.toml"
     with toml_path.open("rb") as fh:
         config = tomllib.load(fh)
 
-    schedules = config.get("butler", {}).get("schedule", [])
+    schedules = config.get("plugin", {}).get("schedule", [])
     entry = next((s for s in schedules if s["name"] == "rule-promotion-trigger"), None)
     assert entry is not None
     assert entry["dispatch_mode"] == "job"

@@ -212,9 +212,19 @@ class TestDatabaseAndDeps:
             call("general", ("episodes", "facts", "rules", "memory_links", "episode_tombstones")),
         ]
 
-    def test_discover_butlers_retains_configured_memory_schema_override(self):
-        """Dashboard discovery preserves Chronicler's private memory location."""
-        chronicler = next(config for config in discover_butlers() if config.name == "chronicler")
+    def test_discover_butlers_retains_configured_memory_schema_override(self, tmp_path):
+        """Dashboard discovery preserves a butler's private memory_schema override."""
+        bdir = tmp_path / "chronicler"
+        bdir.mkdir()
+        (bdir / "butler.toml").write_text(
+            '[butler]\nname = "chronicler"\nport = 41111\n'
+            '[butler.db]\nname = "butlers"\nschema = "chronicler"\n'
+            '[modules.memory]\nmemory_schema = "chronicler_mem"\n',
+            encoding="utf-8",
+        )
+        chronicler = next(
+            config for config in discover_butlers(tmp_path) if config.name == "chronicler"
+        )
 
         assert chronicler.db_schema == "chronicler"
         assert chronicler.memory_schema == "chronicler_mem"

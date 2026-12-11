@@ -2576,6 +2576,10 @@ def _build_deterministic_schedule_job_registry() -> dict[
             **_MEMORY_MAINTENANCE_JOB_HANDLERS,
             **_retention_pruner_job_handlers("switchboard"),
         },
+        "jarvis": {
+            **_MEMORY_MAINTENANCE_JOB_HANDLERS,
+            **_retention_pruner_job_handlers("jarvis"),
+        },
     }
     for butler_name, jobs in registry.items():
         jobs["paperwork_deadline_notify"] = _paperwork_deadline_notice_job(butler_name)

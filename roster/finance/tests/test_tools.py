@@ -45,7 +45,7 @@ async def _registered_subscription_write(pool, *, source_context=None, owner=Fal
     from fastmcp import Client, FastMCP
     from fastmcp.client.transports import StreamableHttpTransport
 
-    from butlers.config import load_config
+    from butlers.config import ButlerConfig
     from butlers.core import fact_authority
     from butlers.core import tool_call_capture as capture
     from butlers.daemon import ButlerDaemon
@@ -64,7 +64,13 @@ async def _registered_subscription_write(pool, *, source_context=None, owner=Fal
     daemon = ButlerDaemon(
         Path(__file__).parents[3] / "roster/finance", db=SimpleNamespace(pool=pool)
     )
-    daemon.config = load_config(daemon.config_dir)
+    daemon.config = ButlerConfig(
+        name="finance",
+        port=41105,
+        db_name="butlers",
+        db_schema="finance",
+        modules={"finance": {}},
+    )
     daemon.mcp = FastMCP("subscription-write-fixture")
     daemon._modules = [default_registry()._modules["finance"]()]
     daemon._module_configs = daemon._validate_module_configs()

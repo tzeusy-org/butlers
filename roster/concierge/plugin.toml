@@ -1,0 +1,7 @@
+[plugin]
+name = "concierge"
+description = "System-plane read domain: fleet status, spend, and session views for dashboard chat"
+schema = "concierge"
+enabled = true
+
+[modules.dashboard_read]

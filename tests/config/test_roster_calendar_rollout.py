@@ -33,13 +33,13 @@ def _resolve_includes(path: Path) -> str:
 
 
 def test_calendar_rollout_config_and_guidance() -> None:
-    """Calendar-enabled butlers: no hardcoded calendar_id; CLAUDE guidance is present."""
-    for butler_name in CALENDAR_ENABLED_BUTLERS:
-        modules = _load_butler_toml(butler_name).get("modules", {})
-        calendar = modules.get("calendar")
-        assert isinstance(calendar, dict), f"{butler_name} missing [modules.calendar]"
-        assert calendar.get("provider") == "google"
-        assert "calendar_id" not in calendar
+    """Unified Super-Butler jarvis configures Google calendar without hardcoded calendar_id."""
+    modules = _load_butler_toml("jarvis").get("modules", {})
+    calendar = modules.get("calendar")
+    assert isinstance(calendar, dict), "jarvis missing [modules.calendar]"
+    assert calendar.get("provider") == "google"
+    assert "calendar_id" not in calendar
 
-        guidance = _resolve_includes(REPO_ROOT / "roster" / butler_name / "CLAUDE.md").lower()
+    for domain in CALENDAR_ENABLED_BUTLERS:
+        guidance = _resolve_includes(REPO_ROOT / "roster" / domain / "CLAUDE.md").lower()
         assert "default conflict behavior is `suggest`" in guidance

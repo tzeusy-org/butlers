@@ -156,6 +156,27 @@ async def test_checked_in_inventory_equals_executable_provider_union() -> None:
     assert by_name["route"].llm_presentable is False
 
 
+def _load_butler_or_synthetic_config(butler_name: str):
+    """Load real butler.toml if present, else construct an equivalent synthetic ButlerConfig."""
+    from butlers.config import ButlerConfig, ButlerType
+
+    butler_dir = _REPO_ROOT / "roster" / butler_name
+    if (butler_dir / "butler.toml").exists():
+        return load_config(butler_dir)
+    btype = (
+        ButlerType.STAFFER
+        if butler_name in {"switchboard", "messenger", "concierge"}
+        else ButlerType.BUTLER
+    )
+    return ButlerConfig(
+        name=butler_name,
+        port=41100,
+        type=btype,
+        db_name="butlers",
+        db_schema=butler_name,
+    )
+
+
 async def _core_catalog(butler_name: str, groups: tuple[str, ...]):
     return (await _core_catalog_and_listing(butler_name, groups))[0]
 
@@ -165,7 +186,7 @@ async def _core_catalog_and_listing(butler_name: str, groups: tuple[str, ...]):
         _REPO_ROOT / "roster" / butler_name,
         db=SimpleNamespace(pool=AsyncMock()),
     )
-    daemon.config = load_config(_REPO_ROOT / "roster" / butler_name)
+    daemon.config = _load_butler_or_synthetic_config(butler_name)
     daemon.config.runtime_seed = daemon.config.runtime_seed.model_copy(
         update={"core_groups": groups}
     )
@@ -340,7 +361,7 @@ async def test_actual_module_catalog_respects_boolean_config_gates(
         _REPO_ROOT / "roster" / butler_name,
         db=SimpleNamespace(pool=AsyncMock(), schema=butler_name, db_name="butlers"),
     )
-    daemon.config = load_config(_REPO_ROOT / "roster" / butler_name)
+    daemon.config = _load_butler_or_synthetic_config(butler_name)
     daemon.mcp = FastMCP(f"catalog-{module_name}-{len(expected)}")
     daemon._modules = [module]
     daemon._module_configs = {module_name: module.config_schema(**config_kwargs)}
@@ -361,7 +382,7 @@ async def test_actual_module_catalog_respects_groups_and_registration_failures()
         _REPO_ROOT / "roster" / "education",
         db=SimpleNamespace(pool=AsyncMock(), schema="education", db_name="butlers"),
     )
-    daemon.config = load_config(_REPO_ROOT / "roster" / "education")
+    daemon.config = _load_butler_or_synthetic_config("education")
     daemon.mcp = FastMCP("catalog-education-analytics")
     daemon._modules = [education]
     daemon._module_configs = {"education": education.config_schema(groups=["analytics"])}

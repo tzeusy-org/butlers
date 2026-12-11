@@ -1250,7 +1250,7 @@ async def test_gated_tools_lists_configured_tools_even_when_they_have_no_rules(a
     app, _ = _rules_app_with_capture(
         app,
         rows=[active_rule],
-        butler_name="messenger",
+        butler_name="jarvis",
     )
 
     async with httpx.AsyncClient(
@@ -1261,15 +1261,15 @@ async def test_gated_tools_lists_configured_tools_even_when_they_have_no_rules(a
     assert response.status_code == 200, response.text
     tools = {(item["butler"], item["tool_name"]): item for item in response.json()["data"]}
 
-    # Messenger's real roster config is the authoritative gate inventory.
-    assert ("messenger", "telegram_send_message") in tools
-    assert ("messenger", "telegram_reply_to_message") in tools
-    assert tools[("messenger", "telegram_send_message")]["risk_tier"] == "medium"
-    assert tools[("messenger", "telegram_send_message")]["active_rules"][0]["id"] == str(
+    # Jarvis's real roster config is the authoritative gate inventory.
+    assert ("jarvis", "telegram_send_message") in tools
+    assert ("jarvis", "telegram_reply_to_message") in tools
+    assert tools[("jarvis", "telegram_send_message")]["risk_tier"] == "medium"
+    assert tools[("jarvis", "telegram_send_message")]["active_rules"][0]["id"] == str(
         active_rule["id"]
     )
     # A zero-rule tool is still visible as an always-ask boundary.
-    assert tools[("messenger", "telegram_reply_to_message")]["active_rules"] == []
+    assert tools[("jarvis", "telegram_reply_to_message")]["active_rules"] == []
 
 
 async def test_gated_tools_excludes_expired_and_exhausted_rules(app):
@@ -1284,7 +1284,7 @@ async def test_gated_tools_excludes_expired_and_exhausted_rules(app):
     app, _ = _rules_app_with_capture(
         app,
         rows=[expired, exhausted],
-        butler_name="messenger",
+        butler_name="jarvis",
     )
 
     async with httpx.AsyncClient(
@@ -1294,7 +1294,7 @@ async def test_gated_tools_excludes_expired_and_exhausted_rules(app):
 
     assert response.status_code == 200, response.text
     tools = {(item["butler"], item["tool_name"]): item for item in response.json()["data"]}
-    assert tools[("messenger", "telegram_send_message")]["active_rules"] == []
+    assert tools[("jarvis", "telegram_send_message")]["active_rules"] == []
 
 
 async def test_rule_suggestions_for_found_action_returns_redacted_scope(app):

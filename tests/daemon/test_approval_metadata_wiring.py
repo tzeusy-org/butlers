@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace as dc_replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -100,8 +101,16 @@ def _approval_wiring_daemon(
 ) -> ButlerDaemon:
     """Build the real daemon boundary used by startup-wiring tests."""
     db = MockDB()
-    daemon = ButlerDaemon(_REPO_ROOT / "roster" / roster_name, db=db)
-    daemon.config = load_config(_REPO_ROOT / "roster" / roster_name)
+    butler_dir = _REPO_ROOT / "roster" / roster_name
+    cfg_dir = (
+        butler_dir if (butler_dir / "butler.toml").exists() else _REPO_ROOT / "roster" / "jarvis"
+    )
+    daemon = ButlerDaemon(cfg_dir, db=db)
+    daemon.config = load_config(cfg_dir)
+    if roster_name != daemon.config.name:
+        daemon.config = dc_replace(daemon.config, name=roster_name)
+        if roster_name == "home":
+            daemon.config.modules["approvals"] = {"enabled": True, "gated_tools": {}}
     daemon.mcp = mcp if mcp is not None else RuntimeFastMCP(f"test-{roster_name}")
     daemon._modules = modules
     return daemon
@@ -110,19 +119,16 @@ def _approval_wiring_daemon(
 async def test_enabled_home_roster_injects_metadata_and_applies_gates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Home's enabled approvals runtime receives metadata and applies its gate setup."""
-    roster_name = "home"
-    config = load_config(_REPO_ROOT / "roster" / roster_name)
+    """Jarvis's enabled approvals runtime receives metadata and applies its gate setup."""
     approvals = _ApprovalsModuleProbe()
     apply_gates = AsyncMock(return_value={})
     monkeypatch.setattr("butlers.daemon.apply_approval_gates", apply_gates)
 
     daemon = _approval_wiring_daemon(
-        roster_name,
+        "home",
         [_MetadataModule(), approvals],
         mcp=RuntimeFastMCP("test-home"),
     )
-    daemon.config = config
 
     result = await daemon._apply_approval_gates()
 
@@ -220,17 +226,17 @@ async def test_enabled_gates_receive_the_deterministic_approval_push_runtime(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The daemon, not an LLM tool, owns park → Switchboard push wiring."""
-    config = load_config(_REPO_ROOT / "roster" / "messenger")
+    config = load_config(_REPO_ROOT / "roster" / "jarvis")
     approvals = _ApprovalsModuleProbe()
     apply_gates = AsyncMock(return_value={})
     push_runtime = object()
     monkeypatch.setattr("butlers.daemon.apply_approval_gates", apply_gates)
 
     warn_if_secret_missing = AsyncMock()
-    mcp = RuntimeFastMCP("test-messenger")
+    mcp = RuntimeFastMCP("test-jarvis")
     _register_stub_tools(mcp, list(config.modules["approvals"]["gated_tools"]))
     daemon = _approval_wiring_daemon(
-        "messenger",
+        "jarvis",
         [_MetadataModule(), approvals],
         mcp=mcp,
     )
@@ -326,17 +332,17 @@ async def test_relationship_registration_dispatches_legacy_merge_via_memory_call
     until the successful execution transition persists its result and audit
     event.
     """
-    config = load_config(_REPO_ROOT / "roster" / "relationship")
-    # This focused registry contains Memory and Approvals, not Calendar. Keep
-    # its original curation-only gate scope; the actual Calendar installation
-    # and missing-gate refusal are exercised at the real response startup seam.
-    config.modules["approvals"]["gated_tools"].pop("calendar_respond")
+    config = dc_replace(load_config(_REPO_ROOT / "roster" / "jarvis"), name="relationship")
+    # This focused registry contains Memory and Approvals only; scope gated_tools accordingly.
+    config.modules["approvals"]["gated_tools"] = {
+        "memory_reclassify": config.modules["approvals"]["gated_tools"]["memory_reclassify"],
+    }
     db = MockDB()
     db.schema = "relationship"
     memory = MemoryModule()
     approvals = ApprovalsModule()
 
-    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "relationship", db=db)
+    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "jarvis", db=db)
     daemon.config = config
     daemon.mcp = RuntimeFastMCP("relationship")
     daemon._modules = [memory, approvals]
@@ -392,13 +398,15 @@ async def test_owning_daemon_executes_approved_notify_over_its_proof_hop_once() 
     from butlers.core.approved_delivery import approved_notify_request
     from butlers.modules.approvals.execution_context import approval_tool_args_digest
 
-    config = load_config(_REPO_ROOT / "roster" / "relationship")
-    config.modules["approvals"]["gated_tools"].pop("calendar_respond")
+    config = dc_replace(load_config(_REPO_ROOT / "roster" / "jarvis"), name="relationship")
+    config.modules["approvals"]["gated_tools"] = {
+        "memory_reclassify": config.modules["approvals"]["gated_tools"]["memory_reclassify"],
+    }
     db = MockDB()
     db.schema = "relationship"
     memory = MemoryModule()
     approvals = ApprovalsModule()
-    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "relationship", db=db)
+    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "jarvis", db=db)
     daemon.config = config
     daemon.mcp = RuntimeFastMCP("relationship")
     daemon._modules = [memory, approvals]
@@ -436,16 +444,16 @@ async def test_owning_daemon_executes_approved_notify_over_its_proof_hop_once() 
 async def test_messenger_registered_email_reply_replays_approved_parked_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A canonical parked reply executes once through Messenger's native handler."""
-    config = load_config(_REPO_ROOT / "roster" / "messenger")
+    """A canonical parked reply executes once through Jarvis's native email handler."""
+    config = load_config(_REPO_ROOT / "roster" / "jarvis")
     db = MockDB()
     db.schema = "messenger"
     email = EmailModule()
     approvals = ApprovalsModule()
 
-    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "messenger", db=db)
+    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "jarvis", db=db)
     daemon.config = config
-    daemon.mcp = RuntimeFastMCP("messenger")
+    daemon.mcp = RuntimeFastMCP("jarvis")
     daemon._modules = [email, approvals]
     daemon._module_configs = {
         "email": EmailConfig(**config.modules["email"]),
@@ -515,15 +523,15 @@ async def test_messenger_whatsapp_replay_respects_runtime_send_policy(
     expected_status: str,
     expected_execution_event: str,
 ) -> None:
-    config = load_config(_REPO_ROOT / "roster" / "messenger")
+    config = load_config(_REPO_ROOT / "roster" / "jarvis")
     db = MockDB()
     db.schema = "messenger"
     whatsapp = WhatsAppModule()
     approvals = ApprovalsModule()
 
-    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "messenger", db=db)
+    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "jarvis", db=db)
     daemon.config = config
-    daemon.mcp = RuntimeFastMCP("messenger")
+    daemon.mcp = RuntimeFastMCP("jarvis")
     daemon._modules = [whatsapp, approvals]
     daemon._module_configs = {
         "whatsapp": WhatsAppConfig(send_tools=True, send_enabled=send_enabled),

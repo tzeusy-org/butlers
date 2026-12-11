@@ -293,6 +293,9 @@ class ButlerDaemon:
         self._gated_tool_originals: dict[str, Any] = {}
         # Maps registered tool name → module name for gating and introspection.
         self._tool_module_map: dict[str, str] = {}
+        self._plugin_registry: Any = None
+        self._plugin_db_manager: Any = None
+        self._direct_ingress: Any = None
         self._resolved_tool_metadata: dict[str, ToolMeta] = {}
         self._tool_catalog: ToolCatalog | None = None
         self._finance_warning_control_owner = None
@@ -1306,13 +1309,29 @@ class ButlerDaemon:
 
         Thin wrapper — implementation lives in :func:`butlers.background.dispatch_scheduled_task`.
         """
+        target_butler = self.config.name
+        target_pool = self.db.pool if self.db is not None else None
+        effective_job_name = job_name
+
+        # Route namespaced domain plugin jobs (e.g. ``finance:insight_scan``)
+        # to the owning plugin's job handler and schema-scoped DB pool.
+        if job_name and self._plugin_registry is not None:
+            route = self._plugin_registry.resolve_job_route(job_name)
+            if route is not None:
+                plugin_name, raw_job_name = route
+                entry = self._plugin_registry.get(plugin_name)
+                target_butler = plugin_name
+                effective_job_name = raw_job_name
+                if entry is not None and self._plugin_db_manager is not None:
+                    target_pool = self._plugin_db_manager.pool_for(entry.plugin.schema)
+
         return await _background.dispatch_scheduled_task(
-            butler_name=self.config.name,
-            pool=self.db.pool if self.db is not None else None,
+            butler_name=target_butler,
+            pool=target_pool,
             spawner=self.spawner,
             trigger_source=trigger_source,
             prompt=prompt,
-            job_name=job_name,
+            job_name=effective_job_name,
             job_args=job_args,
             complexity=complexity,
             max_token_budget=max_token_budget,
@@ -1656,14 +1675,16 @@ class ButlerDaemon:
 
             return register
 
+        raw_plugins = getattr(self.config, "plugins", ())
+        has_plugins = isinstance(raw_plugins, (list, tuple, set, frozenset)) and bool(raw_plugins)
         ctx = ToolContext(
             daemon=self,
             pool=self.db.pool,
             spawner=self.spawner,
             butler_name=butler_name,
             butler_type=butler_type,
-            is_switchboard=butler_name == "switchboard",
-            is_messenger=butler_name == "messenger",
+            is_switchboard=butler_name == "switchboard" or has_plugins,
+            is_messenger=butler_name == "messenger" or has_plugins,
             route_metrics=_route_metrics,
         )
         register_all_core_tools(ctx, mcp, _core_tool)
@@ -1691,6 +1712,10 @@ class ButlerDaemon:
                     sensitivities.update(declared)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Module '%s' tool_metadata() failed: %s", mod.name, exc)
+
+        plugin_registry = getattr(self, "_plugin_registry", None)
+        if plugin_registry is not None:
+            sensitivities.update(plugin_registry.collect_tool_metadata())
 
         # Keep declarations for approval validation even when a focused test or
         # gated configuration omits the handler. The catalog consumes only
@@ -1920,12 +1945,16 @@ class ButlerDaemon:
             if mod_status is not None and mod_status.status != "active":
                 continue
 
+            raw_plugins = getattr(self.config, "plugins", ())
+            has_plugins = isinstance(raw_plugins, (list, tuple, set, frozenset)) and bool(
+                raw_plugins
+            )
             wrapped_mcp = _SpanWrappingMCP(
                 self.mcp,
                 self.config.name,
                 module_name=mod.name,
                 module_runtime_states=self._module_runtime_states,
-                is_messenger=self.config.name == "messenger",
+                is_messenger=self.config.name == "messenger" or has_plugins,
             )
             try:
                 validated_config = self._module_configs.get(mod.name)

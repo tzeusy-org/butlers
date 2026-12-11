@@ -77,6 +77,9 @@ async def _sync_toml_schedules(daemon: Any, pool: Any, credential_store: Any) ->
         for s in daemon.config.schedules
         if not (_is_staffer and s.job_name == "daily_briefing_contribution")
     ]
+    plugin_registry = vars(daemon).get("_plugin_registry")
+    if plugin_registry is not None:
+        schedules.extend(plugin_registry.collect_schedules())
     # Interpret hour-pinned crons in the owner's configured timezone (failing
     # open to UTC) so e.g. a daily "5 1 * * *" fires at 01:05 local, not 01:05
     # UTC. Resolved from the shared general settings via the credential store.
@@ -163,6 +166,18 @@ async def _startup_modules(daemon: Any, state: StartupState) -> None:
     # 3. Construct only declared modules and reject unknown names, missing
     # declared dependencies and cycles before provisioning or module effects.
     daemon._modules = daemon._registry.load_from_config(daemon.config.modules)
+    if daemon.config.plugins:
+        from butlers.plugins import PluginRegistry
+
+        plugin_reg = PluginRegistry(
+            roster_dir=daemon.config_dir.parent,
+            module_registry=daemon._registry,
+        )
+        plugin_reg.load_plugins(
+            daemon.config.plugins,
+            already_loaded_modules={m.name for m in daemon._modules},
+        )
+        daemon._plugin_registry = plugin_reg
 
 
 async def _startup_module_config(daemon: Any, state: StartupState) -> None:
@@ -451,10 +466,31 @@ def _prime_domain_event_delivery_series(daemon: Any) -> None:
             schedules_reconciliation_sweep,
         )
 
+        all_schedules = list(daemon.config.schedules)
+        plugin_names: list[str] = []
+        declared_plugins = getattr(daemon.config, "plugins", ()) or ()
+        if declared_plugins:
+            from butlers.plugins.spec import discover_plugins
+
+            allow_all = "*" in declared_plugins
+            allowed = set(declared_plugins)
+            for plugin in discover_plugins():
+                if not plugin.enabled:
+                    continue
+                if allow_all or plugin.name in allowed:
+                    plugin_names.append(plugin.name)
+                    all_schedules.extend(plugin.config.schedules)
+
+        runs_sweep = schedules_reconciliation_sweep(all_schedules)
         prime_failed_permanent_delivery_series(
             daemon.config.name,
-            runs_reconciliation_sweep=schedules_reconciliation_sweep(daemon.config.schedules),
+            runs_reconciliation_sweep=runs_sweep,
         )
+        for plugin_name in plugin_names:
+            prime_failed_permanent_delivery_series(
+                plugin_name,
+                runs_reconciliation_sweep=False,
+            )
     except Exception:
         logger.warning(
             "prime_failed_permanent_delivery_series failed for butler=%s "
@@ -537,6 +573,19 @@ async def _startup_module_startup(daemon: Any, state: StartupState) -> None:
             logger.warning("Module '%s' disabled: on_startup failed: %s", mod.name, error_msg)
             daemon._cascade_module_failures()
 
+    # 11b. Start loaded domain plugins with schema-scoped database handles
+    plugin_reg = vars(daemon).get("_plugin_registry")
+    if plugin_reg is not None:
+        from butlers.plugins import PluginDatabaseManager
+
+        plugin_db_mgr = PluginDatabaseManager(daemon.db)
+        daemon._plugin_db_manager = plugin_db_mgr
+        await plugin_reg.startup_all(
+            plugin_db_mgr,
+            credential_store=state.credential_store,
+            blob_store=daemon.blob_store,
+        )
+
 
 async def _startup_spawner(daemon: Any, state: StartupState) -> None:
     """Create the runtime and spawner, wire audit and connect Switchboard."""
@@ -587,6 +636,13 @@ async def _startup_spawner(daemon: Any, state: StartupState) -> None:
     # 12b. Wire message classification pipeline for switchboard modules
     daemon._wire_pipelines(state.pool)
 
+    # 12b-ii. Wire single-hop direct ingress when domain plugins are loaded
+    plugin_reg = vars(daemon).get("_plugin_registry")
+    if plugin_reg is not None:
+        from butlers.plugins import DirectIngressDispatcher
+
+        daemon._direct_ingress = DirectIngressDispatcher(plugin_reg, daemon.spawner.trigger)
+
     # 12c. Open MCP client connection to Switchboard (non-switchboard butlers)
     await daemon._connect_switchboard()
 
@@ -605,6 +661,24 @@ async def _startup_module_tools(daemon: Any, state: StartupState) -> None:
     """Register module tools, gates and runtime state before serving requests."""
     # 14. Register module MCP tools (non-fatal per-module)
     await daemon._register_module_tools()
+
+    # 14a. Register domain plugin tools and progressive discovery tools
+    plugin_reg = vars(daemon).get("_plugin_registry")
+    plugin_db_mgr = vars(daemon).get("_plugin_db_manager")
+    if plugin_reg is not None and plugin_db_mgr is not None:
+        from butlers.plugins import register_plugin_discovery_tools
+
+        registered_by_plugin = await plugin_reg.register_all_tools(
+            daemon.mcp, plugin_db_mgr, daemon.config.name
+        )
+        for tools in registered_by_plugin.values():
+            for tool_info in tools:
+                daemon._tool_module_map[tool_info.name] = tool_info.module
+                daemon._registered_tool_names.add(tool_info.name)
+        register_plugin_discovery_tools(daemon.mcp, plugin_reg)
+        for discovery_tool in ("plugin_list", "plugin_describe", "plugin_tools_search"):
+            daemon._tool_module_map[discovery_tool] = "core"
+            daemon._registered_tool_names.add(discovery_tool)
 
     # 14b. Apply approval gates to configured gated tools
     daemon._gated_tool_originals = await daemon._apply_approval_gates()
@@ -1185,6 +1259,18 @@ async def _shutdown_chronicler_dependents(daemon: Any, deadline: float | None = 
             await _within_share(daemon, deadline, mod.on_shutdown(), f"module {mod.name}")
         except Exception:
             logger.exception("Error during shutdown of module: %s", mod.name)
+
+    # 6a. Shut down loaded domain plugins and their schema-scoped DB pools
+    plugin_reg = vars(daemon).get("_plugin_registry")
+    plugin_db_mgr = vars(daemon).get("_plugin_db_manager")
+    if plugin_reg is not None:
+        try:
+            await _within_share(
+                daemon, deadline, plugin_reg.shutdown_all(plugin_db_mgr), "domain plugins"
+            )
+        except Exception:
+            logger.exception("Error during shutdown of domain plugins")
+        daemon._plugin_db_manager = None
 
     # 6b. Close S3 blob store
     if daemon.blob_store is not None:

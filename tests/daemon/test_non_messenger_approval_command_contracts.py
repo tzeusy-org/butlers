@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import inspect
 import uuid
+from dataclasses import replace as dc_replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -162,14 +163,19 @@ def _human_actor() -> dict[str, Any]:
 async def _switchboard_approval_daemon() -> tuple[
     ButlerDaemon, ApprovalsModule, _SwitchboardApprovalDB, _ConnectorRegistryPool
 ]:
-    config = load_config(_REPO_ROOT / "roster" / "switchboard")
+    config = dc_replace(load_config(_REPO_ROOT / "roster" / "jarvis"), name="switchboard")
+    config.modules["approvals"]["gated_tools"] = {
+        k: v
+        for k, v in config.modules["approvals"]["gated_tools"].items()
+        if k in {"connector_disconnect", "identity_ignore_unknown_sender"}
+    }
     approvals = ApprovalsModule()
     switchboard = SwitchboardModule()
     lifecycle_pool = _ConnectorRegistryPool()
     approval_db = _SwitchboardApprovalDB(lifecycle_pool)
     approval_db.schema = "switchboard"
 
-    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "switchboard", db=approval_db)
+    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "jarvis", db=approval_db)
     daemon.config = config
     daemon.mcp = FastMCP("switchboard")
     daemon._modules = [switchboard, approvals]
@@ -186,16 +192,17 @@ async def _switchboard_approval_daemon() -> tuple[
 async def _relationship_approval_daemon(
     fact_id: uuid.UUID,
 ) -> tuple[ButlerDaemon, ApprovalsModule, _RelationshipMemoryDB]:
-    config = load_config(_REPO_ROOT / "roster" / "relationship")
-    # This fixture registers only Memory and Approvals, not Calendar. Keep
-    # every registered memory gate while scoping the unregistered module out.
-    config.modules["approvals"]["gated_tools"].pop("calendar_respond", None)
+    config = dc_replace(load_config(_REPO_ROOT / "roster" / "jarvis"), name="relationship")
+    # This fixture registers only Memory and Approvals; scope gated_tools accordingly.
+    config.modules["approvals"]["gated_tools"] = {
+        "memory_reclassify": config.modules["approvals"]["gated_tools"]["memory_reclassify"],
+    }
     approvals = ApprovalsModule()
     memory = MemoryModule()
     approval_db = _RelationshipMemoryDB(fact_id)
     approval_db.schema = "relationship"
 
-    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "relationship", db=approval_db)
+    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "jarvis", db=approval_db)
     daemon.config = config
     daemon.mcp = FastMCP("relationship")
     daemon._modules = [memory, approvals]
@@ -414,8 +421,8 @@ async def test_owner_command_registry_rejects_non_keyword_handler() -> None:
 
 def _switchboard_validation_daemon(mcp: Any) -> ButlerDaemon:
     """Build the real daemon gate-wiring path around a candidate MCP registry."""
-    config = load_config(_REPO_ROOT / "roster" / "switchboard")
-    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "switchboard", db=MockDB())
+    config = dc_replace(load_config(_REPO_ROOT / "roster" / "jarvis"), name="switchboard")
+    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "jarvis", db=MockDB())
     daemon.config = config
     daemon.mcp = mcp
     daemon._modules = [ApprovalsModule()]
@@ -447,8 +454,11 @@ async def test_daemon_startup_rejects_variadic_declared_handler() -> None:
 
 async def _calendar_hosting_daemon(butler: str) -> ButlerDaemon:
     """A real calendar-hosting daemon: registered Calendar tools, then gate wiring."""
-    config = load_config(_REPO_ROOT / "roster" / butler)
-    daemon = ButlerDaemon(_REPO_ROOT / "roster" / butler, db=MockDB())
+    config = load_config(_REPO_ROOT / "roster" / "jarvis")
+    config.modules["approvals"]["gated_tools"] = {
+        "calendar_respond": config.modules["approvals"]["gated_tools"]["calendar_respond"],
+    }
+    daemon = ButlerDaemon(_REPO_ROOT / "roster" / "jarvis", db=MockDB())
     daemon.config = config
     daemon.mcp = FastMCP(butler)
     daemon._modules = [CalendarModule(), ApprovalsModule()]
@@ -460,7 +470,7 @@ async def _calendar_hosting_daemon(butler: str) -> ButlerDaemon:
     return daemon
 
 
-@pytest.mark.parametrize("butler", ["general", "travel"])
+@pytest.mark.parametrize("butler", ["jarvis"])
 async def test_replan_undo_command_validates_on_every_calendar_hosting_butler(butler) -> None:
     """The undo card's command is the registered Calendar tool, exact keywords and order."""
     daemon = await _calendar_hosting_daemon(butler)

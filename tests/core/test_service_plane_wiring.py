@@ -61,7 +61,7 @@ async def _post(
 async def test_the_roster_contacts_daemons_reach_relationship_through_route(monkeypatch) -> None:
     # The allowlist comes from the roster's [modules.contacts] declarations.
     response, routed = await _post(
-        monkeypatch, enabled=True, name=CONTACTS_RESOLVE_CHANNEL, args=_LOOKUP, daemon="lifestyle"
+        monkeypatch, enabled=True, name=CONTACTS_RESOLVE_CHANNEL, args=_LOOKUP, daemon="jarvis"
     )
     assert response.status_code == 200
     assert routed == [
@@ -84,8 +84,8 @@ async def test_the_roster_contacts_daemons_reach_relationship_through_route(monk
 
 async def test_a_catalog_fetch_reads_the_owner_from_switchboards_catalog_row(monkeypatch) -> None:
     source_id = "22222222-2222-2222-2222-222222222222"
-    pointer = {"source_schema": "health", "source_table": "facts", "source_id": source_id}
-    pool = fake_pool(fetchrow={"source_butler": "health", "memory_type": "fact"})
+    pointer = {"source_schema": "switchboard", "source_table": "facts", "source_id": source_id}
+    pool = fake_pool(fetchrow={"source_butler": "jarvis", "memory_type": "fact"})
 
     response, routed = await _post(
         monkeypatch,
@@ -98,12 +98,12 @@ async def test_a_catalog_fetch_reads_the_owner_from_switchboards_catalog_row(mon
 
     assert response.status_code == 200
     assert [(r["butler"], r["tool"], r["args"]) for r in routed] == [
-        ("health", "memory_get_service", {"memory_type": "fact", "memory_id": source_id})
+        ("jarvis", "memory_get_service", {"memory_type": "fact", "memory_id": source_id})
     ]
     # One live, visible catalog row, read by Switchboard with the request's pointer.
     sql, *params = pool.fetchrow.await_args.args
     assert "public.memory_catalog" in sql and "invalid_at IS NULL" in sql
-    assert params == ["health", "facts", uuid.UUID(source_id)]
+    assert params == ["switchboard", "facts", uuid.UUID(source_id)]
 
     # A roster butler without the memory module is never a catalog target.
     pool = fake_pool(fetchrow={"source_butler": "messenger", "memory_type": "fact"})

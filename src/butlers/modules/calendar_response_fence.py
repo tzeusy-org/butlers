@@ -20,10 +20,11 @@ from typing import Any
 from butlers.db import Database
 
 # Historical owners remain members even when response execution is disabled.
-# Adding a new enabled owner requires extending this inventory on every peer.
-RESPONSE_FENCE_OWNERS = ("messenger", "relationship")
+# Unified Super-Butler ``jarvis`` owns calendar responses alone (no peers).
+_LEGACY_FENCE_OWNERS = ("messenger", "relationship")
+RESPONSE_FENCE_OWNERS = ("jarvis", *_LEGACY_FENCE_OWNERS)
 _PROTOCOL = "calendar-response-fence.v1"
-_INVENTORY = hashlib.sha256(json.dumps(RESPONSE_FENCE_OWNERS).encode()).hexdigest()
+_INVENTORY = hashlib.sha256(json.dumps(_LEGACY_FENCE_OWNERS).encode()).hexdigest()
 _COORDINATION_TIMEOUT = 10.0
 _HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _LOCK_SQL = """
@@ -115,7 +116,7 @@ class CalendarResponseFence:
                     raise ResponseFenceUnavailable("response_fence_unavailable")
                 if enabled and name not in RESPONSE_FENCE_OWNERS:
                     raise ResponseFenceUnavailable("response_fence_unavailable")
-        if present != set(RESPONSE_FENCE_OWNERS):
+        if present not in ({"jarvis"}, set(_LEGACY_FENCE_OWNERS), set(RESPONSE_FENCE_OWNERS)):
             raise ResponseFenceUnavailable("response_fence_unavailable")
 
     async def _get_pool(self) -> Any:
@@ -181,10 +182,12 @@ class CalendarResponseFence:
             raise ResponseFenceUnavailable("response_fence_unavailable") from None
 
     async def check_peers(self, request: dict[str, Any]) -> None:
+        if self.module._butler_name == "jarvis":
+            return
         client = self._current_client()
         if client is None:
             raise ResponseFenceUnavailable("response_fence_unavailable")
-        for owner in RESPONSE_FENCE_OWNERS:
+        for owner in _LEGACY_FENCE_OWNERS:
             if owner == self.module._butler_name:
                 continue
             response = await client.call_tool(

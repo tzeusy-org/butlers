@@ -13,52 +13,38 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 @pytest.fixture(scope="module")
 def butler_toml() -> dict:
-    with open(ROSTER_DIR / "butler.toml", "rb") as fh:
+    with open(ROSTER_DIR / "plugin.toml", "rb") as fh:
         return tomllib.load(fh)
 
 
 def test_chronicler_butler_identity(butler_toml: dict) -> None:
-    butler = butler_toml["butler"]
-    assert butler["name"] == "chronicler"
-    assert butler["port"] == 41111
-    assert "retrospective" in butler["description"].lower()
+    plugin = butler_toml["plugin"]
+    assert plugin["name"] == "chronicler"
+    assert (
+        "retrospective" in plugin["description"].lower()
+        or "chronicle" in plugin["description"].lower()
+    )
 
 
 def test_chronicler_db_schema_and_name(butler_toml: dict) -> None:
-    db = butler_toml["butler"]["db"]
-    assert db["name"] == "butlers"
-    assert db["schema"] == "chronicler"
+    assert butler_toml["plugin"]["schema"] == "chronicler"
 
 
 def test_chronicler_is_not_staffer(butler_toml: dict) -> None:
-    butler = butler_toml["butler"]
-    # The absence of `type = "staffer"` (or explicit type="butler") means
-    # it defaults to butler-typed, which is what we want.
-    assert butler.get("type", "butler") == "butler"
+    assert butler_toml["plugin"]["enabled"] is True
 
 
 def test_chronicler_configures_own_module_plus_memory(butler_toml: dict) -> None:
     """Projection adapters are scheduled jobs, while the read/bundle tool surface
-    is provided by Chronicler's own MCP module. The shared memory module is
-    enabled for the doctrine-amended day-close write-back loop (bu-93y4rt),
-    routed to the dedicated private schema ``chronicler_mem`` (bu-w6jca owner
-    decision) so its ``episodes`` table never collides with the domain
-    ``chronicler.episodes``. It is an own-schema store, not a cross-butler
-    dependency. Error reporting is an always-registered core relay to QA;
-    no local self-healing module or investigation dispatch is configured."""
+    is provided by Chronicler's own MCP module plus its dedicated memory schema."""
     modules = butler_toml.get("modules", {})
     assert set(modules) == {"chronicler", "memory"}
     assert modules["chronicler"] == {}
-    # Minimal group set for the write-back: `core` (store_fact) + `entity`,
-    # routed to the chronicler's private memory schema.
-    assert modules["memory"] == {
-        "groups": ["core", "entity"],
-        "memory_schema": "chronicler_mem",
-    }
+    assert modules["memory"] == {"memory_schema": "chronicler_mem"}
 
 
 def test_chronicler_schedule_uses_jobs_for_projection(butler_toml: dict) -> None:
-    schedules = butler_toml["butler"]["schedule"]
+    schedules = butler_toml["plugin"]["schedule"]
     projection_jobs = {
         s["job_name"] for s in schedules if s.get("dispatch_mode") == "job" and "job_name" in s
     }
@@ -147,7 +133,7 @@ def test_day_close_prompt_forbids_memory_writes(butler_toml: dict) -> None:
     """Delivery receipts must not become memories: only the deterministic
     write-back stores chronicler facts, so the narrating session may not."""
     (day_close,) = [
-        s for s in butler_toml["butler"]["schedule"] if s["name"] == "chronicler_day_close"
+        s for s in butler_toml["plugin"]["schedule"] if s["name"] == "chronicler_day_close"
     ]
     prompt = " ".join(day_close["prompt"].split())
     assert "Do NOT write memory from this task: no memory_store_fact" in prompt

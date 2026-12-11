@@ -152,25 +152,21 @@ class TestEphemeralMcpConfig:
         assert {"deadline_create", "delegate_wake", "notify"}.isdisjoint(messenger_tools)
 
     async def test_roster_authority_registers_cross_butler_and_fleet_case_tools(self):
-        """The three affected roster declarations reach the real dispatcher seam."""
+        """Unified Super-Butler jarvis registers delegation and fleet-case tools."""
         roster = _THIS_FILE.parents[2] / "roster"
-        for butler_name in ("finance", "relationship"):
-            config = load_config(roster / butler_name)
-            registrations = await _record_core_registrations(
-                butler_name,
-                ButlerType.BUTLER,
-                core_groups=frozenset(config.runtime_seed.core_groups or ()),
-            )
-            names = {name for name, _group in registrations}
-            assert {"delegate_ask", "delegate_receive", "open_case"} <= names
-
-        switchboard = load_config(roster / "switchboard")
-        registrations = await _record_core_registrations(
-            "switchboard",
-            ButlerType.STAFFER,
-            core_groups=frozenset(switchboard.runtime_seed.core_groups or ()),
+        config = load_config(roster / "jarvis")
+        core_groups = (
+            None
+            if config.runtime_seed.core_groups is None
+            else frozenset(config.runtime_seed.core_groups)
         )
-        assert "open_case" in {name for name, _group in registrations}
+        registrations = await _record_core_registrations(
+            "jarvis",
+            ButlerType.BUTLER,
+            core_groups=core_groups,
+        )
+        names = {name for name, _group in registrations}
+        assert {"delegate_ask", "delegate_receive", "open_case"} <= names
 
     def test_spawner_generates_single_butler_mcp_url(self):
         """RFC 0002: runtime_mcp_url generates a URL for exactly one butler.

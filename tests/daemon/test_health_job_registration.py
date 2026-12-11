@@ -16,7 +16,7 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-_HEALTH_TOML = Path(__file__).resolve().parents[2] / "roster" / "health" / "butler.toml"
+_HEALTH_TOML = Path(__file__).resolve().parents[2] / "roster" / "health" / "plugin.toml"
 
 
 def _load_health_schedules() -> list[dict[str, Any]]:
@@ -24,7 +24,7 @@ def _load_health_schedules() -> list[dict[str, Any]]:
 
     with _HEALTH_TOML.open("rb") as fh:
         config = tomllib.load(fh)
-    return config.get("butler", {}).get("schedule", [])
+    return config.get("plugin", {}).get("schedule", [])
 
 
 def test_health_insight_scan_schedule_is_weekly() -> None:

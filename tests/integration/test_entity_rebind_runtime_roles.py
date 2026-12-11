@@ -32,8 +32,19 @@ pytestmark = [
 
 _MEMORY_BUTLERS = [
     toml.parent.name
-    for toml in (Path(__file__).parents[2] / "roster").glob("*/butler.toml")
-    if "[modules.memory]" in toml.read_text()
+    for toml in (Path(__file__).parents[2] / "roster").glob("*/plugin.toml")
+    if toml.parent.name
+    in {
+        "chronicler",
+        "education",
+        "finance",
+        "general",
+        "health",
+        "home",
+        "lifestyle",
+        "relationship",
+        "travel",
+    }
 ]
 _CHAINS = ("core", "memory", "relationship", "approvals", "chronicler")
 _SCHEMAS = {

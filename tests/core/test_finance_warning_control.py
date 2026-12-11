@@ -77,19 +77,33 @@ def test_warning_tuple_is_strict_and_selected_dates_precede_window_filter():
     assert selected_renewal(row, date(2026, 10, 25), date(2026, 11, 8)) == date(2026, 10, 27)
 
 
+def _load_finance_config():
+    """Build a ButlerConfig from the finance domain plugin manifest."""
+    from butlers.config import ButlerConfig
+    from butlers.plugins.spec import load_plugin_config
+
+    plugin_cfg = load_plugin_config(_ROOT / "roster/finance")
+    return ButlerConfig(
+        name=plugin_cfg.name,
+        port=41105,
+        db_name="butlers",
+        db_schema=plugin_cfg.schema or "finance",
+        modules=dict(plugin_cfg.modules),
+    )
+
+
 async def _registered_finance(pool):
     """Real module closures and final daemon metadata; no fake tool declaration."""
     from types import SimpleNamespace
 
     from fastmcp import FastMCP
 
-    from butlers.config import load_config
     from butlers.daemon import ButlerDaemon
     from butlers.modules.registry import default_registry
 
     root = _ROOT
     daemon = ButlerDaemon(root / "roster/finance", db=SimpleNamespace(pool=pool))
-    daemon.config = load_config(daemon.config_dir)
+    daemon.config = _load_finance_config()
     daemon.mcp = FastMCP("finance-control-test")
     registry = default_registry()
     daemon._modules = [registry._modules["finance"]()]
@@ -242,7 +256,6 @@ async def test_native_pool_release_is_retained_across_deadline_repeat_cancel_and
 
     import asyncpg
 
-    from butlers.config import load_config
     from butlers.core import finance_warning_control as control
     from butlers.daemon import ButlerDaemon
     from butlers.db import Database
@@ -283,7 +296,7 @@ async def test_native_pool_release_is_retained_across_deadline_repeat_cancel_and
     db = Database(db_name="software-only", schema="finance")
     db.pool = pool
     daemon = ButlerDaemon(root / "roster/finance", db=db)
-    daemon.config = load_config(daemon.config_dir)
+    daemon.config = _load_finance_config()
     daemon.config.shutdown_timeout_s = 0.01
     daemon._disconnect_switchboard = AsyncMock()
     owner = control.FinanceWarningControlOwner(daemon)
@@ -765,7 +778,6 @@ async def test_actual_native_pool_owner_closed_lookup_is_inert_and_settled_lifet
 
     import asyncpg
 
-    from butlers.config import load_config
     from butlers.core import finance_warning_control as control
     from butlers.daemon import ButlerDaemon
     from butlers.db import Database
@@ -777,7 +789,7 @@ async def test_actual_native_pool_owner_closed_lookup_is_inert_and_settled_lifet
         # Actual partial startup isolates the owner registry from tool-schema
         # caches. Fully registered MCP and native lifecycle are tested above.
         daemon = ButlerDaemon(_ROOT / "roster/finance", db=db)
-        daemon.config = load_config(daemon.config_dir)
+        daemon.config = _load_finance_config()
         owner = control.FinanceWarningControlOwner(daemon)
         daemon._finance_warning_control_owner = owner
         assert control.lookup_owner(pool) is owner
@@ -808,7 +820,6 @@ async def test_native_acquire_and_query_remain_owned_after_the_original_deadline
 
     import asyncpg
 
-    from butlers.config import load_config
     from butlers.core import finance_warning_control as control
     from butlers.daemon import ButlerDaemon
     from butlers.db import Database
@@ -855,7 +866,7 @@ async def test_native_acquire_and_query_remain_owned_after_the_original_deadline
     db = Database(db_name="software-only", schema="finance")
     db.pool = pool
     daemon = ButlerDaemon(_ROOT / "roster/finance", db=db)
-    daemon.config = load_config(daemon.config_dir)
+    daemon.config = _load_finance_config()
     owner = control.FinanceWarningControlOwner(daemon)
     daemon._finance_warning_control_owner = owner
     blocker = await pool.acquire() if phase == "acquire" else None
@@ -906,7 +917,6 @@ async def test_actual_route_native_release_stays_owned_until_shutdown_settlement
 
     import asyncpg
 
-    from butlers.config import load_config
     from butlers.core import finance_warning_control as control
     from butlers.daemon import ButlerDaemon
     from butlers.db import Database
@@ -959,8 +969,18 @@ async def test_actual_route_native_release_stays_owned_until_shutdown_settlement
     holder._generation = pool._generation
     db = Database(db_name="software-only", schema="switchboard")
     db.pool = pool
+    from butlers.config import ButlerConfig
+    from butlers.plugins.spec import load_plugin_config
+
+    sw_plugin = load_plugin_config(_ROOT / "roster/switchboard")
     daemon = ButlerDaemon(_ROOT / "roster/switchboard", db=db)
-    daemon.config = load_config(daemon.config_dir)
+    daemon.config = ButlerConfig(
+        name=sw_plugin.name,
+        port=41100,
+        db_name="butlers",
+        db_schema=sw_plugin.schema or "switchboard",
+        modules=dict(sw_plugin.modules),
+    )
     daemon.config.shutdown_timeout_s = 0.02
     daemon._disconnect_switchboard = AsyncMock()
 

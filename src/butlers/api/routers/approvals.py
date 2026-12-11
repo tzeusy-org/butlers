@@ -1016,16 +1016,36 @@ def _approval_rule_to_api(rule: ApprovalRuleModel) -> ApprovalRule:
     )
 
 
+def _load_approvals_host_config(butler_name: str) -> Any:
+    """Load the butler config governing *butler_name*'s approval policy.
+
+    Direct daemons load ``roster/<butler_name>/butler.toml``.  When
+    *butler_name* is a domain plugin hosted by a Super-Butler (e.g. ``jarvis``
+    with ``plugins = ["*"]``), resolve the hosting Super-Butler's config so
+    rule validation against legacy plugin schemas uses the active policy.
+    """
+    from butlers.api.deps import _DEFAULT_ROSTER_DIR
+    from butlers.config import list_butlers, load_config
+
+    target_dir = _DEFAULT_ROSTER_DIR / butler_name
+    if (target_dir / "butler.toml").is_file():
+        return load_config(target_dir)
+    if (target_dir / "plugin.toml").is_file():
+        for host in list_butlers(_DEFAULT_ROSTER_DIR):
+            if "*" in host.plugins or butler_name in host.plugins:
+                return host
+    return load_config(target_dir)
+
+
 def _risk_tier_for_butler_tool(butler_name: str, tool_name: str) -> Any:
     """Effective risk tier of *tool_name* under *butler_name*'s approvals config.
 
     A butler without an enabled approvals config resolves to ``medium``, matching the
     MCP module's behaviour when no policy is bound.
     """
-    from butlers.api.deps import _DEFAULT_ROSTER_DIR
-    from butlers.config import ApprovalRiskTier, load_config, parse_approval_config
+    from butlers.config import ApprovalRiskTier, parse_approval_config
 
-    config = load_config(_DEFAULT_ROSTER_DIR / butler_name)
+    config = _load_approvals_host_config(butler_name)
     approval_config = parse_approval_config(config.modules.get("approvals"))
     if approval_config is None or not approval_config.enabled:
         return ApprovalRiskTier.MEDIUM
@@ -1042,7 +1062,11 @@ def _configured_gated_tools_for(butler_name: str) -> list[tuple[str, str, int]]:
     from butlers.api.deps import _DEFAULT_ROSTER_DIR
     from butlers.config import load_config, parse_approval_config
 
-    config = load_config(_DEFAULT_ROSTER_DIR / butler_name)
+    target_dir = _DEFAULT_ROSTER_DIR / butler_name
+    if not (target_dir / "butler.toml").is_file():
+        return []
+
+    config = load_config(target_dir)
     approval_config = parse_approval_config(config.modules.get("approvals"))
     if approval_config is None or not approval_config.enabled:
         return []
