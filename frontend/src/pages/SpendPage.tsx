@@ -3023,8 +3023,9 @@ export default function SpendPage() {
             <div className="flex flex-col gap-1">
               <Eyebrow>Forecast</Eyebrow>
               <p className="text-xs text-muted-foreground">
-                Solid = actual MTD spend. Dashed = linear projection to end of
-                month.
+                Solid = estimated MTD spend from public API token rate cards
+                (flat-rate CLI plans may differ from actual invoices).
+                Dashed = linear projection to end of month.
                 {liveForecast?.ceiling_usd != null
                   ? " Red hairline = monthly ceiling."
                   : ""}

@@ -51,6 +51,7 @@ import {
 } from "@/lib/command-registry";
 import { useLocationRetention } from "@/hooks/use-location-retention";
 import { usePublicMcpSummary } from "@/hooks/use-public-mcp-controls";
+import { listCustodyHolds } from "@/api/custody.ts";
 
 // Minimal types for per-panel summaries (pulled from their own endpoints)
 
@@ -636,6 +637,58 @@ function PublicMcpPanel({ onNavigate }: { onNavigate: (route: string) => void })
   );
 }
 
+// Endpoint holds panel: surfaces active channel holds inside Settings Console
+// (moved out of the primary navigation rail while preserving /custody deep links).
+function EndpointHoldsPanel({ onNavigate }: { onNavigate: (route: string) => void }) {
+  const { data: holds, isLoading, isError, refetch } = useQuery({
+    queryKey: ["custody-holds"],
+    queryFn: listCustodyHolds,
+    staleTime: 60_000,
+  });
+
+  return (
+    <PanelShell
+      title="Endpoint holds"
+      description="Held channels and device recovery cases."
+      href="/custody"
+      onNavigate={onNavigate}
+    >
+      {isLoading ? (
+        <Skeleton className="h-8 w-full" />
+      ) : isError || !Array.isArray(holds) ? (
+        <p className="text-sm text-muted-foreground">
+          Failed to load.{" "}
+          <InlineActionLink
+            onClick={(e) => {
+              e.stopPropagation();
+              void refetch();
+            }}
+          >
+            Retry →
+          </InlineActionLink>
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span
+            className={cn(
+              "text-[22px] font-medium tabular-nums leading-none",
+              holds.length > 0 ? "text-[var(--amber-text)]" : "text-foreground",
+            )}
+          >
+            {holds.length}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            active hold{holds.length === 1 ? "" : "s"}
+          </span>
+          <span className="ml-auto text-xs text-muted-foreground">
+            {holds.length === 0 ? "All channels clear" : "Review & release"}
+          </span>
+        </div>
+      )}
+    </PanelShell>
+  );
+}
+
 // Location retention panel: the raw OwnTracks expiry switch at a glance (bu-s11n0s.75)
 function LocationRetentionPanel({ onNavigate }: { onNavigate: (route: string) => void }) {
   const { data: policy, isLoading, isError, refetch } = useLocationRetention();
@@ -813,6 +866,9 @@ export default function SettingsConsolePage() {
 
         {/* Projections — static panel (navigates to sub-route) */}
         <ProjectionsPanel onNavigate={handleNavigate} />
+
+        {/* Endpoint holds — moved from left drawer into Settings Console */}
+        <EndpointHoldsPanel onNavigate={handleNavigate} />
 
         {/* Location retention — independent fetch of the expiry switch */}
         <LocationRetentionPanel onNavigate={handleNavigate} />

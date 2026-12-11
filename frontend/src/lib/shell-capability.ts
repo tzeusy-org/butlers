@@ -138,8 +138,9 @@ const _PUBLIC_SHELL_CAPABILITIES_INPUT: readonly ShellCapabilityInput[] = [
   { path: "/butlers", label: "Butlers", keywords: ["staff", "agents"], family: "butler", placement: { section: "Main", order: 1, icon: "butlers" }, chord: "b", discoverability: "global", loader: page(() => import("@/pages/ButlersPage.tsx")) },
   { path: "/ingestion", label: "Ingestion", keywords: ["dispatch", "timeline", "events"], family: "ingestion", placement: { section: "Main", order: 3, icon: "ingestion" }, subnav: { order: 0, end: true, label: "Timeline" }, chord: "e", discoverability: "global", loader: page(() => import("@/pages/IngestionTimelinePage.tsx")), queryWarmup: ingestionEventWarmup },
   { path: "/approvals", label: "Approvals", keywords: ["pending", "review"], family: "operations", placement: { section: "Main", order: 4, icon: "approvals", badgeKey: "approvals-pending", badgeVariant: "amber" }, chord: "p", discoverability: "global", loader: page(() => import("@/pages/ApprovalsPage.tsx")) },
-  // Held channels, with release and replace; a failed read says unavailable, never clear.
-  { path: "/custody", label: "Endpoint holds", keywords: ["custody", "hold", "release", "lost device", "stolen"], family: "operations", placement: { section: "Main", order: 10, icon: "approvals" }, chord: "[", discoverability: "global", loader: page(() => import("@/pages/CustodyPage.tsx")) },
+  // Held channels, with release and replace; surfaced inside Settings Console
+  // rather than as a dedicated left-rail entry (still global via cmdk, `[`, and /custody).
+  { path: "/custody", label: "Endpoint holds", keywords: ["custody", "hold", "release", "lost device", "stolen"], family: "operations", placement: null, chord: "[", discoverability: "global", loader: page(() => import("@/pages/CustodyPage.tsx")) },
   // Opened from a hold: the recovery checklist and the case evidence for one episode.
   { path: "/custody/:episodeId", label: "Custody case", keywords: ["custody", "recovery", "checklist"], family: "detail", placement: null, dynamic: "context-only", discoverability: "context-only", loader: page(() => import("@/pages/CustodyCasePage.tsx")) },
   // The owner finds an unanswered "was this you?" question here when its notification never arrived.

@@ -72,6 +72,9 @@ function defaultApiFetchImpl(path: string) {
   if (path === "/chronicler/location-retention") {
     return Promise.resolve(LOCATION_RETENTION as never);
   }
+  if (path === "/custody/holds") {
+    return Promise.resolve({ data: { holds: [] } });
+  }
   if (path === "/approvals/metrics") {
     return Promise.resolve({ data: { total_pending: 0 }, meta: {} });
   }
@@ -467,5 +470,37 @@ describe("SettingsConsolePage Location retention panel", () => {
     expect(screen.getByLabelText("Go to Secrets")).toBeTruthy();
     await user.click(panel);
     expect(screen.getByTestId("location").textContent).toBe("/settings/location-retention");
+  });
+
+  it("surfaces Endpoint holds in Settings Console and navigates to /custody", async () => {
+    const { getShellCapability } = await import("@/lib/shell-capability");
+    expect(getShellCapability("/custody")?.placement).toBeNull();
+    expect(getShellCapability("/custody")?.discoverability).toBe("global");
+
+    apiFetchMock.mockImplementation((path: string) =>
+      path === "/custody/holds"
+        ? Promise.resolve({
+            data: {
+              holds: [
+                {
+                  hold_id: "h1",
+                  episode_id: "ep1",
+                  target_kind: "has-email",
+                  reason: "lost",
+                  held_from: "2026-12-01T00:00:00Z",
+                  generation: 1,
+                },
+              ],
+            },
+          } as never)
+        : defaultApiFetchImpl(path),
+    );
+    renderWithProbe();
+    const user = userEvent.setup();
+    const panel = await screen.findByLabelText("Go to Endpoint holds");
+    expect(await within(panel).findByText("1")).toBeTruthy();
+    expect(within(panel).getByText("active hold")).toBeTruthy();
+    await user.click(panel);
+    expect(screen.getByTestId("location").textContent).toBe("/custody");
   });
 });

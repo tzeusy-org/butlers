@@ -31,6 +31,7 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { Section, SectionContent } from "@/components/ui/Section";
+import { Eyebrow } from "@/components/ui/Eyebrow";
 import { Page } from "@/components/ui/page";
 import { BoardFooter } from "@/components/butlers/BoardFooter";
 import { BoardHeader } from "@/components/butlers/BoardHeader";
@@ -38,6 +39,7 @@ import { NeedsYouStrip } from "@/components/butlers/NeedsYouStrip";
 import { StatusBoardCell } from "@/components/butlers/StatusBoardCell";
 import { useButlerStatusBoard } from "@/hooks/use-butler-status-board";
 import { useSetEligibility } from "@/hooks/use-general";
+import { usePlugins } from "@/hooks/use-plugins";
 import { useRegisterShortcut, type ShortcutBinding } from "@/hooks/use-register-shortcut";
 import { useUndoWindow } from "@/hooks/use-undo-window";
 import { useRegisterCommands, type PaletteCommand } from "@/lib/command-registry";
@@ -81,6 +83,9 @@ function boardColumnCount(board: HTMLElement): number {
 
 export default function ButlersPage() {
   const { rows, aggregates, needsYou } = useButlerStatusBoard();
+  const { data: pluginsResp } = usePlugins();
+  const plugins = pluginsResp?.data ?? [];
+  const enabledPluginsCount = plugins.filter((plugin) => plugin.enabled).length;
   const setEligibility = useSetEligibility();
   const navigate = useNavigate();
 
@@ -274,6 +279,62 @@ export default function ButlersPage() {
             />
           ))}
         </div>
+      )}
+
+      {/* Domain plugins loaded in-process by the unified Super-Butler runtime. */}
+      {plugins.length > 0 && (
+        <section aria-label="Domain plugins" className="mt-8 space-y-3" data-testid="domain-plugins-section">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <Eyebrow as="h2">Domain plugins</Eyebrow>
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {enabledPluginsCount} of {plugins.length} loaded in-process
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 border-t border-l border-border/60">
+            {plugins.map((plugin) => (
+              <div
+                key={plugin.name}
+                data-testid={`domain-plugin-cell-${plugin.name}`}
+                className="flex flex-col justify-between gap-2.5 border-r border-b border-border/60 px-4 py-3.5"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={
+                          plugin.enabled
+                            ? "h-2 w-2 shrink-0 rounded-full bg-[var(--green)]"
+                            : "h-2 w-2 shrink-0 rounded-full bg-muted-foreground/40"
+                        }
+                        aria-hidden
+                      />
+                      <span className="text-sm font-medium truncate">
+                        {plugin.display_name}
+                      </span>
+                    </div>
+                    {plugin.schema_name && (
+                      <span className="font-mono text-[11px] text-muted-foreground shrink-0">
+                        {plugin.schema_name}
+                      </span>
+                    )}
+                  </div>
+                  {plugin.description && (
+                    <p className="text-xs text-muted-foreground line-clamp-2">
+                      {plugin.description}
+                    </p>
+                  )}
+                </div>
+                <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {plugin.schedule_count} schedule{plugin.schedule_count === 1 ? "" : "s"}
+                  {" · "}
+                  {plugin.modules.length} module{plugin.modules.length === 1 ? "" : "s"}
+                  {" · "}
+                  {plugin.skills.length} skill{plugin.skills.length === 1 ? "" : "s"}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </Page>
   );

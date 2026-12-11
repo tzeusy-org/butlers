@@ -97,6 +97,7 @@ function DrilldownBody({ date, tz, onEpisodeSelect }: ChroniclesDrilldownPanelPr
 
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(null);
   const [trendsWindow, setTrendsWindow] = useState<TrendsWindow>("week");
+  const [showButlerOps, setShowButlerOps] = useState(false);
   const handleEpisodeClick = useCallback(
     (episodeId: string) => {
       if (onEpisodeSelect) onEpisodeSelect(episodeId);
@@ -130,6 +131,22 @@ function DrilldownBody({ date, tz, onEpisodeSelect }: ChroniclesDrilldownPanelPr
   // same query key backs the Gantt below, so react-query dedupes the request.
   const episodesQuery = useChroniclesEpisodes(episodesParams, { refetchInterval });
   const episodes = useMemo(() => episodesQuery.data?.data ?? [], [episodesQuery.data]);
+  const butlerOpsCount = useMemo(
+    () =>
+      episodes.filter(
+        (ep) => ep.category === "butler_ops" || ep.source_name === "core.sessions",
+      ).length,
+    [episodes],
+  );
+  const visibleEpisodes = useMemo(
+    () =>
+      showButlerOps
+        ? episodes
+        : episodes.filter(
+            (ep) => ep.category !== "butler_ops" && ep.source_name !== "core.sessions",
+          ),
+    [episodes, showButlerOps],
+  );
 
   // Where-you-went: the existing map trail respects the map privacy contract —
   // sensitive point events are excluded before any coordinate is plotted.
@@ -197,7 +214,31 @@ function DrilldownBody({ date, tz, onEpisodeSelect }: ChroniclesDrilldownPanelPr
 
   return (
     <div className="space-y-8">
-      <div className="flex items-center justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={showButlerOps}
+          data-testid="toggle-butler-ops"
+          onClick={() => setShowButlerOps((prev) => !prev)}
+          className="inline-flex items-center gap-2 rounded border border-border/80 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors cursor-pointer"
+        >
+          <span
+            className={
+              showButlerOps
+                ? "h-2 w-2 rounded-full bg-foreground"
+                : "h-2 w-2 rounded-full border border-muted-foreground/60"
+            }
+            aria-hidden
+          />
+          <span>
+            {showButlerOps
+              ? "Showing butler ops"
+              : butlerOpsCount > 0
+                ? `Show butler ops (${butlerOpsCount} hidden)`
+                : "Show butler ops"}
+          </span>
+        </button>
         <ManualRefreshButton />
       </div>
 
@@ -220,6 +261,7 @@ function DrilldownBody({ date, tz, onEpisodeSelect }: ChroniclesDrilldownPanelPr
               refetchInterval={refetchInterval}
               onEpisodeClick={handleEpisodeClick}
               cursorMs={snappedMs}
+              hideButlerOps={!showButlerOps}
             />
           </div>
         </Section>
@@ -237,7 +279,7 @@ function DrilldownBody({ date, tz, onEpisodeSelect }: ChroniclesDrilldownPanelPr
           />
           <StreakCallouts episodeParams={episodesParams} refetchInterval={refetchInterval} />
           <DayRibbon
-            episodes={episodes}
+            episodes={visibleEpisodes}
             windowStart={from}
             windowEnd={to}
             onEpisodeClick={handleEpisodeClick}
@@ -249,6 +291,7 @@ function DrilldownBody({ date, tz, onEpisodeSelect }: ChroniclesDrilldownPanelPr
             isLoading={balance.isLoading}
             isError={balance.isError}
             onRetry={() => void balance.refetch()}
+            hideButlerOps={!showButlerOps}
           />
         </div>
       </Section>

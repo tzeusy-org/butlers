@@ -71,6 +71,8 @@ export interface GanttSwimlaneProps {
    * is drawn in the SVG bar area (D12 — playhead binding).
    */
   cursorMs?: number | null
+  /** When true, omit the automated butler_ops swimlane and its episodes. */
+  hideButlerOps?: boolean
 }
 
 /**
@@ -82,7 +84,14 @@ export interface GanttSwimlaneProps {
  * - Restricted episodes are excluded at the server layer by default.
  * - Sensitive episodes rendered as masked bars (bu-D3 follow-up).
  */
-export function GanttSwimlane({ windowStart, windowEnd, refetchInterval, onEpisodeClick, cursorMs }: GanttSwimlaneProps) {
+export function GanttSwimlane({
+  windowStart,
+  windowEnd,
+  refetchInterval,
+  onEpisodeClick,
+  cursorMs,
+  hideButlerOps = false,
+}: GanttSwimlaneProps) {
   // Build query params scoped to the visible time window.
   // overlaps_start/overlaps_end returns episodes that overlap [windowStart, windowEnd].
   const params: ChroniclerEpisodesParams = {
@@ -127,6 +136,7 @@ export function GanttSwimlane({ windowStart, windowEnd, refetchInterval, onEpiso
           windowEnd={windowEnd}
           onEpisodeClick={onEpisodeClick}
           cursorMs={cursorMs}
+          hideButlerOps={hideButlerOps}
         />
       </Suspense>
     </>

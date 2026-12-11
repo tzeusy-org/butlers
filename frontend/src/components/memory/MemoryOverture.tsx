@@ -353,20 +353,29 @@ export default function MemoryOverture() {
           testId="memory-overture-retention-unknown"
         />
       )}
-      {/* The per-scope "degraded" note reports a genuine, persistent DB state
-          (episodes past their TTL still retained until the cleanup sweep reaps
-          them), not a transient read failure. Re-running the same stats fetch
-          returns byte-identical data, so a Retry action here is a guaranteed
-          no-op — deliberately omit `onRetry`. Contrast the "unknown" note
-          above, whose unreachable pools genuinely can recover on refetch. */}
-      {!statsUnavailable && retentionStatus === "degraded" && degradedRetentionSources.map((source) => (
+      {/* Collapse per-scope expired-retention counts into one calm notice so
+          multiple domains never stack repetitive alert boxes on /memory.
+          Single-source wording stays exact; multi-source shows the total and
+          a concise domain breakdown. Deliberately omit `onRetry` because this
+          reflects persistent DB state until the cleanup sweep runs. */}
+      {!statsUnavailable && retentionStatus === "degraded" && degradedRetentionSources.length > 0 && (
         <SourceDegradedNote
-          key={source.source_butler}
           label="Expired retention"
-          detail={`${source.source_butler}: ${source.expired_retained_episodes} expired episodes retained`}
+          detail={
+            degradedRetentionSources.length === 1
+              ? `${degradedRetentionSources[0].source_butler}: ${degradedRetentionSources[0].expired_retained_episodes} expired episodes retained`
+              : `${degradedRetentionSources
+                  .reduce((sum, s) => sum + s.expired_retained_episodes, 0)
+                  .toLocaleString()} expired episodes retained across ${degradedRetentionSources.length} domains (${[
+                  ...degradedRetentionSources,
+                ]
+                  .sort((a, b) => b.expired_retained_episodes - a.expired_retained_episodes)
+                  .map((s) => `${s.source_butler} ${s.expired_retained_episodes}`)
+                  .join(", ")})`
+          }
           testId="memory-overture-retention-degraded"
         />
-      ))}
+      )}
 
       {/* This is an additive coverage/read-model compatibility signal, not a
           provenance-link metric or a graph repair control. Keep it separate

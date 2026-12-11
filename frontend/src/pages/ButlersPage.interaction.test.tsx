@@ -60,6 +60,10 @@ vi.mock("@/hooks/use-general", () => ({
   useSetEligibility: vi.fn(),
 }));
 
+vi.mock("@/hooks/use-plugins", () => ({
+  usePlugins: vi.fn(() => ({ data: { data: [] }, isLoading: false, isError: false })),
+}));
+
 import { useButlerStatusBoard } from "@/hooks/use-butler-status-board";
 import { useSetEligibility } from "@/hooks/use-general";
 

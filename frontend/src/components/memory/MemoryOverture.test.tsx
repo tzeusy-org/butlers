@@ -294,6 +294,44 @@ describe("MemoryOverture", () => {
     expect(note!.querySelector("button")).toBeNull();
   });
 
+  it("collapses multiple expired-retention domains into a single summary alert", () => {
+    setStats(makeStats(), {
+      retention_status: "degraded",
+      retention_sources: [
+        {
+          source_butler: "chronicler",
+          source_schema: "chronicler",
+          expired_retained_episodes: 29,
+          retention_eligible_episodes: 40,
+          expired_retained_ratio: 0.725,
+        },
+        {
+          source_butler: "lifestyle",
+          source_schema: "lifestyle",
+          expired_retained_episodes: 23,
+          retention_eligible_episodes: 30,
+          expired_retained_ratio: 0.766,
+        },
+        {
+          source_butler: "finance",
+          source_schema: "finance",
+          expired_retained_episodes: 4,
+          retention_eligible_episodes: 10,
+          expired_retained_ratio: 0.4,
+        },
+      ],
+    });
+    act(() => {
+      root.render(<MemoryOverture />);
+    });
+    const notes = container.querySelectorAll('[data-testid="memory-overture-retention-degraded"]');
+    expect(notes.length).toBe(1);
+    expect(notes[0].textContent).toContain("56 expired episodes retained across 3 domains");
+    expect(notes[0].textContent).toContain("chronicler 29");
+    expect(notes[0].textContent).toContain("lifestyle 23");
+    expect(notes[0].textContent).toContain("finance 4");
+  });
+
   it("keeps a Retry affordance on the retryable unknown-coverage note", () => {
     // Contrast with the degraded note above: unreachable pools genuinely can
     // recover on refetch, so this note must keep its Retry button.
