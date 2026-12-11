@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
 
 from butlers.migrations import run_migrations
 from butlers.testing.migration import create_migration_db, migration_db_name
@@ -89,9 +90,12 @@ def test_fleet_to_jarvis_consolidation_is_lossless_and_idempotent(postgres_conta
 
     rule_health = uuid.uuid4()
     approval_rule_health = uuid.uuid4()
+    approval_rule_retained = uuid.uuid4()
     pending_action_health = uuid.uuid4()
+    pruned_action_health = uuid.uuid4()
     pending_action_finance = uuid.uuid4()
     approval_event_health = uuid.uuid4()
+    approval_event_retained = uuid.uuid4()
 
     cal_src_health = uuid.uuid4()
     cal_src_finance = uuid.uuid4()
@@ -222,36 +226,7 @@ def test_fleet_to_jarvis_consolidation_is_lossless_and_idempotent(postgres_conta
                 {"src": fact_new, "tgt": ep_health},
             )
 
-            # --- Approvals (circular FK approval_rules.created_from <-> pending_actions.approval_rule_id) ---
-            conn.execute(text("SET CONSTRAINTS ALL DEFERRED"))
-            conn.execute(
-                text(
-                    "INSERT INTO health.approval_rules "
-                    "(id, tool_name, arg_constraints, description, created_from) "
-                    "VALUES (:id, 'notify', '{}'::jsonb, 'Allow health alerts', :pa)"
-                ),
-                {"id": approval_rule_health, "pa": pending_action_health},
-            )
-            conn.execute(
-                text(
-                    "INSERT INTO health.pending_actions "
-                    "(id, tool_name, tool_args, status, approval_rule_id) "
-                    "VALUES (:id, 'notify', '{}'::jsonb, 'approved', :rule)"
-                ),
-                {"id": pending_action_health, "rule": approval_rule_health},
-            )
-            conn.execute(
-                text(
-                    "INSERT INTO health.approval_events "
-                    "(event_id, action_id, rule_id, event_type, actor) "
-                    "VALUES (:eid, :aid, :rid, 'action_approved', 'owner')"
-                ),
-                {
-                    "eid": approval_event_health,
-                    "aid": pending_action_health,
-                    "rid": approval_rule_health,
-                },
-            )
+            # --- Approvals (finance pending action) ---
             conn.execute(
                 text(
                     "INSERT INTO finance.pending_actions "
@@ -339,6 +314,72 @@ def test_fleet_to_jarvis_consolidation_is_lossless_and_idempotent(postgres_conta
                 {"id": chron_lived_ep_id, "s": now, "e": later},
             )
 
+        # --- Health approvals (dedicated transaction so search_path stays `health, public`
+        #     through COMMIT when deferred approvals_009 constraint triggers fire) ---
+        with engine.begin() as conn:
+            conn.execute(text("SET CONSTRAINTS ALL DEFERRED"))
+            conn.execute(text("SET LOCAL search_path TO health, public"))
+            conn.execute(
+                text(
+                    "INSERT INTO health.approval_rules "
+                    "(id, tool_name, arg_constraints, description, created_from) "
+                    "VALUES (:id, 'notify', '{}'::jsonb, 'Allow health alerts', :pa)"
+                ),
+                {"id": approval_rule_health, "pa": pending_action_health},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO health.pending_actions "
+                    "(id, tool_name, tool_args, status, approval_rule_id) "
+                    "VALUES (:id, 'notify', '{}'::jsonb, 'approved', :rule)"
+                ),
+                {"id": pending_action_health, "rule": approval_rule_health},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO health.approval_events "
+                    "(event_id, action_id, rule_id, event_type, actor) "
+                    "VALUES (:eid, :aid, :rid, 'action_approved', 'owner')"
+                ),
+                {
+                    "eid": approval_event_health,
+                    "aid": pending_action_health,
+                    "rid": approval_rule_health,
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO health.pending_actions "
+                    "(id, tool_name, tool_args, status) "
+                    "VALUES (:id, 'notify', '{}'::jsonb, 'expired')"
+                ),
+                {"id": pruned_action_health},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO health.approval_rules "
+                    "(id, tool_name, arg_constraints, description, created_from) "
+                    "VALUES (:id, 'notify', '{}'::jsonb, 'Standing rule after pruning', :pa)"
+                ),
+                {"id": approval_rule_retained, "pa": pruned_action_health},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO health.approval_events "
+                    "(event_id, action_id, event_type, actor) "
+                    "VALUES (:eid, :aid, 'action_expired', 'system')"
+                ),
+                {"eid": approval_event_retained, "aid": pruned_action_health},
+            )
+
+        # Simulate terminal-action retention pruning in a separate transaction
+        # (leaves valid retained rule + audit event referencing pruned_action_health).
+        with engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM health.pending_actions WHERE id = :id"),
+                {"id": pruned_action_health},
+            )
+
         sql_text = _MIGRATION_SQL.read_text(encoding="utf-8")
 
         # --- Run 1 ---
@@ -378,9 +419,9 @@ def test_fleet_to_jarvis_consolidation_is_lossless_and_idempotent(postgres_conta
         assert snap1["facts"] == 4
         assert snap1["rules"] == 1
         assert snap1["memory_links"] == 1
-        assert snap1["approval_rules"] == 1
+        assert snap1["approval_rules"] == 2  # live circular rule + retention-pruned creator rule
         assert snap1["pending_actions"] == 2
-        assert snap1["approval_events"] == 1
+        assert snap1["approval_events"] == 2  # live event + retention-pruned historical event
         assert snap1["calendar_sources"] == 1  # deduplicated shared google:primary
         assert (
             snap1["calendar_events"] == 2
@@ -428,12 +469,43 @@ def test_fleet_to_jarvis_consolidation_is_lossless_and_idempotent(postgres_conta
                 "health_only_key": "health",
             }
 
-            # Verify circular approval FK + append-only event preserved.
+            # Verify circular approval FK + append-only & retained historical events preserved.
             rule_created_from = conn.execute(
                 text("SELECT created_from FROM public.approval_rules WHERE id = :id"),
                 {"id": approval_rule_health},
             ).scalar_one()
             assert rule_created_from == pending_action_health
+            event_ids = {
+                row[0]
+                for row in conn.execute(
+                    text("SELECT event_id FROM public.approval_events")
+                ).fetchall()
+            }
+            assert event_ids == {approval_event_health, approval_event_retained}
+
+            # Verify live-insert reference guards are re-enabled after consolidation.
+            trig_states = dict(
+                conn.execute(
+                    text(
+                        "SELECT tgname, tgenabled FROM pg_trigger "
+                        "WHERE ("
+                        "  tgrelid = 'public.approval_events'::regclass "
+                        "  AND tgname IN ("
+                        "    'trg_approval_events_action_reference', "
+                        "    'trg_approval_events_rule_reference'"
+                        "  )"
+                        ") OR ("
+                        "  tgrelid = 'public.approval_rules'::regclass "
+                        "  AND tgname = 'trg_approval_rules_created_from_reference'"
+                        ")"
+                    )
+                ).fetchall()
+            )
+            assert trig_states == {
+                "trg_approval_events_action_reference": "O",
+                "trg_approval_events_rule_reference": "O",
+                "trg_approval_rules_created_from_reference": "O",
+            }
 
             # Verify calendar_events FK remapped to the deduplicated source_id.
             shared_src_id = conn.execute(
@@ -450,6 +522,18 @@ def test_fleet_to_jarvis_consolidation_is_lossless_and_idempotent(postgres_conta
             assert conn.execute(text("SELECT count(*) FROM finance.transactions")).scalar_one() == 1
             assert conn.execute(text("SELECT count(*) FROM chronicler.episodes")).scalar_one() == 1
 
+        # Verify live-insert provenance guard still blocks bogus new inserts.
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO public.approval_events "
+                        "(event_id, action_id, event_type, actor) "
+                        "VALUES (:eid, :aid, 'action_approved', 'owner')"
+                    ),
+                    {"eid": uuid.uuid4(), "aid": uuid.uuid4()},
+                )
+
         # --- Run 2: strict idempotency ---
         _execute_sql_file(db_url, sql_text)
         snap2 = _snapshot()
@@ -461,5 +545,9 @@ def test_fleet_to_jarvis_consolidation_is_lossless_and_idempotent(postgres_conta
             assert conn.execute(text("SELECT count(*) FROM switchboard.sessions")).scalar_one() == 3
             assert conn.execute(text("SELECT count(*) FROM switchboard.episodes")).scalar_one() == 3
             assert conn.execute(text("SELECT count(*) FROM switchboard.facts")).scalar_one() == 4
+            assert (
+                conn.execute(text("SELECT count(*) FROM switchboard.approval_events")).scalar_one()
+                == 2
+            )
     finally:
         engine.dispose()

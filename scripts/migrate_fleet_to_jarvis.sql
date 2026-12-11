@@ -24,6 +24,9 @@
 --      - approval_rules.created_from <-> pending_actions.approval_rule_id
 --        (deferred constraints)
 --      - approval_events append-only immutability trigger (INSERT-only, never UPDATE)
+--        and retention-aware historical provenance (temporarily disables the live-insert
+--        action/rule reference guards during consolidation, then re-enables them before
+--        COMMIT so retained events whose action/rule rows were pruned migrate losslessly)
 --      - calendar_sources / calendar_events / calendar_event_instances ID remapping
 --        when multiple legacy schemas synced the same external source_key.
 --
@@ -225,9 +228,20 @@ DECLARE
     v_joins TEXT;
     v_updated BIGINT;
     v_target_count BIGINT;
+    v_has_rule_creator_trig BOOLEAN := FALSE;
+    v_has_action_ref_trig BOOLEAN := FALSE;
+    v_has_rule_ref_trig BOOLEAN := FALSE;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = v_target) THEN
         RAISE EXCEPTION 'Target schema % does not exist', v_target;
+    END IF;
+
+    -- Ensure unqualified trigger table lookups resolve against v_target first
+    -- while keeping extensions installed in public visible.
+    IF v_target = 'public' THEN
+        EXECUTE 'SET LOCAL search_path TO pg_temp, public, pg_catalog';
+    ELSE
+        EXECUTE format('SET LOCAL search_path TO pg_temp, %I, public, pg_catalog', v_target);
     END IF;
 
     -- Defer circular FKs (approval_rules.created_from -> pending_actions.id).
@@ -388,6 +402,60 @@ BEGIN
     -- -------------------------------------------------------------------------
     -- 5. Approvals module tables (circular FK deferred until COMMIT)
     -- -------------------------------------------------------------------------
+    -- Historical approval_rules / approval_events rows in legacy schemas may
+    -- legitimately reference pending_actions or approval_rules rows pruned by
+    -- retention (approvals_008 / approvals_009 / approvals_011). Temporarily
+    -- disable the three live-insert reference guards on v_target during
+    -- consolidation and re-enable them unconditionally before COMMIT (rolled
+    -- back automatically on error).
+    IF to_regclass(format('%I.approval_rules', v_target)) IS NOT NULL THEN
+        SELECT EXISTS (
+            SELECT 1 FROM pg_trigger t
+            WHERE t.tgrelid = to_regclass(format('%I.approval_rules', v_target))
+              AND t.tgname = 'trg_approval_rules_created_from_reference'
+              AND NOT t.tgisinternal
+              AND t.tgenabled <> 'D'
+        ) INTO v_has_rule_creator_trig;
+
+        IF v_has_rule_creator_trig THEN
+            EXECUTE format(
+                'ALTER TABLE %I.approval_rules DISABLE TRIGGER trg_approval_rules_created_from_reference',
+                v_target
+            );
+        END IF;
+    END IF;
+
+    IF to_regclass(format('%I.approval_events', v_target)) IS NOT NULL THEN
+        SELECT EXISTS (
+            SELECT 1 FROM pg_trigger t
+            WHERE t.tgrelid = to_regclass(format('%I.approval_events', v_target))
+              AND t.tgname = 'trg_approval_events_action_reference'
+              AND NOT t.tgisinternal
+              AND t.tgenabled <> 'D'
+        ) INTO v_has_action_ref_trig;
+
+        SELECT EXISTS (
+            SELECT 1 FROM pg_trigger t
+            WHERE t.tgrelid = to_regclass(format('%I.approval_events', v_target))
+              AND t.tgname = 'trg_approval_events_rule_reference'
+              AND NOT t.tgisinternal
+              AND t.tgenabled <> 'D'
+        ) INTO v_has_rule_ref_trig;
+
+        IF v_has_action_ref_trig THEN
+            EXECUTE format(
+                'ALTER TABLE %I.approval_events DISABLE TRIGGER trg_approval_events_action_reference',
+                v_target
+            );
+        END IF;
+        IF v_has_rule_ref_trig THEN
+            EXECUTE format(
+                'ALTER TABLE %I.approval_events DISABLE TRIGGER trg_approval_events_rule_reference',
+                v_target
+            );
+        END IF;
+    END IF;
+
     FOREACH v_table IN ARRAY v_approval_tables LOOP
         FOREACH v_src IN ARRAY v_source_schemas LOOP
             IF v_src = v_target OR v_src = 'chronicler_mem' THEN
@@ -396,6 +464,25 @@ BEGIN
             PERFORM pg_temp._jarvis_copy_table(v_target, v_src, v_table, v_src);
         END LOOP;
     END LOOP;
+
+    IF v_has_rule_creator_trig THEN
+        EXECUTE format(
+            'ALTER TABLE %I.approval_rules ENABLE TRIGGER trg_approval_rules_created_from_reference',
+            v_target
+        );
+    END IF;
+    IF v_has_action_ref_trig THEN
+        EXECUTE format(
+            'ALTER TABLE %I.approval_events ENABLE TRIGGER trg_approval_events_action_reference',
+            v_target
+        );
+    END IF;
+    IF v_has_rule_ref_trig THEN
+        EXECUTE format(
+            'ALTER TABLE %I.approval_events ENABLE TRIGGER trg_approval_events_rule_reference',
+            v_target
+        );
+    END IF;
 
     -- -------------------------------------------------------------------------
     -- 6. Calendar tables with FK ID remapping across schemas
