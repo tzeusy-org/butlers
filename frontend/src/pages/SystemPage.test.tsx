@@ -98,14 +98,6 @@ vi.mock("@/hooks/use-model-catalog", () => ({
   })),
 }));
 
-vi.mock("@/hooks/use-healing", () => ({
-  useInfraConditionSuppressionCounts: vi.fn(() => ({
-    counts: new Map(),
-    isLoading: false,
-    isError: false,
-  })),
-}));
-
 // ---------------------------------------------------------------------------
 // Default hook stubs (all loading)
 // ---------------------------------------------------------------------------

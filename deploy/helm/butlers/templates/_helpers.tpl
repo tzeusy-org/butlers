@@ -347,8 +347,6 @@ hostAliases:
 {{- $w := list "butlers-up" "dashboard-api" "frontend" "log-cleanup" -}}
 {{- if .Values.butlersControl.enabled -}}{{- $w = append $w "butlers-control" -}}{{- end -}}
 {{- if .Values.sessionHost.enabled -}}{{- $w = append $w "session-host" -}}{{- end -}}
-{{- if .Values.qaInvestigator.enabled -}}{{- $w = append $w "qa-investigator" -}}{{- end -}}
-{{- if .Values.qaHandoffProjector.enabled -}}{{- $w = append $w "qa-handoff-projector" -}}{{- end -}}
 {{- if .Values.backup.enabled -}}{{- $w = append $w "backup" -}}{{- end -}}
 {{- if .Values.offsiteCopy.enabled -}}{{- $w = append $w "offsite-copy" -}}{{- end -}}
 {{- range $name, $c := .Values.connectors -}}
@@ -367,106 +365,5 @@ hostAliases:
 {{- sub (int .Values.butlersUp.maxGlobalSessions) 1 -}}
 {{- else -}}
 {{- .Values.butlersUp.maxGlobalSessions -}}
-{{- end -}}
-{{- end -}}
-
-{{/* "true" when qaEphemeralPostgres.enabled, "" when not; refuses non-booleans. */}}
-{{- define "butlers.qaEphemeralPostgresEnabled" -}}
-{{- $v := toString .Values.qaEphemeralPostgres.enabled -}}
-{{- if not (has $v (list "true" "false")) -}}
-{{- fail (printf "qaEphemeralPostgres.enabled must be true or false, not %q" $v) -}}
-{{- end -}}
-{{- if eq $v "true" -}}true{{- end -}}
-{{- end -}}
-
-{{/* Fail-closed render checks for the ephemeral, data-free QA Postgres sidecar. */}}
-{{- define "butlers.qaEphemeralPostgresValidate" -}}
-{{- if include "butlers.qaEphemeralPostgresEnabled" . -}}
-{{- $pg := .Values.qaEphemeralPostgres -}}
-{{- $img := toString $pg.image -}}
-{{- if not (regexMatch "^[a-z0-9][a-z0-9.:/_-]*@sha256:[0-9a-f]{64}$" $img) -}}
-{{- fail "qaEphemeralPostgres.image must be pinned by a sha256 digest (repo@sha256:<64 hex>)" -}}
-{{- end -}}
-{{- $uid := int $pg.uid -}}
-{{- if lt $uid 100 -}}
-{{- fail "qaEphemeralPostgres.uid must be a non-root UID of at least 100" -}}
-{{- end -}}
-{{- $port := int $pg.port -}}
-{{- if or (lt $port 1024) (gt $port 65535) (eq $port 5432) (and (ge $port 41100) (le $port 41112)) -}}
-{{- fail "qaEphemeralPostgres.port must be in 1024..65535 and must not collide with 5432 or daemon ports 41100-41112" -}}
-{{- end -}}
-{{- if not (and $pg.dataSizeLimit $pg.tmpSizeLimit) -}}
-{{- fail "qaEphemeralPostgres.dataSizeLimit and tmpSizeLimit must be set for bounded emptyDir storage" -}}
-{{- end -}}
-{{- $limits := ($pg.resources | default dict).limits | default dict -}}
-{{- if not (and (index $limits "cpu") (index $limits "memory") (index $limits "ephemeral-storage")) -}}
-{{- fail "qaEphemeralPostgres.resources.limits must set non-empty cpu, memory, and ephemeral-storage" -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{- define "butlers.qaEphemeralPostgresDsn" -}}
-postgresql://qa_ephemeral:scratch@127.0.0.1:{{ int .Values.qaEphemeralPostgres.port }}/postgres
-{{- end -}}
-
-{{/* Loopback-only, data-free Postgres sidecar for the QA verifier inside butlers-up. */}}
-{{- define "butlers.qaEphemeralPostgresContainer" -}}
-{{- if include "butlers.qaEphemeralPostgresEnabled" . -}}
-{{- include "butlers.qaEphemeralPostgresValidate" . -}}
-{{- $pg := .Values.qaEphemeralPostgres -}}
-{{- $port := int $pg.port -}}
-{{- $uid := int $pg.uid }}
-- name: qa-ephemeral-postgres
-  image: {{ $pg.image | quote }}
-  imagePullPolicy: IfNotPresent
-  args:
-    - "-c"
-    - "listen_addresses=127.0.0.1"
-    - "-c"
-    - "port={{ $port }}"
-    - "-c"
-    - "dynamic_shared_memory_type=mmap"
-    - "-c"
-    - "fsync=off"
-    - "-c"
-    - "synchronous_commit=off"
-    - "-c"
-    - "full_page_writes=off"
-  env:
-    - {name: POSTGRES_USER, value: "qa_ephemeral"}
-    - {name: POSTGRES_PASSWORD, value: "scratch"}
-    - {name: POSTGRES_DB, value: "postgres"}
-    - {name: PGDATA, value: "/var/lib/postgresql/data/pgdata"}
-  readinessProbe:
-    exec:
-      command: ["pg_isready", "-h", "127.0.0.1", "-p", {{ $port | quote }}, "-U", "qa_ephemeral", "-d", "postgres"]
-    periodSeconds: 5
-    timeoutSeconds: 2
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: {{ $uid }}
-    runAsGroup: {{ $uid }}
-    allowPrivilegeEscalation: false
-    readOnlyRootFilesystem: true
-    capabilities: {drop: [ALL]}
-    seccompProfile: {type: RuntimeDefault}
-  resources:
-    {{- toYaml $pg.resources | nindent 4 }}
-  volumeMounts:
-    - {name: qa-pg-data, mountPath: /var/lib/postgresql/data}
-    - {name: qa-pg-run, mountPath: /var/run/postgresql}
-    - {name: qa-pg-tmp, mountPath: /tmp}
-{{- end -}}
-{{- end -}}
-
-{{- define "butlers.qaEphemeralPostgresVolumes" -}}
-{{- if include "butlers.qaEphemeralPostgresEnabled" . -}}
-{{- $pg := .Values.qaEphemeralPostgres }}
-- name: qa-pg-data
-  emptyDir: {sizeLimit: {{ $pg.dataSizeLimit | quote }}}
-- name: qa-pg-run
-  emptyDir: {sizeLimit: {{ $pg.tmpSizeLimit | quote }}}
-- name: qa-pg-tmp
-  emptyDir: {sizeLimit: {{ $pg.tmpSizeLimit | quote }}}
 {{- end -}}
 {{- end -}}

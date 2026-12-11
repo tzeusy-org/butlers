@@ -19,8 +19,7 @@
 // untouched and the badge read "Healthy" the morning after the run died.
 // A failed run now out-ranks the freshness verdict in the badge, and the run
 // gets its own row. result="unknown" is the absence of a signal -- it never
-// moves the badge in either direction, exactly as the QA source raises no
-// finding on it (core/qa/sources/infra_state.py).
+// moves the badge in either direction.
 //
 // bu-ivuf9u: the off-node restic copy gets its own row. A local dump and its
 // volume die together on single-node storage, so "Healthy" says nothing about

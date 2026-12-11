@@ -667,18 +667,16 @@ async def test_green_health_alone_never_completes_the_semantic_readiness_phase(m
     assert exc_info.value.phase == "semantic-readiness"
 
     from butlers.core.deploy_readiness import ReadinessReceipt, resolve_target
-    from butlers.core.qa.patrol_provenance import QaPatrolContract
 
     entry = type(
         "E",
         (),
         {
-            "name": "qa",
+            "name": "health",
             "liveness_ttl_seconds": 300,
-            "qa_patrol_contract": QaPatrolContract(("infra_state",), 10),
         },
     )
-    receipt = ReadinessReceipt(False, "recommended", ("fleet",), 1, 0, 0.0, 2100.0, 2100.0)
+    receipt = ReadinessReceipt(False, "recommended", ("fleet",), 1, 0.0, 900.0, 900.0)
     monkeypatch.setattr(
         "butlers.core.deploy.await_sustained_readiness", AsyncMock(return_value=receipt)
     )

@@ -57,11 +57,9 @@ def test_dnd_and_runtime_attention_fences_are_explicit_rows() -> None:
     outbox = expected_privileges("runtime_attention_outbox")
     assert {r for r, p in outbox.items() if p} == {"butler_switchboard_rw"}
     exports = expected_privileges("qa_publication_exports")
-    assert {r for r, p in exports.items() if p} == {"butler_qa_rw"}
-    assert exports["butler_qa_rw"] == frozenset({"SELECT", "INSERT"})
+    assert {r for r, p in exports.items() if p} == set()
     handoffs = expected_privileges("qa_handoffs")
-    assert {r for r, p in handoffs.items() if p} == {"butler_qa_rw"}
-    assert handoffs["butler_qa_rw"] == frozenset({"SELECT", "INSERT", "UPDATE"})
+    assert {r for r, p in handoffs.items() if p} == set()
 
 
 def test_wa_bridge_relations_are_in_the_manifest() -> None:
@@ -88,8 +86,10 @@ def test_widened_grant_fails() -> None:
 
 def test_narrowed_grant_fails() -> None:
     rows = _manifest_catalog()
-    rows["state"]["butler_qa_rw"] = frozenset()
-    assert diff_public_catalog(_catalog(rows)) == ["state butler_qa_rw: manifest SELECT catalog -"]
+    rows["state"]["butler_general_rw"] = frozenset()
+    assert diff_public_catalog(_catalog(rows)) == [
+        "state butler_general_rw: manifest SELECT catalog -"
+    ]
 
 
 def test_partition_is_checked_against_its_parent_row() -> None:
@@ -97,9 +97,9 @@ def test_partition_is_checked_against_its_parent_row() -> None:
     rows["token_usage_ledger_202701"] = dict(rows["token_usage_ledger"])
     parents = {"token_usage_ledger_202701": "token_usage_ledger"}
     assert diff_public_catalog(_catalog(rows, parents)) == []
-    rows["token_usage_ledger_202701"]["butler_qa_rw"] = frozenset()
+    rows["token_usage_ledger_202701"]["butler_general_rw"] = frozenset()
     assert diff_public_catalog(_catalog(rows, parents)) == [
-        "token_usage_ledger_202701 butler_qa_rw: manifest SELECT,INSERT,UPDATE,DELETE catalog -"
+        "token_usage_ledger_202701 butler_general_rw: manifest SELECT,INSERT,UPDATE,DELETE catalog -"
     ]
 
 

@@ -95,9 +95,7 @@ def _make_mcp_server(tool_results: dict[str, dict]) -> MagicMock:
 async def test_none_mcp_server_short_circuits_without_touching_pool() -> None:
     pool = MagicMock()
     pool.fetchrow = AsyncMock(side_effect=AssertionError("pool should not be queried"))
-    result = await sc.try_structured_classification(
-        pool, mcp_server=None, prompt="hi", include_bug_report=False
-    )
+    result = await sc.try_structured_classification(pool, mcp_server=None, prompt="hi")
     assert result is None
 
 
@@ -111,9 +109,7 @@ async def test_non_api_runtime_returns_none_without_calling_adapter() -> None:
         ),
         patch(f"{_MODULE}.create_adapter") as mock_create_adapter,
     ):
-        result = await sc.try_structured_classification(
-            pool, mcp_server=mcp, prompt="hi", include_bug_report=False
-        )
+        result = await sc.try_structured_classification(pool, mcp_server=mcp, prompt="hi")
     assert result is None
     mock_create_adapter.assert_not_called()
 
@@ -129,9 +125,7 @@ async def test_quota_exhausted_returns_none_without_failover_hunt() -> None:
         patch(f"{_MODULE}.check_token_quota", AsyncMock(return_value=_blocked_quota())),
         patch(f"{_MODULE}.next_same_tier_candidate") as mock_next,
     ):
-        result = await sc.try_structured_classification(
-            pool, mcp_server=mcp, prompt="hi", include_bug_report=False
-        )
+        result = await sc.try_structured_classification(pool, mcp_server=mcp, prompt="hi")
     assert result is None
     mock_next.assert_not_called()
 
@@ -140,9 +134,7 @@ async def test_no_catalog_entry_returns_none() -> None:
     pool = MagicMock()
     mcp = _make_mcp_server({})
     with patch(f"{_MODULE}.resolve_model_with_effective_tier", AsyncMock(return_value=None)):
-        result = await sc.try_structured_classification(
-            pool, mcp_server=mcp, prompt="hi", include_bug_report=False
-        )
+        result = await sc.try_structured_classification(pool, mcp_server=mcp, prompt="hi")
     assert result is None
 
 
@@ -169,7 +161,6 @@ async def test_valid_decision_executes_in_process_and_returns_result() -> None:
             pool,
             mcp_server=mcp,
             prompt="I have a headache",
-            include_bug_report=False,
             butler_name="switchboard",
         )
 
@@ -225,7 +216,6 @@ async def test_valid_decision_executes_sync_tool_fn_without_typeerror() -> None:
             pool,
             mcp_server=mcp,
             prompt="I have a headache",
-            include_bug_report=False,
             butler_name="switchboard",
         )
 
@@ -233,33 +223,7 @@ async def test_valid_decision_executes_sync_tool_fn_without_typeerror() -> None:
     assert result.tool_calls[0]["result"] == {"status": "accepted", "butler": "health"}
 
 
-async def test_include_bug_report_offers_both_tools() -> None:
-    pool = MagicMock()
-    captured_tools = {}
-
-    async def _invoke_structured(*, tools, **kwargs):
-        captured_tools["tools"] = tools
-        return ([_route_call("health")], None, {"input_tokens": 1, "output_tokens": 1})
-
-    adapter = MagicMock()
-    adapter.invoke_structured = AsyncMock(side_effect=_invoke_structured)
-    mcp = _make_mcp_server({})
-
-    with (
-        patch(f"{_MODULE}.resolve_model_with_effective_tier", AsyncMock(return_value=_catalog())),
-        patch(f"{_MODULE}.check_token_quota", AsyncMock(return_value=_allowed_quota())),
-        patch(f"{_MODULE}.create_adapter", return_value=adapter),
-        patch(f"{_MODULE}.record_token_usage", AsyncMock()),
-    ):
-        await sc.try_structured_classification(
-            pool, mcp_server=mcp, prompt="hi", include_bug_report=True
-        )
-
-    names = {t["name"] for t in captured_tools["tools"]}
-    assert names == {"route_to_butler", "file_bug_report"}
-
-
-async def test_include_question_lane_offers_four_tools() -> None:
+async def test_include_question_lane_offers_three_tools() -> None:
     pool = MagicMock()
     captured_tools = {}
 
@@ -281,12 +245,11 @@ async def test_include_question_lane_offers_four_tools() -> None:
             pool,
             mcp_server=mcp,
             prompt="hi",
-            include_bug_report=True,
             include_question_lane=True,
         )
 
     names = {t["name"] for t in captured_tools["tools"]}
-    assert names == {"route_to_butler", "file_bug_report", "answer_question", "cannot_answer"}
+    assert names == {"route_to_butler", "answer_question", "cannot_answer"}
 
 
 async def test_question_fixture_selects_answer_question_with_scope_and_target() -> None:
@@ -324,7 +287,6 @@ async def test_question_fixture_selects_answer_question_with_scope_and_target() 
             pool,
             mcp_server=mcp,
             prompt="How much did I spend on groceries this month?",
-            include_bug_report=True,
             include_question_lane=True,
             butler_name="switchboard",
         )
@@ -377,7 +339,6 @@ async def test_cannot_answer_call_validates_and_executes() -> None:
             pool,
             mcp_server=mcp,
             prompt="What is the meaning of life?",
-            include_bug_report=True,
             include_question_lane=True,
         )
 
@@ -404,9 +365,7 @@ async def test_schema_invalid_retries_once_then_falls_back_to_none() -> None:
         patch(f"{_MODULE}.create_adapter", return_value=adapter),
         patch(f"{_MODULE}.record_token_usage", AsyncMock()),
     ):
-        result = await sc.try_structured_classification(
-            pool, mcp_server=mcp, prompt="hi", include_bug_report=False
-        )
+        result = await sc.try_structured_classification(pool, mcp_server=mcp, prompt="hi")
 
     assert result is None
     assert adapter.invoke_structured.await_count == 2
@@ -430,9 +389,7 @@ async def test_schema_invalid_then_valid_retry_succeeds() -> None:
         patch(f"{_MODULE}.create_adapter", return_value=adapter),
         patch(f"{_MODULE}.record_token_usage", AsyncMock()),
     ):
-        result = await sc.try_structured_classification(
-            pool, mcp_server=mcp, prompt="hi", include_bug_report=False
-        )
+        result = await sc.try_structured_classification(pool, mcp_server=mcp, prompt="hi")
 
     assert result is not None
     assert result.tool_calls[0]["input"] == {"butler": "health", "prompt": "help with this"}
@@ -462,9 +419,7 @@ async def test_eligible_exception_fails_over_to_next_api_candidate() -> None:
         patch(f"{_MODULE}.next_same_tier_candidate", AsyncMock(return_value=next_candidate)),
         patch(f"{_MODULE}.record_token_usage", AsyncMock()),
     ):
-        result = await sc.try_structured_classification(
-            pool, mcp_server=mcp, prompt="hi", include_bug_report=False
-        )
+        result = await sc.try_structured_classification(pool, mcp_server=mcp, prompt="hi")
 
     assert result is not None
     assert result.model == "claude-haiku-fallback"
@@ -483,7 +438,7 @@ async def test_failover_landing_on_non_api_candidate_returns_none() -> None:
         patch(f"{_MODULE}.next_same_tier_candidate", AsyncMock(return_value=non_api_candidate)),
     ):
         result = await sc.try_structured_classification(
-            pool, mcp_server=_make_mcp_server({}), prompt="hi", include_bug_report=False
+            pool, mcp_server=_make_mcp_server({}), prompt="hi"
         )
 
     assert result is None
@@ -501,7 +456,7 @@ async def test_ineligible_exception_returns_none_without_failover_hunt() -> None
         patch(f"{_MODULE}.next_same_tier_candidate") as mock_next,
     ):
         result = await sc.try_structured_classification(
-            pool, mcp_server=_make_mcp_server({}), prompt="hi", include_bug_report=False
+            pool, mcp_server=_make_mcp_server({}), prompt="hi"
         )
 
     assert result is None
@@ -519,7 +474,7 @@ async def test_failover_exhausted_returns_none() -> None:
         patch(f"{_MODULE}.next_same_tier_candidate", AsyncMock(return_value=None)),
     ):
         result = await sc.try_structured_classification(
-            pool, mcp_server=_make_mcp_server({}), prompt="hi", include_bug_report=False
+            pool, mcp_server=_make_mcp_server({}), prompt="hi"
         )
 
     assert result is None
@@ -546,7 +501,7 @@ async def test_failover_stops_at_safety_cap_when_all_api_candidates_fail() -> No
         ) as mock_next,
     ):
         result = await sc.try_structured_classification(
-            pool, mcp_server=_make_mcp_server({}), prompt="hi", include_bug_report=False
+            pool, mcp_server=_make_mcp_server({}), prompt="hi"
         )
 
     assert result is None
@@ -602,17 +557,6 @@ class TestValidateToolCall:
             }
             assert sc._validate_tool_call(call) is False
 
-    def test_file_bug_report_requires_summary(self):
-        assert (
-            sc._validate_tool_call({"name": "file_bug_report", "input": {"summary": "broken"}})
-            is True
-        )
-        assert sc._validate_tool_call({"name": "file_bug_report", "input": {}}) is False
-
-    def test_file_bug_report_rejects_out_of_range_severity(self):
-        call = {"name": "file_bug_report", "input": {"summary": "x", "severity": 9}}
-        assert sc._validate_tool_call(call) is False
-
     def test_unknown_tool_name_rejected(self):
         assert sc._validate_tool_call({"name": "shell_exec", "input": {}}) is False
 
@@ -651,9 +595,7 @@ async def test_a_refused_ceiling_never_invokes_the_adapter_and_falls_back_to_the
         patch(f"{_MODULE}.next_same_tier_candidate") as mock_next,
         caplog.at_level("WARNING"),
     ):
-        result = await sc.try_structured_classification(
-            pool, mcp_server=mcp, prompt="hi", include_bug_report=False
-        )
+        result = await sc.try_structured_classification(pool, mcp_server=mcp, prompt="hi")
 
     assert result is None
     mock_create_adapter.assert_not_called()
@@ -670,7 +612,7 @@ async def test_a_readable_ceiling_still_runs_the_structured_call() -> None:
         patch(f"{_MODULE}.create_adapter", return_value=adapter),
     ):
         result = await sc.try_structured_classification(
-            pool, mcp_server=_make_mcp_server({}), prompt="hi", include_bug_report=False
+            pool, mcp_server=_make_mcp_server({}), prompt="hi"
         )
 
     assert result is not None

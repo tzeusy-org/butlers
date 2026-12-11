@@ -1910,61 +1910,6 @@ _HOME_DETERMINISTIC_JOB_HANDLERS: dict[str, _DeterministicScheduleJobHandler] = 
 
 
 # ---------------------------------------------------------------------------
-# QA butler jobs
-# ---------------------------------------------------------------------------
-
-
-async def _run_qa_patrol_job(
-    pool: asyncpg.Pool,
-    job_args: dict[str, Any] | None,
-) -> dict[str, Any]:
-    """Run the QA patrol cycle via the active QaModule instance."""
-    del pool, job_args
-    from butlers.modules.qa import get_active_instance
-
-    qa = get_active_instance()
-    if qa is None:
-        logger.warning("qa_patrol job: QaModule not active — skipping")
-        return {"skipped": True, "reason": "qa_module_not_active"}
-    await qa.run_patrol_tick()
-    return {"status": "completed"}
-
-
-async def _run_qa_pr_status_check_job(
-    pool: asyncpg.Pool,
-    job_args: dict[str, Any] | None,
-) -> dict[str, Any]:
-    """Run the QA PR status check via the active QaModule instance."""
-    del job_args
-    from butlers.modules.qa import get_active_instance
-
-    qa = get_active_instance()
-    if qa is None:
-        logger.warning("qa_pr_status_check job: QaModule not active — skipping")
-        return {"skipped": True, "reason": "qa_module_not_active"}
-
-    gh_token = await qa._resolve_gh_token()
-
-    await qa._check_pr_statuses(pool, gh_token)
-    return {"status": "completed"}
-
-
-async def _run_qa_evidence_cleanup_job(
-    pool: asyncpg.Pool,
-    job_args: dict[str, Any] | None,
-) -> dict[str, Any]:
-    """Run the QA raw evidence retention cleanup via the active QaModule instance."""
-    del pool, job_args
-    from butlers.modules.qa import get_active_instance
-
-    qa = get_active_instance()
-    if qa is None:
-        logger.warning("qa_evidence_cleanup job: QaModule not active — skipping")
-        return {"skipped": True, "reason": "qa_module_not_active"}
-    return await qa.run_scheduled_evidence_cleanup()
-
-
-# ---------------------------------------------------------------------------
 # Chronicler jobs
 # ---------------------------------------------------------------------------
 
@@ -2630,12 +2575,6 @@ def _build_deterministic_schedule_job_registry() -> dict[
             "security_question_cycle": _run_switchboard_security_question_cycle_job,
             **_MEMORY_MAINTENANCE_JOB_HANDLERS,
             **_retention_pruner_job_handlers("switchboard"),
-        },
-        "qa": {
-            "qa_patrol": _run_qa_patrol_job,
-            "qa_pr_status_check": _run_qa_pr_status_check_job,
-            "qa_evidence_cleanup": _run_qa_evidence_cleanup_job,
-            **_retention_pruner_job_handlers("qa"),
         },
     }
     for butler_name, jobs in registry.items():

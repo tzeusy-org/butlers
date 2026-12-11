@@ -83,9 +83,6 @@ const CirclesPage = shellPage('/entities/circles')
 const IngestionConnectorsPage = shellPage('/ingestion/connectors')
 const IngestionFiltersPage = shellPage('/ingestion/filters')
 const ConnectorDetailPage = shellPage('/ingestion/connectors/:connectorType/:endpointIdentity')
-const QaOverviewPage = shellPage('/qa')
-const QaPatrolDetailPage = shellPage('/qa/patrols/:patrolId')
-const QaInvestigationDetailPage = shellPage('/qa/investigations/:attemptId')
 const CalendarWorkspacePage = shellPage('/calendar')
 const ChroniclesPage = shellPage('/chronicles')
 const SystemPage = shellPage('/system')
@@ -188,15 +185,6 @@ export const routes: RouteObject[] = [
           element: routeElement(<ChroniclesPage />),
         },
         { path: '/chronicles/episodes/:episodeId', element: <ChroniclesEpisodeRedirect /> },
-        // QA Staffer routes
-        { path: '/qa', element: routeElement(<QaOverviewPage />) },
-        { path: '/qa/patrols/:patrolId', element: routeElement(<QaPatrolDetailPage />) },
-        // The flat /qa/investigations index was folded into /qa itself, whose
-        // filters (severity/since/state/butler) are now URL-persisted —
-        // bu-86c4c.19 (JARVIS audit move 14, "one canonical case index").
-        // Legacy bookmarks forward to the merged page.
-        { path: '/qa/investigations', element: <Navigate to="/qa" replace /> },
-        { path: '/qa/investigations/:attemptId', element: routeElement(<QaInvestigationDetailPage />) },
         // Ingestion routes — first-class sub-routes in the Dispatch visual
         // language, with 301-equivalent redirects from legacy ?tab= URLs.
         //

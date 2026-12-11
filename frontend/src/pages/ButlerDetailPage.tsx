@@ -78,11 +78,6 @@ const ButlerHealthMeasurementsTab = lazy(
   () => import("@/components/butler-detail/ButlerHealthMeasurementsTab.tsx"),
 );
 
-// QA butler tabs (lazy)
-const ButlerQaInvestigationsTab = lazy(
-  () => import("@/components/butler-detail/ButlerQaInvestigationsTab.tsx"),
-);
-
 // General butler tabs (lazy)
 const ButlerGeneralCollectionsTab = lazy(
   () => import("@/components/general/ButlerGeneralCollectionsTab.tsx"),
@@ -191,7 +186,6 @@ export default function ButlerDetailPage() {
   const showFinancesTab = name === "finance";
   const showDevicesTab = name === "home";
   const showTasteTab = name === "lifestyle";
-  const showInvestigationsTab = name === "qa";
   const showContactsTab = name === "relationship";
   const showTripsTab = name === "travel";
 
@@ -280,9 +274,6 @@ export default function ButlerDetailPage() {
             {showFinancesTab && <DetailTabTrigger value="finances">Finances</DetailTabTrigger>}
             {showDevicesTab && <DetailTabTrigger value="devices">Devices</DetailTabTrigger>}
             {showTasteTab && <DetailTabTrigger value="taste">Taste</DetailTabTrigger>}
-            {showInvestigationsTab && (
-              <DetailTabTrigger value="investigations">Investigations</DetailTabTrigger>
-            )}
             {showContactsTab && <DetailTabTrigger value="contacts">Contacts</DetailTabTrigger>}
             {showTripsTab && <DetailTabTrigger value="trips">Trips</DetailTabTrigger>}
             <DetailTabTrigger value="system">System</DetailTabTrigger>
@@ -397,15 +388,6 @@ export default function ButlerDetailPage() {
             <TabsContent value="taste">
               <Suspense fallback={<Skeleton className="h-64 w-full rounded-lg" />}>
                 <ButlerLifestyleTasteTab />
-              </Suspense>
-            </TabsContent>
-          )}
-
-
-          {showInvestigationsTab && (
-            <TabsContent value="investigations">
-              <Suspense fallback={<TabFallback label="investigations" />}>
-                <ButlerQaInvestigationsTab />
               </Suspense>
             </TabsContent>
           )}

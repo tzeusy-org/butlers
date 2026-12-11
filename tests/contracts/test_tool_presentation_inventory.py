@@ -193,8 +193,6 @@ async def _core_catalog_and_listing(butler_name: str, groups: tuple[str, ...]):
             {
                 "route.execute",
                 "cancel_session",
-                "report_error",
-                "get_healing_status",
                 "state_get",
                 "state_set",
                 "state_delete",
@@ -205,7 +203,7 @@ async def _core_catalog_and_listing(butler_name: str, groups: tuple[str, ...]):
         (
             "general",
             ("switchboard_routing",),
-            {"route.execute", "cancel_session", "report_error", "get_healing_status"},
+            {"route.execute", "cancel_session"},
             {"ingest", "connector.heartbeat", "route_to_butler"},
         ),
         (
@@ -214,12 +212,9 @@ async def _core_catalog_and_listing(butler_name: str, groups: tuple[str, ...]):
             {
                 "route.execute",
                 "cancel_session",
-                "report_error",
-                "get_healing_status",
                 "answer_question",
                 "cannot_answer",
                 "connector.heartbeat",
-                "file_bug_report",
                 "ingest",
                 "route_to_butler",
                 "attachment_materialize",
@@ -232,8 +227,6 @@ async def _core_catalog_and_listing(butler_name: str, groups: tuple[str, ...]):
             {
                 "route.execute",
                 "cancel_session",
-                "report_error",
-                "get_healing_status",
                 "get_attachment",
                 "attachment_view",
                 "attachment_read",
@@ -247,8 +240,6 @@ async def _core_catalog_and_listing(butler_name: str, groups: tuple[str, ...]):
             {
                 "route.execute",
                 "cancel_session",
-                "report_error",
-                "get_healing_status",
                 *(f"deadline_{verb}" for verb in ("create", "update", "list", "delete")),
                 *(f"event_chain_{verb}" for verb in ("create", "update", "list", "delete")),
                 *(f"seasonal_period_{verb}" for verb in ("create", "update", "list", "delete")),
@@ -260,7 +251,7 @@ async def _core_catalog_and_listing(butler_name: str, groups: tuple[str, ...]):
         (
             "switchboard",
             ("delegation",),
-            {"route.execute", "cancel_session", "report_error", "get_healing_status"},
+            {"route.execute", "cancel_session"},
             {"delegate_ask", "delegate_receive", "delegate_answer", "delegate_wake"},
         ),
     ),

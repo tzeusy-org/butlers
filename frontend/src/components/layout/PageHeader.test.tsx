@@ -204,10 +204,10 @@ describe("PageHeader", () => {
     window.removeEventListener(OPEN_ENTITY_FINDER_EVENT, openListener);
   });
 
-  it("uppercases known acronyms in auto-built breadcrumbs (qa -> QA)", () => {
+  it("uppercases known acronyms in auto-built breadcrumbs (api -> API)", () => {
     act(() => {
       root.render(
-        <MemoryRouter initialEntries={["/qa"]}>
+        <MemoryRouter initialEntries={["/api"]}>
           <PageHeader />
         </MemoryRouter>,
       );
@@ -215,29 +215,29 @@ describe("PageHeader", () => {
 
     const nav = container.querySelector("nav");
     expect(nav).not.toBeNull();
-    expect(nav?.textContent).toContain("QA");
-    expect(nav?.textContent).not.toContain("Qa");
+    expect(nav?.textContent).toContain("API");
+    expect(nav?.textContent).not.toContain("Api");
   });
 
-  it("uppercases known acronyms even in nested segments (qa/investigations)", () => {
+  it("uppercases known acronyms even in nested segments (api/ui)", () => {
     act(() => {
       root.render(
-        <MemoryRouter initialEntries={["/qa/investigations"]}>
+        <MemoryRouter initialEntries={["/api/ui"]}>
           <PageHeader />
         </MemoryRouter>,
       );
     });
 
     const nav = container.querySelector("nav");
-    expect(nav?.textContent).toContain("QA");
-    expect(nav?.textContent).toContain("Investigations");
-    expect(nav?.textContent).not.toContain("Qa /");
+    expect(nav?.textContent).toContain("API");
+    expect(nav?.textContent).toContain("UI");
+    expect(nav?.textContent).not.toContain("Api /");
   });
 
   it("applies the dossier eyebrow typography to the breadcrumb nav", () => {
     act(() => {
       root.render(
-        <MemoryRouter initialEntries={["/qa"]}>
+        <MemoryRouter initialEntries={["/api"]}>
           <PageHeader />
         </MemoryRouter>,
       );

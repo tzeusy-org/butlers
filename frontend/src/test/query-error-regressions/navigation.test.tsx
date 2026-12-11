@@ -20,7 +20,7 @@ vi.mock("@/api/index.ts", async (original) => ({
   triggerButler: vi.fn(),
 }));
 // These independent shell feeds are not the read identities under test.
-vi.mock("@/hooks/use-qa-badge", () => ({ useBadgeCounts: () => ({}) }));
+vi.mock("@/hooks/use-nav-badges", () => ({ useBadgeCounts: () => ({}) }));
 vi.mock("@/hooks/use-bus-aware-poll-interval", () => ({ useBusAwarePollInterval: () => 60_000 }));
 
 const clients: QueryClient[] = [];

@@ -378,18 +378,13 @@ async def test_reconcile_opened_writes_first_detected_marker(monkeypatch):
     assert append_mock.await_args.kwargs["result"] == "detected"
 
 
-async def test_reconcile_l1_escalation_due_opens_healing_case(monkeypatch):
+async def test_reconcile_l1_escalation_due_writes_escalated_audit(monkeypatch):
     fp = _drift_fingerprint(_DRIFT[0])
     monkeypatch.setattr(
         "butlers.jobs.deploy_drift.reconcile_snapshot",
         AsyncMock(return_value=[_transition(fp, "escalation_due", escalation_level="L1")]),
     )
-    attempt_id = uuid4()
-    create_mock = AsyncMock(return_value=(attempt_id, True))
-    update_mock = AsyncMock(return_value=True)
     append_mock = AsyncMock()
-    monkeypatch.setattr("butlers.jobs.deploy_drift.create_or_join_attempt", create_mock)
-    monkeypatch.setattr("butlers.jobs.deploy_drift.update_attempt_status", update_mock)
     monkeypatch.setattr("butlers.jobs.deploy_drift.audit_router.append", append_mock)
 
     result = await reconcile_drift_conditions(object(), _report(_DRIFT))
@@ -399,38 +394,26 @@ async def test_reconcile_l1_escalation_due_opens_healing_case(monkeypatch):
             "fingerprint": fp,
             "transition": "escalation_due",
             "escalated": True,
-            "healing_attempt_id": str(attempt_id),
         }
     ]
-    create_mock.assert_awaited_once()
-    assert create_mock.await_args.kwargs["fingerprint"] == fp
-    assert create_mock.await_args.kwargs["exception_type"] == "MigrationDriftDetected"
-    update_mock.assert_awaited_once()
-    assert update_mock.await_args.args[1] == attempt_id
-    assert update_mock.await_args.args[2] == "unfixable"
-    assert "human action required" in update_mock.await_args.kwargs["error_detail"]
     append_mock.assert_awaited_once()
     assert append_mock.await_args.args[2] == "migration_drift_escalated"
     assert append_mock.await_args.kwargs["result"] == "escalated"
 
 
-async def test_reconcile_l2_reescalation_does_not_open_new_healing_case(monkeypatch):
-    """AC4: L2+ due transitions must write a distinct marker WITHOUT creating
-    another healing_attempts row."""
+async def test_reconcile_l2_reescalation_writes_reescalated_marker(monkeypatch):
+    """AC4: L2+ due transitions must write a distinct marker."""
     fp = _drift_fingerprint(_DRIFT[0])
     monkeypatch.setattr(
         "butlers.jobs.deploy_drift.reconcile_snapshot",
         AsyncMock(return_value=[_transition(fp, "escalation_due", escalation_level="L3")]),
     )
-    create_mock = AsyncMock()
     append_mock = AsyncMock()
-    monkeypatch.setattr("butlers.jobs.deploy_drift.create_or_join_attempt", create_mock)
     monkeypatch.setattr("butlers.jobs.deploy_drift.audit_router.append", append_mock)
 
     result = await reconcile_drift_conditions(object(), _report(_DRIFT))
 
     assert result == [{"fingerprint": fp, "transition": "escalation_due", "escalation_level": "L3"}]
-    create_mock.assert_not_awaited()
     append_mock.assert_awaited_once()
     assert append_mock.await_args.args[2] == "migration_drift_reescalated"
     assert append_mock.await_args.kwargs["result"] == "reescalated"
@@ -473,7 +456,7 @@ async def test_reconcile_escalation_failure_degrades_not_crash(monkeypatch):
         AsyncMock(return_value=[_transition(fp, "escalation_due", escalation_level="L1")]),
     )
     monkeypatch.setattr(
-        "butlers.jobs.deploy_drift.create_or_join_attempt",
+        "butlers.jobs.deploy_drift.audit_router.append",
         AsyncMock(side_effect=RuntimeError("db down")),
     )
 

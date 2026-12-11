@@ -7,7 +7,6 @@ import type {
   DelegationLedgerEntry,
   Issue,
   NotificationStats,
-  QaSummary,
   TimelineEvent,
 } from "@/api/types";
 import { deriveOverviewTriageModel } from "./model";
@@ -114,68 +113,11 @@ function notificationStats(
   };
 }
 
-function qaSummary(overrides: Partial<QaSummary> = {}): QaSummary {
-  return {
-    staffer_status: "healthy",
-    last_patrol_at: null,
-    next_patrol_at: null,
-    last_patrol: null,
-    stats_24h: {
-      patrols_completed: 1,
-      total_findings: 0,
-      novel_findings: 0,
-      dispatched_investigations: 0,
-      prs_opened: 0,
-    },
-    stats_all_time: {
-      total_patrols: 1,
-      total_findings: 0,
-      novel_findings: 0,
-      dispatched_investigations: 0,
-      prs_merged: 0,
-      prs_failed: 0,
-      success_rate: 0,
-    },
-    kpis: {
-      prs_landed_24h: 0,
-      mttr_24h_seconds: null,
-      self_resolved_7d_pct: 0,
-      active_cases_now: 0,
-      failed_24h: 0,
-      prs_landed_prior_24h: 0,
-      mttr_prior_24h_seconds: null,
-      self_resolved_prior_7d_pct: null,
-      failed_prior_24h: 0,
-    },
-    active_breakdown: {
-      awaiting_ci: 0,
-      escalated_open_cases: 0,
-    },
-    active_sources: [],
-    circuit_breaker: {
-      tripped: false,
-      consecutive_failures: 0,
-      threshold: 5,
-    },
-    credentials_status: {
-      gh_token_present: null,
-      git_author_name_present: null,
-      git_author_email_present: null,
-      provisioning_hint: null,
-    },
-    port: null,
-    model: null,
-    patrol_interval_minutes: null,
-    runtime_credential_alert: null,
-    ...overrides,
-  };
-}
-
 describe("deriveOverviewTriageModel", () => {
   it("sorts needs-attention rows by severity, equal-severity kinds keeping stable concatenation order", () => {
     // What this actually proves: the critical issue sorts to the top and the
     // medium issue to the bottom (severity ordering). The middle rows
-    // [runtime, approval, notification, qa] are ALL severity "medium", so their
+    // [runtime, approval, notification] are ALL severity "medium", so their
     // relative order is the stable-sort tiebreak (the source concatenation
     // order deriveOverviewTriageModel builds them in), NOT an inherent
     // kind-priority ranking. The genuine critical-first / actionability case is
@@ -200,9 +142,6 @@ describe("deriveOverviewTriageModel", () => {
         ],
         approvalMetrics: approvalMetrics({ total_pending: 2 }),
         notificationStats: notificationStats({ failed: 3 }),
-        qaSummary: qaSummary({
-          kpis: { ...qaSummary().kpis, active_cases_now: 1 },
-        }),
       },
       { now: NOW },
     );
@@ -212,11 +151,10 @@ describe("deriveOverviewTriageModel", () => {
       "runtime",
       "approval",
       "notification",
-      "qa",
       "issue",
     ]);
     expect(model.attentionRows[0]?.title).toBe("Current critical issue");
-    expect(model.attentionRows[5]?.title).toBe("Recent medium issue");
+    expect(model.attentionRows[4]?.title).toBe("Recent medium issue");
   });
 
   it("sorts within-severity by first_seen_at ascending (older first, spec D4)", () => {
@@ -779,254 +717,6 @@ describe("deriveOverviewTriageModel", () => {
     });
   });
 
-  it("keeps QA clean states quiet and surfaces QA error states", () => {
-    const cleanModel = deriveOverviewTriageModel(
-      {
-        qaSummary: qaSummary(),
-      },
-      { now: NOW },
-    );
-    expect(cleanModel.attentionRows.some((row) => row.kind === "qa")).toBe(
-      false,
-    );
-    expect(cleanModel.nowRows.some((row) => row.kind === "qa")).toBe(false);
-
-    const errorModel = deriveOverviewTriageModel(
-      {
-        qaSummary: qaSummary({
-          last_patrol: {
-            id: "patrol-1",
-            started_at: "2026-05-14T11:00:00.000Z",
-            completed_at: "2026-05-14T11:01:00.000Z",
-            status: "error",
-            findings_count: 0,
-            novel_count: 0,
-            dispatched_count: 0,
-            log_lookback_minutes: 60,
-            sources_polled: ["sessions"],
-            error_detail: null,
-          },
-        }),
-      },
-      { now: NOW },
-    );
-
-    expect(
-      errorModel.attentionRows.find((row) => row.kind === "qa"),
-    ).toMatchObject({
-      severity: "high",
-      title: "QA patrol failed",
-      detail: "Last patrol ended in a failed state.",
-    });
-    expect(errorModel.nowRows.find((row) => row.kind === "qa")).toMatchObject({
-      label: "QA patrol failed",
-    });
-  });
-
-  it("surfaces an unknown persisted QA patrol status instead of calm attention", () => {
-    const model = deriveOverviewTriageModel(
-      {
-        qaSummary: qaSummary({
-          staffer_status: "unknown_patrol_status",
-          last_patrol: {
-            id: "patrol-future-status",
-            started_at: "2026-05-14T11:00:00.000Z",
-            completed_at: "2026-05-14T11:01:00.000Z",
-            status: "future_status",
-            findings_count: 0,
-            novel_count: 0,
-            dispatched_count: 0,
-            log_lookback_minutes: 60,
-            sources_polled: ["sessions"],
-            error_detail: null,
-          },
-        }),
-      },
-      { now: NOW },
-    );
-
-    expect(model.attentionRows.find((row) => row.kind === "qa")).toMatchObject({
-      severity: "high",
-      title: "QA patrol status unknown",
-      detail: "Latest QA patrol reported an unrecognized status. Inspect the patrol details.",
-    });
-    expect(model.nowRows.find((row) => row.kind === "qa")).toMatchObject({
-      label: "QA patrol status unknown",
-    });
-  });
-
-  it.each(["running", "clean", "findings_dispatched", "suppressed", "skipped_overlap"])(
-    "keeps a canonical non-error QA patrol status quiet even with detail (%s)",
-    (status) => {
-      const model = deriveOverviewTriageModel(
-        {
-          qaSummary: qaSummary({
-            last_patrol: {
-              id: `non-error-${status}`,
-              started_at: "2026-05-14T11:00:00.000Z",
-              completed_at: "2026-05-14T11:01:00.000Z",
-              status,
-              findings_count: 0,
-              novel_count: 0,
-              dispatched_count: 0,
-              log_lookback_minutes: 60,
-              sources_polled: ["sessions"],
-              error_detail: "legacy detail",
-            },
-          }),
-        },
-        { now: NOW },
-      );
-
-      expect(model.attentionRows.some((row) => row.kind === "qa")).toBe(false);
-      expect(model.nowRows.some((row) => row.kind === "qa")).toBe(false);
-    },
-  );
-
-  it("surfaces active QA investigations as attention", () => {
-    const model = deriveOverviewTriageModel(
-      {
-        qaSummary: qaSummary({
-          kpis: { ...qaSummary().kpis, active_cases_now: 2 },
-        }),
-      },
-      { now: NOW },
-    );
-
-    expect(model.attentionRows.find((row) => row.kind === "qa")).toMatchObject({
-      severity: "medium",
-      title: "2 active QA investigations",
-      detail: "QA has active investigation work.",
-      count: 2,
-    });
-    expect(model.nowRows.find((row) => row.kind === "qa")).toMatchObject({
-      label: "2 active QA investigations",
-    });
-  });
-
-  it("keeps completed QA dispatches out of attention and labels them as time-bounded activity", () => {
-    const model = deriveOverviewTriageModel(
-      {
-        qaSummary: qaSummary({
-          stats_24h: { ...qaSummary().stats_24h, dispatched_investigations: 1 },
-          kpis: { ...qaSummary().kpis, active_cases_now: 0 },
-        }),
-      },
-      { now: NOW },
-    );
-
-    expect(model.attentionRows.some((row) => row.kind === "qa")).toBe(false);
-    expect(model.nowRows.find((row) => row.kind === "qa")).toMatchObject({
-      label: "1 QA investigation dispatched in the last 24 hours",
-      detail: "Dispatched in the last 24 hours.",
-      count: 1,
-    });
-  });
-
-  it("keeps novel QA findings out of attention and labels them as time-bounded activity", () => {
-    const model = deriveOverviewTriageModel(
-      {
-        qaSummary: qaSummary({
-          stats_24h: {
-            ...qaSummary().stats_24h,
-            novel_findings: 1,
-            dispatched_investigations: 0,
-          },
-          kpis: { ...qaSummary().kpis, active_cases_now: 0 },
-        }),
-      },
-      { now: NOW },
-    );
-
-    expect(model.attentionRows.some((row) => row.kind === "qa")).toBe(false);
-    expect(model.nowRows.find((row) => row.kind === "qa")).toMatchObject({
-      label: "1 novel QA finding in the last 24 hours",
-      detail: "Recorded in the last 24 hours.",
-      count: 1,
-    });
-  });
-
-  it("does not surface a failed QA patrol that is older than one day", () => {
-    const model = deriveOverviewTriageModel(
-      {
-        qaSummary: qaSummary({
-          last_patrol: {
-            id: "historical-patrol",
-            started_at: "2026-05-13T10:00:00.000Z",
-            completed_at: "2026-05-13T10:01:00.000Z",
-            status: "error",
-            findings_count: 0,
-            novel_count: 0,
-            dispatched_count: 0,
-            log_lookback_minutes: 60,
-            sources_polled: ["sessions"],
-            error_detail: "historical scanner failure",
-          },
-        }),
-      },
-      { now: NOW },
-    );
-
-    expect(model.attentionRows.some((row) => row.kind === "qa")).toBe(false);
-    expect(model.nowRows.some((row) => row.kind === "qa")).toBe(false);
-  });
-
-  it("does not surface a future-dated failed QA patrol as current attention", () => {
-    const model = deriveOverviewTriageModel(
-      {
-        qaSummary: qaSummary({
-          last_patrol: {
-            id: "future-patrol",
-            started_at: "2026-05-14T12:10:00.000Z",
-            completed_at: "2026-05-14T12:11:00.000Z",
-            status: "error",
-            findings_count: 0,
-            novel_count: 0,
-            dispatched_count: 0,
-            log_lookback_minutes: 60,
-            sources_polled: ["sessions"],
-            error_detail: "clock-skewed scanner failure",
-          },
-        }),
-      },
-      { now: NOW },
-    );
-
-    expect(model.attentionRows.some((row) => row.kind === "qa")).toBe(false);
-    expect(model.nowRows.some((row) => row.kind === "qa")).toBe(false);
-  });
-
-  it.each([
-    ["at the twenty-four-hour start", "2026-05-13T12:00:00.000Z", true],
-    ["at now", "2026-05-14T12:00:00.000Z", true],
-    ["one millisecond before the start", "2026-05-13T11:59:59.999Z", false],
-    ["one millisecond after now", "2026-05-14T12:00:00.001Z", false],
-  ])("uses a closed twenty-four-hour QA patrol window %s", (_label, startedAt, isCurrent) => {
-    const model = deriveOverviewTriageModel(
-      {
-        qaSummary: qaSummary({
-          last_patrol: {
-            id: "patrol-boundary",
-            started_at: startedAt,
-            completed_at: startedAt,
-            status: "error",
-            findings_count: 0,
-            novel_count: 0,
-            dispatched_count: 0,
-            log_lookback_minutes: 60,
-            sources_polled: ["sessions"],
-            error_detail: "boundary sentinel",
-          },
-        }),
-      },
-      { now: NOW },
-    );
-
-    expect(model.attentionRows.some((row) => row.kind === "qa")).toBe(
-      isCurrent,
-    );
-  });
-
   it("uses current butlers only for promoted runtime KPIs", () => {
     const model = deriveOverviewTriageModel({
       boardRows: [
@@ -1069,23 +759,6 @@ describe("deriveOverviewTriageModel", () => {
     expect(model.nowRows.some((row) => row.id === "now:notifications")).toBe(
       false,
     );
-  });
-
-  it("emits a named error row for QA when qaSummaryError is true", () => {
-    const model = deriveOverviewTriageModel({
-      qaSummary: null,
-      qaSummaryError: true,
-    });
-
-    const errorRow = model.nowRows.find((row) => row.id === "now:qa:error");
-    expect(errorRow).toBeDefined();
-    expect(errorRow).toMatchObject({
-      kind: "error",
-      label: "QA status: unavailable",
-      href: "/qa",
-    });
-    // Should NOT emit a normal QA row
-    expect(model.nowRows.some((row) => row.id === "now:qa")).toBe(false);
   });
 
   it("emits a named error row for timeline when timelineError is true", () => {
@@ -1323,8 +996,6 @@ describe("deriveOverviewTriageModel", () => {
     const model = deriveOverviewTriageModel({
       notificationStats: notificationStats({ failed: 0 }),
       notificationStatsError: false,
-      qaSummary: qaSummary(),
-      qaSummaryError: false,
       timeline: [],
       timelineError: false,
     });
@@ -1485,12 +1156,12 @@ describe("deriveOverviewTriageModel — per-item approval attention rows (bu-86c
 });
 
 // ---------------------------------------------------------------------------
-// Severity-first stable ordering across kinds + QA circuit-breaker +
-// notifications source_available rows (bu-gcz9e.3).
+// Severity-first stable ordering across kinds + notifications source_available
+// rows (bu-gcz9e.3).
 // ---------------------------------------------------------------------------
 
 describe("deriveOverviewTriageModel — severity-first stable ordering (bu-gcz9e.3)", () => {
-  it("ranks a tripped QA circuit breaker (critical) above a lower-severity issue row, even though 'issue' is concatenated earlier than 'qa'", () => {
+  it("ranks a critical fleet-halt row above a lower-severity issue row, even though 'issue' is concatenated earlier than 'runtime'", () => {
     const model = deriveOverviewTriageModel(
       {
         issues: [
@@ -1501,18 +1172,22 @@ describe("deriveOverviewTriageModel — severity-first stable ordering (bu-gcz9e
             last_seen_at: "2026-05-14T11:00:00.000Z",
           }),
         ],
-        qaSummary: qaSummary({
-          circuit_breaker: { tripped: true, consecutive_failures: 4 },
-        }),
+        fleetHalt: {
+          active: true,
+          deniedToday: 4,
+          deniedTotal: 4,
+          since: "2026-05-14T11:00:00.000Z",
+          isSourceError: false,
+        },
       },
       { now: NOW },
     );
 
     // Without a real cross-kind severity sort, "issue" rows are concatenated
-    // before "qa" rows and the high-severity issue would rank first despite
-    // the QA breaker being more severe (critical > high).
+    // before fleet-halt rows and the high-severity issue would rank first
+    // despite the ceiling halt being more severe (critical > high).
     expect(model.attentionRows[0]).toMatchObject({
-      kind: "qa",
+      kind: "runtime",
       severity: "critical",
     });
     expect(model.attentionRows[1]).toMatchObject({
@@ -1535,150 +1210,6 @@ describe("deriveOverviewTriageModel — severity-first stable ordering (bu-gcz9e
     const kindsSecond = second.attentionRows.map((row) => row.kind);
     expect(kindsFirst).toEqual(["runtime", "approval", "notification"]);
     expect(kindsSecond).toEqual(kindsFirst);
-  });
-
-  it("surfaces a critical QA circuit-breaker-tripped attention row, taking precedence over a simultaneous failed patrol (mirrors QaVerdictOpener's clause precedence)", () => {
-    const model = deriveOverviewTriageModel({
-      qaSummary: qaSummary({
-        circuit_breaker: { tripped: true, consecutive_failures: 6 },
-        last_patrol: {
-          id: "patrol-1",
-          started_at: "2026-05-14T11:00:00.000Z",
-          completed_at: "2026-05-14T11:01:00.000Z",
-          status: "error",
-          findings_count: 0,
-          novel_count: 0,
-          dispatched_count: 0,
-          log_lookback_minutes: 60,
-          sources_polled: ["sessions"],
-          error_detail: "log scanner failed",
-        },
-      }),
-    });
-
-    const qaRow = model.attentionRows.find((row) => row.kind === "qa");
-    expect(qaRow).toMatchObject({
-      severity: "critical",
-      title: "QA circuit breaker tripped",
-    });
-    expect(qaRow?.detail).toContain("6 consecutive failures");
-    // Same precedence applies to the Now list's QA item, since both derive
-    // from the same summarizeQaState.
-    const nowQaRow = model.nowRows.find((row) => row.kind === "qa");
-    expect(nowQaRow).toMatchObject({ label: "QA circuit breaker tripped" });
-  });
-
-  it("names the open breaker's cause in the QA attention row title", () => {
-    const model = deriveOverviewTriageModel({
-      qaSummary: qaSummary({
-        circuit_breaker: {
-          tripped: true,
-          consecutive_failures: 5,
-          dominant_cause: "publisher_unconfigured",
-        },
-      }),
-    });
-    const qaRow = model.attentionRows.find((row) => row.kind === "qa");
-    expect(qaRow).toMatchObject({
-      severity: "critical",
-      title: "QA circuit breaker open: no publisher configured",
-    });
-  });
-
-  it("does not surface a QA breaker row when the breaker is not tripped", () => {
-    const model = deriveOverviewTriageModel({
-      qaSummary: qaSummary({
-        circuit_breaker: { tripped: false, consecutive_failures: 0 },
-      }),
-    });
-
-    expect(model.attentionRows.some((row) => row.kind === "qa")).toBe(false);
-  });
-
-  it("surfaces a calm medium (amber) standing row when publication is paused with held fixes", () => {
-    const model = deriveOverviewTriageModel({
-      qaSummary: qaSummary({
-        circuit_breaker: { tripped: false, consecutive_failures: 0 },
-        publication: {
-          enabled: false,
-          state: "paused",
-          held_proposals: 6,
-          blocker: "bu-mc01y5.7",
-          reason: "Publication paused pending isolation (bu-mc01y5.7)",
-          since: "2026-05-13T10:00:00.000Z",
-        },
-      }),
-    });
-
-    const qaRows = model.attentionRows.filter((row) => row.kind === "qa");
-    expect(qaRows).toHaveLength(1);
-    expect(qaRows[0]).toMatchObject({
-      severity: "medium",
-      title: "QA: 6 fixes drafted and held",
-      href: "/qa?state=unpublished&since=all",
-      count: 6,
-    });
-    expect(qaRows[0]?.detail).toContain("bu-mc01y5.7");
-    expect(qaRows[0]?.detail).toContain("executions healthy");
-  });
-
-  it("ranks a genuine execution breaker trip above paused publication and keeps both rows", () => {
-    const model = deriveOverviewTriageModel({
-      qaSummary: qaSummary({
-        circuit_breaker: {
-          tripped: true,
-          consecutive_failures: 5,
-          dominant_cause: "execution_failure",
-        },
-        publication: {
-          enabled: false,
-          state: "paused",
-          held_proposals: 3,
-          blocker: "bu-mc01y5.7",
-          reason: "Publication paused pending isolation (bu-mc01y5.7)",
-          since: null,
-        },
-      }),
-    });
-
-    const qaRows = model.attentionRows.filter((row) => row.kind === "qa");
-    expect(qaRows).toHaveLength(2);
-    expect(qaRows[0]).toMatchObject({
-      severity: "critical",
-      title: "QA circuit breaker open: investigation failures",
-    });
-    expect(qaRows[1]).toMatchObject({
-      severity: "medium",
-      title: "QA: 3 fixes drafted and held",
-      href: "/qa?state=unpublished&since=all",
-    });
-  });
-
-  it("remaps a publication-only breaker trip while paused into one medium standing gate", () => {
-    const model = deriveOverviewTriageModel({
-      qaSummary: qaSummary({
-        circuit_breaker: {
-          tripped: true,
-          consecutive_failures: 5,
-          dominant_cause: "publisher_unconfigured",
-        },
-        publication: {
-          enabled: false,
-          state: "paused",
-          held_proposals: 4,
-          blocker: "bu-mc01y5.7",
-          reason: "Publication paused pending isolation (bu-mc01y5.7)",
-          since: null,
-        },
-      }),
-    });
-
-    const qaRows = model.attentionRows.filter((row) => row.kind === "qa");
-    expect(qaRows).toHaveLength(1);
-    expect(qaRows[0]).toMatchObject({
-      severity: "medium",
-      title: "QA: 4 fixes drafted and held",
-    });
   });
 
   it("surfaces a degraded attention row when notifications source_available is false", () => {

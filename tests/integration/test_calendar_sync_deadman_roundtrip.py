@@ -75,12 +75,6 @@ async def _force_due(pool: asyncpg.Pool, fingerprint: str) -> None:
     )
 
 
-async def _healing_attempt_count(pool: asyncpg.Pool, fingerprint: str) -> int:
-    return await pool.fetchval(
-        "SELECT count(*) FROM public.healing_attempts WHERE fingerprint = $1", fingerprint
-    )
-
-
 async def _audit_actions(pool: asyncpg.Pool, fingerprint: str) -> list[tuple[str, str | None]]:
     rows = await pool.fetch(
         "SELECT action, result FROM public.audit_log WHERE target = $1 ORDER BY ts ASC",
@@ -98,15 +92,12 @@ class TestLifecycleProgressionAndAuditAttribution:
 
         opened = await reconcile_calendar_conditions(db_pool, _report((stale,)))
         assert opened == [{"fingerprint": fp, "transition": "opened"}]
-        assert await _healing_attempt_count(db_pool, fp) == 0
 
         await _force_due(db_pool, fp)
         l1 = await reconcile_calendar_conditions(db_pool, _report((stale,)))
         assert len(l1) == 1
         assert l1[0]["transition"] == "escalation_due"
         assert l1[0]["escalated"] is True
-        assert "healing_attempt_id" in l1[0]
-        assert await _healing_attempt_count(db_pool, fp) == 1
 
         await _force_due(db_pool, fp)
         l2 = await reconcile_calendar_conditions(db_pool, _report((stale,)))
@@ -116,8 +107,6 @@ class TestLifecycleProgressionAndAuditAttribution:
             "transition": "escalation_due",
             "escalation_level": "L2",
         }
-        # AC4: L2 re-escalation must NOT create another healing_attempts row.
-        assert await _healing_attempt_count(db_pool, fp) == 1
 
         actions = await _audit_actions(db_pool, fp)
         assert actions == [
@@ -227,4 +216,6 @@ class TestConcurrentReconciliationRace:
 
         assert len(escalations) == 1
         assert escalations[0]["escalated"] is True
-        assert await _healing_attempt_count(db_pool, fp) == 1
+        assert [a for a in await _audit_actions(db_pool, fp) if a[1] == "escalated"] == [
+            ("calendar_sync_deadman_escalated", "escalated")
+        ]

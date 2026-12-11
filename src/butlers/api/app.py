@@ -35,7 +35,6 @@ from butlers.api.deps import (
     init_pricing,
     shutdown_db_manager,
     shutdown_dependencies,
-    wire_qa_credentials,
 )
 from butlers.api.lifespan_supervisor import supervise_lifespan_loop
 from butlers.api.middleware import register_error_handlers
@@ -243,7 +242,6 @@ async def lifespan(app: FastAPI):
     readiness_task: asyncio.Task | None = None
     try:
         await init_db_manager(butler_configs)
-        wire_qa_credentials(app)
         logger.info("DatabaseManager initialized for %d butler(s)", len(butler_configs))
 
         # L2 receiver observation runs independently of QA and of browser

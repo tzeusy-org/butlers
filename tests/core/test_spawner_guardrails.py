@@ -798,9 +798,6 @@ class TestSpawnerUndeliveredReplyAccounting:
         spawner, _mock_pool = _make_spawner(adapter, tmp_path)
 
         with (
-            patch(
-                "butlers.core.qa.dispatch.dispatch_qa_investigation", new_callable=AsyncMock
-            ) as local_dispatch,
             patch("butlers.core.spawner.session_create", new_callable=AsyncMock) as mock_sc,
             patch("butlers.core.spawner.session_complete", new_callable=AsyncMock) as mock_complete,
             patch(
@@ -838,7 +835,6 @@ class TestSpawnerUndeliveredReplyAccounting:
             result = await spawner.trigger("Did I miss the Dr Ng followup?", "route")
 
         # The runtime invocation itself succeeded (memory/route flow unaffected).
-        local_dispatch.assert_not_awaited()
         assert result.success is True
         # But the session row is recorded as a failed delivery.
         mock_complete.assert_awaited_once()

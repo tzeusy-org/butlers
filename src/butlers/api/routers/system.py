@@ -103,8 +103,6 @@ from butlers.core.commitments import COMMITMENT_METADATA_CLASS, COMMITMENT_SPHER
 from butlers.core.fleet_conditions import (
     FLEET_FINGERPRINT,
     FLEET_SOURCE,
-    QA_PATROL_OVERDUE_FINGERPRINT,
-    QA_PATROL_SOURCE,
 )
 
 logger = logging.getLogger(__name__)
@@ -1422,7 +1420,6 @@ _SPHERE_FILTERS = COMMITMENT_SPHERES | {_SPHERE_UNDECLARED}
 _ATTENTION_IDENTITIES = frozenset(
     {
         (FLEET_SOURCE, FLEET_FINGERPRINT),
-        (QA_PATROL_SOURCE, QA_PATROL_OVERDUE_FINGERPRINT),
     }
 )
 

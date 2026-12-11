@@ -25,7 +25,7 @@ vi.mock("@/lib/prefetch-registry", () => ({ resolvePrefetchTarget: () => null })
 
 vi.mock("@/hooks/use-butlers", () => ({ useButlers: vi.fn() }))
 vi.mock("@/hooks/use-spend", () => ({ useSpendSummary: vi.fn() }))
-vi.mock("@/hooks/use-qa-badge", () => ({ useBadgeCounts: vi.fn(() => ({})) }))
+vi.mock("@/hooks/use-nav-badges", () => ({ useBadgeCounts: vi.fn(() => ({})) }))
 vi.mock("@/hooks/use-entities", () => ({
   useEntityFinderSearch: vi.fn(),
   useEntityNeighbours: vi.fn(),

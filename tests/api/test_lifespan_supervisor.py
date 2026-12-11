@@ -578,14 +578,11 @@ async def _exercise_hidden_tick_failure(monkeypatch, fault, expected):
             ),
         )
 
-        async def create_attempt(*_, **__):
+        async def append_audit(*_, **__):
             if not phase["recovered"]:
                 raise RuntimeError("private-hidden-failure-sentinel")
-            return UUID(int=1), True
 
-        monkeypatch.setattr(escalation_module, "create_or_join_attempt", create_attempt)
-        monkeypatch.setattr(escalation_module, "update_attempt_status", AsyncMock())
-        monkeypatch.setattr(escalation_module.audit_router, "append", AsyncMock())
+        monkeypatch.setattr(escalation_module.audit_router, "append", append_audit)
     if fault != "lifecycle_butler_pool":
         monkeypatch.setattr(secrets_lifecycle, "_collect_snapshots", AsyncMock(return_value=[]))
     else:
@@ -712,19 +709,13 @@ async def test_actual_shadow_callback_incomplete_work_is_not_a_healthy_probe(mon
 
     from butlers.core import fleet_conditions
     from butlers.core.control_plane_identity import ShadowCycle
-    from butlers.core.qa.patrol_provenance import QaPatrolContract, contract_from_module_config
 
-    selected = QaPatrolContract(("infra_state", "session_records"), 3)
-    decoy = QaPatrolContract(("log_scanner",), 90)
-    first_qa = SimpleNamespace(name="qa", qa_patrol_contract=selected)
     configs = [
-        SimpleNamespace(name="general", qa_patrol_contract=decoy),
-        first_qa,
-        SimpleNamespace(name="qa", qa_patrol_contract=decoy),
+        SimpleNamespace(name="general"),
         SimpleNamespace(name="switchboard"),
     ]
     pool, policy_reader = object(), object()
-    cycle = ShadowCycle(True, 3, 3, 0, 3)
+    cycle = ShadowCycle(True, 2, 2, 0, 2)
 
     def is_retired(name):
         return name == "retired"
@@ -733,46 +724,19 @@ async def test_actual_shadow_callback_incomplete_work_is_not_a_healthy_probe(mon
         run_pass = AsyncMock()
         isolated.setattr(fleet_conditions, "run_controller_pass", run_pass)
         callback = fleet_conditions.controller_after_cycle(pool, configs, is_retired)
-        first_qa.qa_patrol_contract = decoy
         configs.append(SimpleNamespace(name="health"))
         await callback(policy_reader, cycle)
         run_pass.assert_awaited_once_with(
             pool,
             policy_reader,
             cycle,
-            frozenset({"general", "qa", "switchboard"}),
-            selected,
+            frozenset({"general", "switchboard"}),
             is_retired,
         )
-        assert run_pass.await_args.args[4] is selected
-        assert run_pass.await_args.args[4].digest == selected.digest
-        assert run_pass.await_args.args[4].overdue_after_s == 360
-
-    with monkeypatch.context() as isolated:
-        fleet, patrol, attention = AsyncMock(), AsyncMock(), AsyncMock()
-        isolated.setattr(fleet_conditions, "reconcile_fleet_condition", fleet)
-        isolated.setattr(fleet_conditions, "reconcile_qa_patrol_assurance", patrol)
-        isolated.setattr(fleet_conditions, "append_due_condition_attention", attention)
-        for absent in (
-            [SimpleNamespace(name="general", qa_patrol_contract=decoy)],
-            [SimpleNamespace(name="qa"), SimpleNamespace(name="qa", qa_patrol_contract=selected)],
-            [
-                SimpleNamespace(
-                    name="qa", qa_patrol_contract=contract_from_module_config({"enabled": False})
-                ),
-                SimpleNamespace(name="qa", qa_patrol_contract=selected),
-            ],
-        ):
-            await fleet_conditions.controller_after_cycle(pool, absent, is_retired)(
-                policy_reader, cycle
-            )
-        patrol.assert_not_awaited()
-        assert fleet.await_count == attention.await_count == 3
-        assert all(call.args[3] is is_retired for call in fleet.await_args_list)
 
     groups = [
-        (("fleet", "qa", "attention_query", "attention_episode", "handoff", "policy"), "error"),
-        (("paused", "legacy"), "ok"),
+        (("fleet", "attention_query", "attention_episode"), "error"),
+        (("legacy",), "ok"),
     ]
     for faults, expected in groups:
         for fault in faults:
@@ -783,21 +747,17 @@ async def test_actual_shadow_callback_incomplete_work_is_not_a_healthy_probe(mon
 
 
 async def _exercise_shadow_callback_incomplete_work(monkeypatch, fault, expected):
-    from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
 
     from butlers.core import control_plane_identity as identity
     from butlers.core import fleet_conditions
     from butlers.core.job_health import JobHealthStore, mark_tick_incomplete
-    from butlers.core.qa.patrol_provenance import QaPatrolContract
 
     events, callbacks = [], []
     phase = {"recovered": False}
     gate = asyncio.Queue()
-    now = datetime.now(UTC)
     cycle = identity.ShadowCycle(True, 1, 1, 0, 1)
-    contract = QaPatrolContract(("infra_state", "session_records"), 3)
 
     class RecordingStore(JobHealthStore):
         async def write(self, spec, state, reason, **evidence):
@@ -815,27 +775,6 @@ async def _exercise_shadow_callback_incomplete_work(monkeypatch, fault, expected
         failing("attention_query")
         return [{"id": "condition-1"}]
 
-    async def fetchrow(sql, *_):
-        assert sql == fleet_conditions.LATEST_SCHEDULED_HANDOFF_SQL
-        failing("handoff")
-        return None  # A genuine legacy/missing handoff observation is not a failed query.
-
-    async def fetchval(sql, *args):
-        if sql == fleet_conditions.LAST_QUALIFYING_PATROL_SQL:
-            assert args == (list(fleet_conditions.QUALIFYING_PATROL_STATUSES), contract.digest)
-            failing("qa")
-            return now - timedelta(days=1)
-        assert sql == "SELECT clock_timestamp()"
-        return now
-
-    async def policy_row(sql, *_):
-        assert "butler_registry_control_plane" in sql
-        failing("policy")
-        return {
-            "policy_state": "paused" if fault == "paused" else "ready",
-            "policy_provenance": "operator",
-        }
-
     async def append_episode(sql, *_):
         assert sql == fleet_conditions._APPEND_ATTENTION_SQL
         failing("attention_episode")
@@ -843,7 +782,6 @@ async def _exercise_shadow_callback_incomplete_work(monkeypatch, fault, expected
 
     conn = SimpleNamespace(
         execute=AsyncMock(),
-        fetchrow=AsyncMock(side_effect=policy_row),
         fetchval=AsyncMock(side_effect=append_episode),
     )
     acquisition = MagicMock()
@@ -851,22 +789,11 @@ async def _exercise_shadow_callback_incomplete_work(monkeypatch, fault, expected
     acquisition.__aexit__ = AsyncMock(return_value=False)
     pool = SimpleNamespace(
         fetch=AsyncMock(side_effect=fetch),
-        fetchrow=AsyncMock(side_effect=fetchrow),
-        fetchval=AsyncMock(side_effect=fetchval),
         acquire=MagicMock(return_value=acquisition),
     )
-    monkeypatch.setattr(fleet_conditions, "get_active_condition", AsyncMock(return_value=None))
     reconcile = AsyncMock(return_value=[])
     monkeypatch.setattr(fleet_conditions, "reconcile_snapshot", reconcile)
-    # QA remediation-loop liveness has its own proofs; this pool only scripts fleet/patrol SQL.
-    monkeypatch.setattr(fleet_conditions, "reconcile_remediation_loop", AsyncMock(return_value=[]))
-    configs = [
-        SimpleNamespace(
-            name="qa",
-            port=41103,
-            qa_patrol_contract=contract,
-        )
-    ]
+    configs = [SimpleNamespace(name="health", port=41103)]
     actual_callback = fleet_conditions.controller_after_cycle(pool, configs)
 
     async def after_cycle(role_view, seen):
@@ -901,23 +828,10 @@ async def _exercise_shadow_callback_incomplete_work(monkeypatch, fault, expected
         assert events[2][2]["success"] is True
         assert callbacks == [cycle, cycle]
         assert "private-controller-failure-sentinel" not in repr(events)
-        assert conn.execute.await_count >= 4  # Actual role-view acquisition/reset still runs.
+        assert conn.execute.await_count >= 2  # Actual role-view acquisition/reset still runs.
         assert any(
             call.args[0] == 'SET ROLE "butler_switchboard_rw"'
             for call in conn.execute.await_args_list
         )
-        assert any(
-            observation.metadata["enabled_sources_config_digest"] == contract.digest
-            and observation.metadata["overdue_after_s"] == contract.overdue_after_s
-            for call in reconcile.await_args_list
-            if call.kwargs["source"] == fleet_conditions.QA_PATROL_SOURCE
-            for observation in call.kwargs["observations"]
-        )
-        if fault == "paused":
-            assert any(
-                observation.fingerprint == fleet_conditions.QA_PATROL_STOPPED_FINGERPRINT
-                for call in reconcile.await_args_list
-                for observation in call.kwargs["observations"]
-            )
     finally:
         await _cancel_and_await(task)

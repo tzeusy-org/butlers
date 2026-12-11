@@ -8,7 +8,6 @@ request reads only the cached snapshot.
 from __future__ import annotations
 
 import contextlib
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -19,18 +18,11 @@ from butlers.api.app import create_app
 from butlers.api.deps import ButlerConnectionInfo
 from butlers.api.readiness import CHECK_KEYS, PREFLIGHT_PATH, FleetReadiness, ReadinessSnapshot
 from butlers.core.control_plane_identity import ShadowCycle
-from butlers.core.qa.patrol_provenance import (
-    LAST_QUALIFYING_PATROL_SQL,
-    QUALIFYING_PATROL_STATUSES,
-    QaPatrolContract,
-    contract_from_module_config,
-)
 
 pytestmark = pytest.mark.unit
 
 _NOW = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
-_CONTRACT = QaPatrolContract(enabled_sources=("infra_state",), patrol_interval_minutes=10)
-_NAMES = ("general", "health", "qa", "switchboard")
+_NAMES = ("general", "health", "switchboard")
 
 
 def _configs() -> list[ButlerConnectionInfo]:
@@ -38,7 +30,6 @@ def _configs() -> list[ButlerConnectionInfo]:
         ButlerConnectionInfo(
             name=name,
             port=41100 + index,
-            qa_patrol_contract=_CONTRACT if name == "qa" else None,
         )
         for index, name in enumerate(_NAMES)
     ]
@@ -73,8 +64,8 @@ class _Conn:
 
 
 class _Pool:
-    def __init__(self, rows: list[dict[str, Any]], last_patrol: datetime | None) -> None:
-        self.rows, self.last_patrol = rows, last_patrol
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows = rows
         self.down = False
         self.queries: list[tuple[str, tuple[Any, ...]]] = []
 
@@ -84,8 +75,6 @@ class _Pool:
             raise OSError("db down")
         if statement == "SELECT 1":
             return 1
-        if "qa_patrols" in statement:
-            return self.last_patrol
         return _NOW  # clock_timestamp()
 
     async def fetch(self, statement: str, *args: Any) -> list[dict[str, Any]]:
@@ -129,13 +118,12 @@ def _preflight(response: httpx.Response | Exception):
 def _readiness(
     *,
     rows: list[dict[str, Any]] | None = None,
-    last_patrol: datetime | None = _NOW - timedelta(minutes=12),
     jobs: dict[str, Any] | None = None,
     preflight: httpx.Response | Exception | None = None,
     cycle_complete: bool = True,
     configs: list[ButlerConnectionInfo] | None = None,
 ) -> tuple[FleetReadiness, _Pool, _Clock, list[str]]:
-    pool = _Pool([_row(name) for name in _NAMES] if rows is None else rows, last_patrol)
+    pool = _Pool([_row(name) for name in _NAMES] if rows is None else rows)
     clock = _Clock()
     calls, client_factory = _preflight(
         preflight if preflight is not None else httpx.Response(200, json={"ready": True})
@@ -154,7 +142,7 @@ def _readiness(
         clock=clock,
         client_factory=client_factory,
     )
-    readiness.note_cycle(ShadowCycle(cycle_complete, 4, 4, 0, 4))
+    readiness.note_cycle(ShadowCycle(cycle_complete, len(_NAMES), len(_NAMES), 0, len(_NAMES)))
     return readiness, pool, clock, calls
 
 
@@ -182,7 +170,7 @@ async def test_route_canary_uses_configured_switchboard_https(monkeypatch):
 
 
 async def test_all_fresh_inputs_are_ready_and_paused_daemon_is_an_intentional_exclusion():
-    readiness, _, _, calls = _readiness(
+    readiness, pool, _, calls = _readiness(
         rows=_replace(
             "health",
             policy_state="paused",
@@ -195,57 +183,16 @@ async def test_all_fresh_inputs_are_ready_and_paused_daemon_is_an_intentional_ex
     assert readiness.verdict() == (True, dict.fromkeys(CHECK_KEYS, True))
     assert calls == ["/internal/control-plane/route-preflight"]
 
-    selected = QaPatrolContract(("infra_state", "session_records"), 2)
-    decoy = QaPatrolContract(("log_scanner",), 90)
-    configs = [
-        replace(config, qa_patrol_contract=selected if config.name == "qa" else decoy)
-        for config in _configs()
-    ]
-    # A stale registry observation cannot discard the configured patrol contract.
-    readiness, pool, _, _ = _readiness(
-        configs=configs,
-        rows=_replace("qa", observed_state="unavailable", observed_boot_epoch=2),
-        last_patrol=_NOW - timedelta(seconds=selected.overdue_after_s),
-    )
-    configs[:] = [replace(config, qa_patrol_contract=decoy) for config in configs]
-    snapshot = await readiness.sample()
-    assert snapshot.checks["fleet"] is False
-    assert snapshot.checks["qa_patrol"] is True
-    assert [query for query in pool.queries if query[0] == LAST_QUALIFYING_PATROL_SQL] == [
-        (LAST_QUALIFYING_PATROL_SQL, (list(QUALIFYING_PATROL_STATUSES), selected.digest))
-    ]
-    assert readiness._qa_contract is selected
-    pool.last_patrol -= timedelta(seconds=1)
-    assert (await readiness.sample()).checks["qa_patrol"] is False
-
-    for absent in (
-        [replace(config, qa_patrol_contract=None) for config in configs],
-        [config for config in configs if config.name != "qa"],
-        [
-            replace(config, qa_patrol_contract=contract_from_module_config({"enabled": False}))
-            if config.name == "qa"
-            else config
-            for config in configs
-        ],
-    ):
-        no_patrol, no_pool, _, _ = _readiness(configs=absent)
-        assert (await no_patrol.sample()).checks["qa_patrol"] is False
-        assert not any(sql == LAST_QUALIFYING_PATROL_SQL for sql, _ in no_pool.queries)
-
-    class DuplicateQAConfig:
-        name = "qa"
-        port = 41102
-
-        @property
-        def qa_patrol_contract(self):
-            raise AssertionError("Patrol selection ran before roster validation")
-
     for duplicate, message in (
-        (ButlerConnectionInfo(name="qa", port=41103), "duplicate roster name"),
+        (ButlerConnectionInfo(name="health", port=41103), "duplicate roster name"),
         (ButlerConnectionInfo(name="general", port=41102), "duplicate roster port"),
     ):
         with pytest.raises(ValueError, match=message):
-            FleetReadiness(lambda: pool, [DuplicateQAConfig(), duplicate], None)
+            FleetReadiness(
+                lambda: pool,
+                [ButlerConnectionInfo(name="health", port=41102), duplicate],
+                None,
+            )
 
 
 @pytest.mark.parametrize(
@@ -270,12 +217,6 @@ async def test_all_fresh_inputs_are_ready_and_paused_daemon_is_an_intentional_ex
             {"roster", "fleet", "observer"},
         ),
         ("incomplete observer cycle", {"cycle_complete": False}, {"observer"}),
-        ("no qualifying patrol", {"last_patrol": None}, {"qa_patrol"}),
-        (
-            "overdue patrol",
-            {"last_patrol": _NOW - timedelta(minutes=21)},
-            {"qa_patrol"},
-        ),
         (
             "supervisor projection unavailable",
             {"jobs": {"jobs_available": False, "jobs": []}},
@@ -316,7 +257,7 @@ async def test_database_outage_and_stale_snapshot_fail_closed():
 
     pool.down = True
     snapshot = await readiness.sample()
-    assert not any(snapshot.checks[key] for key in ("postgres", "roster", "fleet", "qa_patrol"))
+    assert not any(snapshot.checks[key] for key in ("postgres", "roster", "fleet"))
 
 
 def _mounted(readiness: Any) -> Any:

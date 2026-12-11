@@ -2,12 +2,12 @@
  * OperationsNowList -- right-column Operations/Now signal list.
  *
  * Renders current non-issue operational signals as a compact row list:
- * pending approvals, QA patrol/investigation state, failed notification
- * pressure, and recent timeline activity.
+ * pending approvals, failed notification pressure, and recent timeline
+ * activity.
  *
  * Row grid: auto kind badge / 1fr label / auto count badge.
  * Zero states: one compact serif italic line per signal when nothing to show.
- * Click targets route to canonical pages (/approvals, /qa, /notifications, /timeline).
+ * Click targets route to canonical pages (/approvals, /notifications, /timeline).
  *
  * Topology: about/lay-and-land/frontend.md §Row anatomies
  * Doctrine: about/heart-and-soul/design-language.md §Editorial archetype
@@ -27,7 +27,6 @@ interface OperationsNowListProps {
 
 const KIND_LABELS: Record<OverviewNowRow["kind"], string> = {
   approval: "approval",
-  qa: "qa",
   notification: "notif",
   activity: "activity",
   error: "unavail",

@@ -92,7 +92,6 @@ DASHBOARD_TOOL_CALLS: Final[tuple[DashboardToolCall, ...]] = (
     ),
     *_sites(f"{_API}/modules.py", "control_plane", ("_get_module_states_via_mcp", "module.states")),
     *_sites(f"{_API}/modules.py", "service_direct", ("set_module_enabled", "module.set_enabled")),
-    *_sites(f"{_API}/qa.py", "service_direct", ("_force_patrol_via_daemon", "force_patrol")),
     *_sites(f"{_API}/runtime_config.py", "service_direct", ("_tool_surface_snapshot", "status")),
     *_sites(f"{_API}/schedules.py", "owner_capability", ("_call_mcp_tool", "tool_name")),
     *_sites(f"{_API}/schedules.py", "runtime_classified", ("_call_mcp_tool", "tool_name")),

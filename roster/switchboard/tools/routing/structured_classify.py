@@ -83,8 +83,7 @@ ROUTE_TO_BUTLER_TOOL: dict[str, Any] = {
     "name": "route_to_butler",
     "description": (
         "ROUTING TOOL — call this to send a message to a specialist butler. "
-        "Call it once per target butler. Dashboard chat-widget bug/system "
-        "reports must NOT be routed here — use file_bug_report instead."
+        "Call it once per target butler."
     ),
     "input_schema": {
         "type": "object",
@@ -117,32 +116,6 @@ ROUTE_TO_BUTLER_TOOL: dict[str, Any] = {
             },
         },
         "required": ["butler", "prompt"],
-    },
-}
-
-#: Mirrors ``core_tools._switchboard.register_switchboard_tools.file_bug_report``.
-FILE_BUG_REPORT_TOOL: dict[str, Any] = {
-    "name": "file_bug_report",
-    "description": (
-        "File a dashboard bug/system report with QA. Use only for chat-widget "
-        "messages describing something broken in the dashboard itself — never "
-        "for domain requests, which belong to route_to_butler."
-    ),
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "summary": {
-                "type": "string",
-                "description": "Concise description of the problem.",
-            },
-            "severity": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 4,
-                "description": "0=critical .. 4=info. Defaults to 2 (medium).",
-            },
-        },
-        "required": ["summary"],
     },
 }
 
@@ -221,9 +194,7 @@ CANNOT_ANSWER_TOOL: dict[str, Any] = {
     },
 }
 
-_KNOWN_TOOL_NAMES = frozenset(
-    {"route_to_butler", "file_bug_report", "answer_question", "cannot_answer"}
-)
+_KNOWN_TOOL_NAMES = frozenset({"route_to_butler", "answer_question", "cannot_answer"})
 _VALID_COMPLEXITY = frozenset({"reasoning", "workhorse", "cheap", "specialty", "local", "legacy"})
 
 
@@ -306,16 +277,7 @@ def _validate_tool_call(call: dict[str, Any]) -> bool:
             return False
         return True
 
-    # file_bug_report
-    summary = raw_input.get("summary")
-    if not isinstance(summary, str) or not summary.strip():
-        return False
-    severity = raw_input.get("severity")
-    if severity is not None and (
-        isinstance(severity, bool) or not isinstance(severity, int) or not (0 <= severity <= 4)
-    ):
-        return False
-    return True
+    return False
 
 
 def _validate_tool_calls(calls: list[dict[str, Any]]) -> bool:
@@ -390,7 +352,6 @@ async def try_structured_classification(
     mcp_server: Any,
     prompt: str,
     system_prompt: str = "",
-    include_bug_report: bool,
     include_question_lane: bool = False,
     butler_name: str = "switchboard",
     credential_store: Any | None = None,
@@ -417,9 +378,6 @@ async def try_structured_classification(
         The full routing prompt (already built by
         ``_build_routing_prompt``/``_build_dashboard_lane_prompt``) — sent as
         the user message, unchanged from the CLI classification path.
-    include_bug_report:
-        Whether ``file_bug_report`` should be offered alongside
-        ``route_to_butler`` (dashboard bug lane).
     include_question_lane:
         Whether ``answer_question``/``cannot_answer`` should be offered
         alongside ``route_to_butler`` (dashboard question lane).
@@ -427,10 +385,8 @@ async def try_structured_classification(
     if mcp_server is None:
         return None
 
-    tools = (
-        [ROUTE_TO_BUTLER_TOOL]
-        + ([FILE_BUG_REPORT_TOOL] if include_bug_report else [])
-        + ([ANSWER_QUESTION_TOOL, CANNOT_ANSWER_TOOL] if include_question_lane else [])
+    tools = [ROUTE_TO_BUTLER_TOOL] + (
+        [ANSWER_QUESTION_TOOL, CANNOT_ANSWER_TOOL] if include_question_lane else []
     )
 
     catalog_result = await resolve_model_with_effective_tier(pool, butler_name, Complexity.CHEAP)

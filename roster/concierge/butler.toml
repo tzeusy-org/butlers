@@ -6,7 +6,7 @@ type = "staffer"
 
 [butler.permissions]
 # Advisory outbound MCP scope; fleet SQL views need no MCP fan-out.
-cross_butler_access = ["qa"]
+cross_butler_access = []
 
 [butler.runtime_seed]
 max_concurrent_sessions = 3

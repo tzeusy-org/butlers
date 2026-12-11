@@ -84,8 +84,8 @@ const BUILT_IN_VIEWS: BuiltInView[] = [
 // URL-backed facets/view/butlers (bu-qvnce.13, pursuit move 13) — the
 // `?event=` drawer param was already URL-backed (useEventDrawerState); the
 // source facets, butler multi-select, and active-view highlight now share
-// the URL too, so the filtered timeline is shareable/reloadable. Follows the
-// same comma-separated-set convention as QaOverviewPage's `?butler=`.
+// the URL too, so the filtered timeline is shareable/reloadable using a
+// comma-separated `?butler=` list.
 // ---------------------------------------------------------------------------
 
 function parseCsvList(sp: URLSearchParams, key: string): string[] {

@@ -7,7 +7,6 @@
 export type NavIconName =
   | 'overview'
   | 'butlers'
-  | 'qa'
   | 'ingestion'
   | 'approvals'
   | 'memory'
@@ -35,12 +34,6 @@ const PATHS: Record<NavIconName, React.ReactNode> = {
     <>
       <circle cx="8" cy="6" r="2.5" />
       <path d="M3 14c0-2.5 2.2-4 5-4s5 1.5 5 4" />
-    </>
-  ),
-  qa: (
-    <>
-      <circle cx="7" cy="7" r="4.5" />
-      <path d="M10.5 10.5L14 14" />
     </>
   ),
   ingestion: (

@@ -24,12 +24,3 @@ metadata:
 automountServiceAccountToken: false
 {{- end }}
 {{- end }}
-{{- if .Values.qaHandoffProjector.enabled }}
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: qa-handoff-projector
-  labels:
-    {{- include "butlers.labels" . | nindent 4 }}
-{{- end }}

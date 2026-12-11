@@ -44,7 +44,6 @@ from butlers.modules.pipeline import (
     _build_decomposition_prompt,
     _build_routing_prompt,
     _extract_answer_question_calls,
-    _extract_bug_report_calls,
     _extract_cannot_answer_calls,
     _extract_routed_butlers,
     _format_decomp_conversation_history,
@@ -2692,19 +2691,11 @@ class TestMessagePipelineStructuredClassificationFastLane:
 # ---------------------------------------------------------------------------
 
 
-def _bug_report_call(status: str = "ok", case_reference: str = "abc123def456") -> dict:
-    return {
-        "name": "file_bug_report",
-        "args": {"summary": "the chart is empty"},
-        "result": {"status": status, "case_reference": case_reference, "filed": status == "ok"},
-    }
-
-
 class TestBuildDashboardLanePrompt:
-    def test_mentions_both_lanes(self):
+    def test_mentions_routing_and_question_lanes(self):
         prompt = _build_dashboard_lane_prompt("hello", _MOCK_BUTLERS)
         assert "route_to_butler" in prompt
-        assert "file_bug_report" in prompt
+        assert "answer_question" in prompt
 
     def test_explains_dashboard_lane_conflict_refusal_is_terminal(self):
         prompt = _build_dashboard_lane_prompt("the chart is broken", _MOCK_BUTLERS)
@@ -2747,10 +2738,7 @@ class TestBuildDashboardLanePrompt:
 
         assert "best-guess" not in prompt
         assert "do NOT guess" in prompt
-        assert (
-            "Do not call `route_to_butler`, `file_bug_report`, "
-            "`answer_question`, `cannot_answer`, or" in prompt
-        )
+        assert "Do not call `route_to_butler`, `answer_question`, `cannot_answer`, or" in prompt
 
     def test_offers_a_question_lane_with_answer_question_and_cannot_answer(self):
         prompt = _build_dashboard_lane_prompt(
@@ -2776,33 +2764,6 @@ class TestBuildDashboardLanePrompt:
         assert "route to general" not in lowered
         assert "route ambiguous" not in lowered
         assert "cannot_answer" in prompt
-
-
-class TestExtractBugReportCalls:
-    def test_no_bug_report_call(self):
-        attempted, succeeded, case_ref = _extract_bug_report_calls([_route_call("health")])
-        assert attempted is False
-        assert succeeded is False
-        assert case_ref is None
-
-    def test_successful_bug_report_call(self):
-        attempted, succeeded, case_ref = _extract_bug_report_calls([_bug_report_call()])
-        assert attempted is True
-        assert succeeded is True
-        assert case_ref == "abc123def456"
-
-    def test_failed_bug_report_call(self):
-        attempted, succeeded, case_ref = _extract_bug_report_calls(
-            [_bug_report_call(status="error")]
-        )
-        assert attempted is True
-        assert succeeded is False
-
-    def test_empty_tool_calls(self):
-        attempted, succeeded, case_ref = _extract_bug_report_calls([])
-        assert attempted is False
-        assert succeeded is False
-        assert case_ref is None
 
 
 def _answer_question_call(
@@ -2984,184 +2945,6 @@ class TestMessagePipelineProcessDashboardLanes:
         new_callable=AsyncMock,
         return_value=_MOCK_BUTLERS,
     )
-    async def test_lane_b_bug_report_never_reaches_route_to_butler_fallback(
-        self, mock_load, mocked_pipeline_source
-    ):
-        """Lane B: file_bug_report short-circuits — never falls into the
-        route_to_butler extraction/fallback-to-general path."""
-
-        async def mock_dispatch(**kwargs):
-            return FakeSpawnerResult(
-                output="Filed as a bug report.",
-                tool_calls=[_bug_report_call(case_reference="deadbeef0001")],
-            )
-
-        pipeline = MessagePipeline(
-            switchboard_pool=MagicMock(), dispatch_fn=mock_dispatch, source_butler="switchboard"
-        )
-        pipeline._load_dashboard_context = AsyncMock(  # type: ignore[method-assign]
-            return_value={"conversation_id": "conv-2", "page_context": None}
-        )
-        pipeline._update_message_inbox_lifecycle = AsyncMock()  # type: ignore[method-assign]
-
-        result = await pipeline.process(
-            "The concentration chart is empty for child-of",
-            tool_args=_dashboard_tool_args(),
-            message_inbox_id="00000000-0000-0000-0000-000000000003",
-        )
-
-        assert result.target_butler == "qa"
-        assert result.routed_targets == []
-        assert result.acked_targets == ["qa"]
-        assert result.failed_targets == []
-        assert result.route_result["case_reference"] == "deadbeef0001"
-        # Never routed to a domain butler.
-        assert "relationship" not in result.acked_targets
-        assert result.target_butler != "general"
-        # Single-lane flow: no co-occurrence metadata should appear.
-        assert "co_occurring_route_targets" not in result.route_result
-
-    @patch(
-        "butlers.tools.switchboard.routing.classify._load_available_butlers",
-        new_callable=AsyncMock,
-        return_value=_MOCK_BUTLERS,
-    )
-    async def test_lane_b_surfaces_co_occurring_route_route_then_bug(
-        self, mock_load, caplog, mocked_pipeline_source
-    ):
-        """Route-then-bug (bu-j5jqv): route_to_butler dispatched first (the
-        tool-layer guard lets an already-dispatched route stand), then
-        file_bug_report claimed the lane in the same session. Bug lane still
-        wins the pipeline result, but the co-occurrence must be visible —
-        never silently hidden by _extract_bug_report_calls returning on the
-        first bug call."""
-
-        async def mock_dispatch(**kwargs):
-            return FakeSpawnerResult(
-                output="Routed then filed a bug report.",
-                tool_calls=[
-                    {
-                        "name": "route_to_butler",
-                        "args": {"butler": "relationship", "prompt": "hello"},
-                        "result": {"status": "accepted", "butler": "relationship"},
-                    },
-                    _bug_report_call(case_reference="deadbeef0002"),
-                ],
-            )
-
-        pipeline = MessagePipeline(
-            switchboard_pool=MagicMock(), dispatch_fn=mock_dispatch, source_butler="switchboard"
-        )
-        pipeline._load_dashboard_context = AsyncMock(  # type: ignore[method-assign]
-            return_value={"conversation_id": "conv-3", "page_context": None}
-        )
-        pipeline._update_message_inbox_lifecycle = AsyncMock()  # type: ignore[method-assign]
-
-        with caplog.at_level("WARNING"):
-            result = await pipeline.process(
-                "Actually this chart is broken",
-                tool_args=_dashboard_tool_args(),
-                message_inbox_id="00000000-0000-0000-0000-000000000004",
-            )
-
-        assert result.target_butler == "qa"
-        assert result.acked_targets == ["qa"]
-        assert result.route_result["co_occurring_dispatched_targets"] == ["relationship"]
-        assert "co_occurring_attempted_only_targets" not in result.route_result
-        assert "co_occurring_route_targets" not in result.route_result
-        decomposition_output = pipeline._update_message_inbox_lifecycle.await_args.kwargs[
-            "decomposition_output"
-        ]
-        assert decomposition_output["co_occurring_dispatched_targets"] == ["relationship"]
-        assert "co_occurring_attempted_only_targets" not in decomposition_output
-        co_occurrence_record = next(
-            rec for rec in caplog.records if "Dashboard lane co-occurrence" in rec.message
-        )
-        assert co_occurrence_record.co_occurring_dispatched_targets == ["relationship"]
-        assert not hasattr(co_occurrence_record, "co_occurring_attempted_only_targets")
-
-    @patch(
-        "butlers.tools.switchboard.routing.classify._load_available_butlers",
-        new_callable=AsyncMock,
-        return_value=_MOCK_BUTLERS,
-    )
-    async def test_lane_b_surfaces_co_occurring_route_bug_then_route_refused(
-        self, mock_load, caplog, mocked_pipeline_source
-    ):
-        """Failed/refused co-occurring routes remain observable as attempts.
-
-        Neither target was acknowledged by a domain butler, so neither may
-        appear as an actual dispatch in the pipeline, persisted, or log
-        telemetry surfaces.
-        """
-
-        async def mock_dispatch(**kwargs):
-            return FakeSpawnerResult(
-                output="Filed a bug report, then tried to route anyway.",
-                tool_calls=[
-                    _bug_report_call(case_reference="deadbeef0003"),
-                    {
-                        "name": "route_to_butler",
-                        "args": {"butler": "relationship", "prompt": "hello"},
-                        "result": {
-                            "status": "refused",
-                            "butler": "relationship",
-                            "reason": "dashboard_lane_conflict",
-                        },
-                    },
-                    {
-                        "name": "route_to_butler",
-                        "args": {"butler": "finance", "prompt": "hello"},
-                        "result": {"status": "error", "butler": "finance"},
-                    },
-                ],
-            )
-
-        pipeline = MessagePipeline(
-            switchboard_pool=MagicMock(), dispatch_fn=mock_dispatch, source_butler="switchboard"
-        )
-        pipeline._load_dashboard_context = AsyncMock(  # type: ignore[method-assign]
-            return_value={"conversation_id": "conv-4", "page_context": None}
-        )
-        pipeline._update_message_inbox_lifecycle = AsyncMock()  # type: ignore[method-assign]
-
-        with caplog.at_level("WARNING"):
-            result = await pipeline.process(
-                "This is a bug",
-                tool_args=_dashboard_tool_args(),
-                message_inbox_id="00000000-0000-0000-0000-000000000005",
-            )
-
-        assert result.target_butler == "qa"
-        assert result.acked_targets == ["qa"]
-        assert result.route_result["co_occurring_attempted_only_targets"] == [
-            "finance",
-            "relationship",
-        ]
-        assert "co_occurring_dispatched_targets" not in result.route_result
-        assert "co_occurring_route_targets" not in result.route_result
-        decomposition_output = pipeline._update_message_inbox_lifecycle.await_args.kwargs[
-            "decomposition_output"
-        ]
-        assert decomposition_output["co_occurring_attempted_only_targets"] == [
-            "finance",
-            "relationship",
-        ]
-        assert "co_occurring_dispatched_targets" not in decomposition_output
-        co_occurrence_record = next(
-            rec for rec in caplog.records if "Dashboard lane co-occurrence" in rec.message
-        )
-        assert co_occurrence_record.co_occurring_attempted_only_targets == [
-            "finance",
-            "relationship",
-        ]
-        assert not hasattr(co_occurrence_record, "co_occurring_dispatched_targets")
-
-    @patch(
-        "butlers.tools.switchboard.routing.classify._load_available_butlers",
-        new_callable=AsyncMock,
-        return_value=_MOCK_BUTLERS,
-    )
     async def test_unroutable_dashboard_message_dead_letters_instead_of_general(
         self, mock_load, mocked_pipeline_source
     ):
@@ -3237,7 +3020,7 @@ class TestMessagePipelineProcessDashboardLanes:
         call_kwargs = pipeline._dead_letter_dashboard_unroutable.await_args.kwargs
         assert call_kwargs["failure_reason"] == (
             "Dashboard message classification produced no lane "
-            "decision (neither route_to_butler nor file_bug_report was called)"
+            "decision (no routing or question tool was called)"
         )
 
     @patch(

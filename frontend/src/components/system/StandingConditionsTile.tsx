@@ -6,18 +6,10 @@
 // twice (ledger="infra" and ledger="owner") and merged into one list, most-
 // recently-detected first. Opens the door on public.infra_conditions: until
 // now an L0-L3 escalating outage was durable in Postgres but visible only
-// via psql, and QA-dispatch Gate 5.5 suppressed repeat findings against it
-// invisibly. bu-ep4ks.6 generalizes the same lifecycle to owner-facing
+// via psql. bu-ep4ks.6 generalizes the same lifecycle to owner-facing
 // standing concerns (public.owner_conditions -- an overdue bill, a spending
 // anomaly still true this month) and surfaces them on this SAME panel rather
 // than a duplicate one, distinguished by a small ledger badge per row.
-// Also surfaces, per infra condition, how many QA dispatches it suppressed
-// (useInfraConditionSuppressionCounts -> GET /api/healing/dispatch-events?
-// decision=infra_condition_open&fingerprint=...), using each filtered total
-// rather than a sample of the newest global events
-// -- the concrete "link to the condition that suppressed them" slice 3 asks
-// for. Owner conditions have no QA-dispatch suppression concept, so that
-// chip is only ever computed/shown for ledger="infra" rows.
 //
 // bu-jyd6e / RFC 0026: commitments ("I told Sam I'd send him that book") are
 // not a fourth ledger -- they are owner_conditions rows whose
@@ -29,7 +21,7 @@
 // the non-commitment rendering path is deliberately untouched: a row with no
 // commitment metadata takes exactly the same code it took before.
 //
-// bu-py5jgj: fleet-control and overdue-QA rows may carry `attention`, the
+// bu-py5jgj: fleet-control rows may carry `attention`, the
 // linked owner-alert delivery status (REQ-butler-control-plane-liveness-007).
 // It renders as one fixed-copy line under the row; only "sent" reads as
 // delivered, and "unavailable" marks the tile degraded. Display only: there
@@ -51,7 +43,6 @@ import { StateDot, type DispatchState } from "@/components/ui/StateDot"
 import { Time } from "@/components/ui/time"
 import { useSystemConditions } from "@/hooks/use-system"
 import { useRelationshipEntitiesByIds } from "@/hooks/use-entities"
-import { useInfraConditionSuppressionCounts } from "@/hooks/use-healing"
 import { formatDurationCompact } from "@/lib/format-duration"
 import { cn } from "@/lib/utils"
 import type { ConditionAttention, ConditionEntry } from "@/api/types"
@@ -350,14 +341,11 @@ function ConditionRow({
   condition,
   commitment,
   counterpartyName,
-  suppressedCount,
 }: {
   condition: ConditionEntry
   /** Commitment reading, or null for every non-commitment condition. */
   commitment: CommitmentFields | null
   counterpartyName: string | null
-  /** null means the suppression-count source is degraded -- render nothing rather than a fabricated 0. */
-  suppressedCount: number | null
 }) {
   const isResolved = condition.state === "resolved"
   const supersededByVersion = supersedingIdentityVersion(condition)
@@ -413,12 +401,6 @@ function ConditionRow({
             Detected <Time value={condition.first_detected_at} mode="relative" />
           </>
         )}
-        {suppressedCount !== null && suppressedCount > 0 ? (
-          <span data-testid="condition-suppressed-count">
-            {" "}
-            · {suppressedCount} QA dispatch{suppressedCount === 1 ? "" : "es"} suppressed
-          </span>
-        ) : null}
       </div>
     </li>
   )
@@ -594,14 +576,6 @@ export function StandingConditionsTile() {
   // merged list below, because this hook must run before the early returns.
   const infraConditions = infraQuery.data?.data.conditions
   const ownerConditions = ownerQuery.data?.data.conditions
-  const suppressionFingerprints = !infraQuery.isError && infraQuery.data?.data.conditions_available
-    ? (infraConditions ?? []).filter((condition) => condition.ledger === "infra").map((condition) => condition.fingerprint)
-    : []
-  const {
-    counts: suppressedCounts,
-    isError: suppressionCountsError,
-    isLoading: suppressionCountsLoading,
-  } = useInfraConditionSuppressionCounts(suppressionFingerprints)
   const counterpartyIds = useMemo(
     () => collectCounterpartyIds([...(infraConditions ?? []), ...(ownerConditions ?? [])]),
     [infraConditions, ownerConditions],
@@ -686,9 +660,7 @@ export function StandingConditionsTile() {
   return (
     <TileFrame
       testId="standing-conditions-content"
-      degraded={
-        !infraAvailable || !ownerAvailable || suppressionCountsError || attentionUnavailable
-      }
+      degraded={!infraAvailable || !ownerAvailable || attentionUnavailable}
     >
       {!infraAvailable ? (
         <SourceDegradedNote
@@ -705,17 +677,6 @@ export function StandingConditionsTile() {
           detail="condition ledger unavailable"
           testId="standing-conditions-owner-degraded"
         />
-      ) : null}
-      {suppressionCountsError ? (
-        <SourceDegradedNote
-          className="mb-2"
-          label="QA dispatch suppression counts"
-          testId="standing-conditions-suppression-degraded"
-        />
-      ) : suppressionCountsLoading ? (
-        <p role="status" className="mb-2 text-xs text-muted-foreground">
-          Loading QA dispatch suppression counts.
-        </p>
       ) : null}
       {merged.length === 0 && sphere === "all" ? (
         <p className="text-muted-foreground text-sm">No standing conditions recorded.</p>
@@ -752,13 +713,6 @@ export function StandingConditionsTile() {
                     commitment?.counterpartyEntityId
                       ? (counterpartyNames.get(commitment.counterpartyEntityId) ?? null)
                       : null
-                  }
-                  suppressedCount={
-                    condition.ledger !== "infra"
-                      ? null
-                      : suppressionCountsError || suppressionCountsLoading
-                        ? null
-                        : (suppressedCounts.get(condition.fingerprint) ?? null)
                   }
                 />
               ))}

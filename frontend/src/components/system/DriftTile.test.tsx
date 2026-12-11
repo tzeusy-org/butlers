@@ -233,7 +233,7 @@ describe("DriftTile -- drifted", () => {
     }
     const html = render()
     expect(html).toContain("First detected")
-    expect(html).not.toContain("escalated to QA")
+    expect(html).not.toContain(", escalated")
   })
 
   it("shows the escalation marker once escalated=true", () => {
@@ -253,6 +253,6 @@ describe("DriftTile -- drifted", () => {
         escalated: true,
       }),
     }
-    expect(render()).toContain("escalated to QA")
+    expect(render()).toContain(", escalated")
   })
 })

@@ -13,7 +13,6 @@ Drops: repetitive filter tests, field-by-field assertions, per-module duplicate 
 
 from __future__ import annotations
 
-import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,13 +30,11 @@ from butlers.api.deps import (
     get_butler_configs,
     get_mcp_manager,
 )
-from butlers.api.deps import get_db as _healing_get_db
 from butlers.api.deps import get_db_optional as _spotify_get_db
 from butlers.api.routers.spotify import (
     _clear_state_store as _spotify_clear_states,
 )
 from butlers.api.routers.spotify import _exchange_code_for_tokens, _TokenExchangeError
-from butlers.testing.records import Record
 from tests.api.auth_helpers import create_authenticated_domain_app as create_app
 
 pytestmark = pytest.mark.unit
@@ -66,70 +63,6 @@ def _mock_db_shared(pool):
     db = MagicMock(spec=DatabaseManager)
     db.credential_shared_pool.return_value = pool
     return db
-
-
-# ---------------------------------------------------------------------------
-# Healing API — list + 404 detail
-# ---------------------------------------------------------------------------
-
-
-class TestHealingAPI:
-    def _make_app(self, *, fetch_rows=None, fetchrow_result=None, fetchval=0):
-        pool = _mock_pool(
-            fetch_rows=fetch_rows, fetchrow_result=fetchrow_result, fetchval_result=fetchval
-        )
-        db = _mock_db_shared(pool)
-        app = create_app(api_key="")
-        app.dependency_overrides[_healing_get_db] = lambda: db
-        return app, pool
-
-    @pytest.mark.parametrize(
-        "fetchrow_result,path_suffix,expected",
-        [
-            (None, f"/api/healing/attempts/{uuid.uuid4()}", 404),
-            (None, "/api/healing/attempts?status=bad_status", 422),
-        ],
-        ids=["attempt-404", "invalid-status-422"],
-    )
-    async def test_healing_error_paths(self, fetchrow_result, path_suffix, expected):
-        app, _ = self._make_app(fetchrow_result=fetchrow_result)
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            resp = await client.get(path_suffix)
-        assert resp.status_code == expected
-
-    async def test_list_attempts_returns_paginated_structure(self):
-        row = Record(
-            {
-                "id": uuid.uuid4(),
-                "fingerprint": "a" * 64,
-                "butler_name": "general",
-                "status": "investigating",
-                "severity": 2,
-                "exception_type": "KeyError",
-                "call_site": "foo.py:bar",
-                "sanitized_msg": "msg",
-                "branch_name": None,
-                "worktree_path": None,
-                "pr_url": None,
-                "pr_number": None,
-                "session_ids": [],
-                "healing_session_id": None,
-                "created_at": _NOW,
-                "updated_at": _NOW,
-                "closed_at": None,
-                "error_detail": None,
-            }
-        )
-        app, _ = self._make_app(fetch_rows=[row], fetchval=1)
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            resp = await client.get("/api/healing/attempts")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert "data" in body and "meta" in body
 
 
 # ---------------------------------------------------------------------------

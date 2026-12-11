@@ -80,14 +80,6 @@ vi.mock("@/hooks/use-system", () => ({
   })),
 }));
 
-vi.mock("@/hooks/use-healing", () => ({
-  useInfraConditionSuppressionCounts: vi.fn(() => ({
-    counts: new Map(),
-    isLoading: false,
-    isError: false,
-  })),
-}));
-
 vi.mock("@/hooks/use-delegation", () => ({
   useDelegationLedger: vi.fn(() => ({ data: undefined, isLoading: false, isError: false })),
 }));
@@ -706,7 +698,6 @@ const ROSTER_NAMES = [
   "home",
   "lifestyle",
   "messenger",
-  "qa",
   "relationship",
   "travel",
   "switchboard",
@@ -1004,12 +995,12 @@ describe("ButlerDetailPage — Use skill prefills the command bar", () => {
 
     // The Skills section is lazy-loaded; allow for a slow import under full-suite load.
     // The per-test timeout below must exceed this wait, or vitest's 5s default wins.
-    const useSkill = await screen.findByRole("button", { name: "Use skill" }, { timeout: 10_000 });
+    const useSkill = await screen.findByRole("button", { name: "Use skill" }, { timeout: 25_000 });
     fireEvent.click(useSkill);
 
     const input = screen.getByTestId("butler-command-input") as HTMLInputElement;
     expect(input.value).toBe("Use the foo skill to ");
     expect(setSearchParams).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Use skill" })).toBeDefined();
-  }, 15_000);
+  }, 30_000);
 });

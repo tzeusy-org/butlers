@@ -26,12 +26,11 @@ from fastmcp.exceptions import ToolError
 from butlers.mcp_liveness import LivenessClient as MCPClient
 
 if TYPE_CHECKING:
-    from fastapi import FastAPI
+    pass
 
 from butlers.api.db import DatabaseManager
 from butlers.config import ConfigError, load_config
 from butlers.core.pricing import PricingConfig, load_pricing
-from butlers.core.qa.patrol_provenance import QaPatrolContract, contract_from_module_config
 from butlers.credential_store import (
     ensure_secrets_schema,
     shared_db_name_from_env,
@@ -71,9 +70,6 @@ class ButlerConnectionInfo:
     modules: frozenset[str] = field(default_factory=frozenset)
     type: str = "butler"  # "butler" or "staffer"
     memory_schema: str | None = None
-    # The configured coverage a qualifying QA patrol must prove; set only for
-    # a roster butler with an enabled ``[modules.qa]`` table.
-    qa_patrol_contract: QaPatrolContract | None = None
     # Registration liveness TTL from ``[butler.runtime_seed]``; deployment
     # readiness derives its sustained window from the roster's longest one.
     liveness_ttl_seconds: int | None = None
@@ -435,14 +431,6 @@ def discover_butlers_with_diagnostics(
         try:
             config = load_config(entry)
             memory_schema = config.modules.get("memory", {}).get("memory_schema")
-            qa_patrol_contract = None
-            if "qa" in config.modules:
-                try:
-                    qa_patrol_contract = contract_from_module_config(config.modules["qa"])
-                except ValueError as exc:
-                    logger.warning(
-                        "Invalid [modules.qa] patrol contract in %s: %s", entry.name, exc
-                    )
             if config.name != entry.name:
                 # The retirement signal keys on the roster directory name while legacy
                 # liveness episodes key on ``butler.name``. A mismatch could make a live
@@ -465,7 +453,6 @@ def discover_butlers_with_diagnostics(
                     memory_schema=memory_schema,
                     modules=frozenset(config.modules.keys()),
                     type=config.type.value,
-                    qa_patrol_contract=qa_patrol_contract,
                     liveness_ttl_seconds=config.runtime_seed.liveness_ttl_seconds,
                 )
             )
@@ -754,12 +741,3 @@ def get_db_optional() -> DatabaseManager | None:
 
 
 OptionalDb = Annotated[DatabaseManager | None, Depends(get_db_optional)]
-
-
-def wire_qa_credentials(app: FastAPI) -> None:
-    """Bind the separate QA credential-presence reader after pool startup."""
-    from butlers.api.routers import qa
-
-    app.dependency_overrides[qa._get_credentials_status_fn] = qa.make_credentials_status_fn(
-        get_db_manager
-    )

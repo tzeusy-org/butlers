@@ -5,7 +5,6 @@ import type {
   DelegationLedgerEntry,
   Issue,
   NotificationStats,
-  QaSummary,
   TimelineEvent,
 } from "@/api/types";
 import { NEEDS_YOU_ACTIVITIES } from "@/hooks/use-butler-status-board";
@@ -15,7 +14,6 @@ import {
   isSuccessfulMaintenanceEvent,
 } from "@/lib/timeline-machine-class";
 import { formatOwnerDateTime } from "@/components/ui/time";
-import { breakerCauseLabel, isPublicationDisabledCause } from "@/lib/qa-breaker-cause";
 
 export type OverviewSeverity = "critical" | "high" | "medium" | "low" | "info";
 
@@ -24,7 +22,6 @@ export type OverviewAttentionKind =
   | "runtime"
   | "approval"
   | "notification"
-  | "qa"
   | "delegation"
   | "old-issues-summary";
 
@@ -82,8 +79,6 @@ export interface OverviewDerivationInput {
   /** ISO end timestamp used to keep the notification drill-down window closed. */
   notificationUntil?: string;
   notificationStatsError?: boolean;
-  qaSummary?: QaSummary | null;
-  qaSummaryError?: boolean;
   timeline?: TimelineEvent[];
   timelineError?: boolean;
   /**
@@ -171,7 +166,7 @@ export interface OverviewAttentionRow {
 
 export interface OverviewNowRow {
   id: string;
-  kind: "approval" | "qa" | "notification" | "activity" | "error";
+  kind: "approval" | "notification" | "activity" | "error";
   label: string;
   detail: string;
   href: string | null;
@@ -203,7 +198,6 @@ export interface OverviewTriageModel {
 }
 
 const DEFAULT_RECENT_ISSUE_HOURS = 12;
-const QA_PATROL_FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MAX_RECENT_ISSUE_ROWS = 5;
 const DEFAULT_MAX_TIMELINE_ROWS = 2;
 const DEFAULT_MAX_ATTENTION_APPROVAL_ROWS = 3;
@@ -211,10 +205,9 @@ const DEFAULT_MAX_ATTENTION_APPROVAL_ROWS = 3;
 /**
  * Global attention-row severity ranking (bu-gcz9e.3), used to stable-sort
  * `attentionRows` across ALL kinds (issue, runtime, approval, notification,
- * qa) rather than the previous fixed kind-concatenation order, which let a
+ * delegation) rather than a fixed kind-concatenation order, which could let a
  * lower-severity row from an earlier-concatenated kind outrank a
- * higher-severity row from a later one (e.g. a "stale" butler outranking a
- * tripped QA circuit breaker purely by kind position).
+ * higher-severity row from a later one.
  */
 const OVERVIEW_SEVERITY_RANK: Record<OverviewSeverity, number> = {
   critical: 0,
@@ -262,7 +255,6 @@ export function deriveOverviewTriageModel(
   const notificationSourceRows = notificationSourceErrorRows(
     input.notificationStats,
   );
-  const qaRows = qaAttentionRows(input.qaSummary, now);
   const fleetHaltRows = fleetHaltAttentionRows(
     input.fleetHalt,
     options.ownerTimezone ?? "Asia/Singapore",
@@ -314,13 +306,13 @@ export function deriveOverviewTriageModel(
   );
 
   // Severity-first, stable across kinds (bu-gcz9e.3): an offline butler or a
-  // tripped QA circuit breaker must never rank below a lower-severity issue
-  // row just because "issue" happens to be concatenated earlier in this
-  // list. Array.prototype.sort is spec-guaranteed stable (ES2019+), so
-  // building the pre-sort list in this order gives same-severity rows a
-  // deterministic tiebreak (kind, then each kind's own internal ordering --
-  // e.g. currentHighIssueRows is already severity+recency sorted, approvalRows
-  // is already expiry-sorted) instead of shuffling between renders.
+  // spend ceiling halt must never rank below a lower-severity issue row just
+  // because "issue" happens to be concatenated earlier in this list.
+  // Array.prototype.sort is spec-guaranteed stable (ES2019+), so building the
+  // pre-sort list in this order gives same-severity rows a deterministic
+  // tiebreak (kind, then each kind's own internal ordering -- e.g.
+  // currentHighIssueRows is already severity+recency sorted, approvalRows is
+  // already expiry-sorted) instead of shuffling between renders.
   const attentionRows = [
     ...issuesSourceErrorRows,
     ...butlersSourceErrorRows,
@@ -330,7 +322,6 @@ export function deriveOverviewTriageModel(
     ...approvalRows,
     ...notificationRows,
     ...notificationSourceRows,
-    ...qaRows,
     ...delegationRows,
     ...recentIssueRows,
   ].sort(
@@ -361,7 +352,7 @@ export function deriveOverviewTriageModel(
     );
   }
 
-  const nowRows = deriveNowRows(input, maxTimelineRows, now, includeInternal);
+  const nowRows = deriveNowRows(input, maxTimelineRows, includeInternal);
 
   return {
     kpis: {
@@ -835,93 +826,9 @@ function butlersSourceErrorAttentionRows(
   ];
 }
 
-function qaAttentionRows(
-  summary: QaSummary | null | undefined,
-  now: Date,
-): OverviewAttentionRow[] {
-  if (!summary) return [];
-
-  const rows: OverviewAttentionRow[] = [];
-  const pub = summary.publication;
-  const pubPaused = pub != null && (pub.state === "paused" || pub.enabled === false);
-  const isPubOnlyTrip =
-    summary.circuit_breaker.tripped &&
-    pubPaused &&
-    isPublicationDisabledCause(summary.circuit_breaker.dominant_cause);
-  const hasGenuineBreakerTrip = summary.circuit_breaker.tripped && !isPubOnlyTrip;
-
-  if (hasGenuineBreakerTrip) {
-    const cause = breakerCauseLabel(summary.circuit_breaker.dominant_cause);
-    rows.push({
-      id: "qa:attention",
-      kind: "qa",
-      severity: "critical",
-      title: cause ? `QA circuit breaker open: ${cause}` : "QA circuit breaker tripped",
-      detail: `${summary.circuit_breaker.consecutive_failures} consecutive failures -- QA staffer stopped dispatching.`,
-      href: "/qa",
-    });
-  } else if (summary.staffer_status === "unknown_patrol_status") {
-    rows.push({
-      id: "qa:attention",
-      kind: "qa",
-      severity: "high",
-      title: "QA patrol status unknown",
-      detail: "Latest QA patrol reported an unrecognized status. Inspect the patrol details.",
-      href: "/qa",
-    });
-  } else if (hasRecentQaPatrolFailure(summary, now)) {
-    rows.push({
-      id: "qa:attention",
-      kind: "qa",
-      severity: "high",
-      title: "QA patrol failed",
-      detail: summary.last_patrol?.error_detail ?? "Last patrol ended in a failed state.",
-      href: "/qa",
-    });
-  }
-
-  if (pubPaused) {
-    const held = pub.held_proposals ?? 0;
-    const blocker = pub.blocker ?? "bu-mc01y5.7";
-    const tail = hasGenuineBreakerTrip ? "circuit breaker open" : "executions healthy";
-    const title =
-      held > 0
-        ? `QA: ${held} ${held === 1 ? "fix" : "fixes"} drafted and held`
-        : "QA: publication paused";
-    rows.push({
-      id: rows.length === 0 ? "qa:attention" : "qa:publication-paused",
-      kind: "qa",
-      severity: "medium",
-      title,
-      detail: `Publication paused pending isolation (${blocker}); ${tail}.`,
-      href: "/qa?state=unpublished&since=all",
-      ...(held > 0 ? { count: held } : {}),
-    });
-    return rows;
-  }
-
-  if (rows.length === 0) {
-    const qaState = summarizeQaState(summary, now);
-    if (qaState) {
-      rows.push({
-        id: "qa:attention",
-        kind: "qa",
-        severity: qaState.severity,
-        title: qaState.title,
-        detail: qaState.detail,
-        href: qaState.href ?? "/qa",
-        count: qaState.count,
-      });
-    }
-  }
-
-  return rows;
-}
-
 function deriveNowRows(
   input: OverviewDerivationInput,
   maxTimelineRows: number,
-  now: Date,
   includeInternal: boolean,
 ): OverviewNowRow[] {
   const rows: OverviewNowRow[] = [];
@@ -957,40 +864,6 @@ function deriveNowRows(
         href: "/approvals",
         count: pendingApprovals,
       });
-    }
-  }
-
-  if (input.qaSummaryError) {
-    rows.push({
-      id: "now:qa:error",
-      kind: "error",
-      label: "QA status: unavailable",
-      detail: "QA data could not be loaded.",
-      href: "/qa",
-    });
-  } else {
-    const qaState = summarizeQaState(input.qaSummary, now);
-    if (qaState) {
-      rows.push({
-        id: "now:qa",
-        kind: "qa",
-        label: qaState.title,
-        detail: qaState.detail,
-        href: qaState.href ?? "/qa",
-        count: qaState.count,
-      });
-    } else {
-      const qaActivity = summarizeQaActivity(input.qaSummary);
-      if (qaActivity) {
-        rows.push({
-          id: "now:qa",
-          kind: "qa",
-          label: qaActivity.title,
-          detail: qaActivity.detail,
-          href: "/qa",
-          count: qaActivity.count,
-        });
-      }
     }
   }
 
@@ -1100,122 +973,6 @@ function deriveTimelineNowRows(
       };
     }),
   ];
-}
-
-function summarizeQaState(
-  summary: QaSummary | null | undefined,
-  now: Date,
-): {
-  title: string;
-  detail: string;
-  severity: OverviewSeverity;
-  href?: string;
-  count?: number;
-} | null {
-  if (!summary) return null;
-
-  const pub = summary.publication;
-  const pubPaused = pub != null && (pub.state === "paused" || pub.enabled === false);
-  const isPubOnlyTrip =
-    summary.circuit_breaker.tripped &&
-    pubPaused &&
-    isPublicationDisabledCause(summary.circuit_breaker.dominant_cause);
-
-  // Genuine circuit-breaker trip takes precedence over every other QA state --
-  // mirrors QaVerdictOpener.tsx's buildClauses ordering (breaker checked
-  // first). When publication is disabled and the breaker only tripped on a
-  // publication-disabled cause, the amber standing gate below replaces the
-  // critical breaker row.
-  if (summary.circuit_breaker.tripped && !isPubOnlyTrip) {
-    const cause = breakerCauseLabel(summary.circuit_breaker.dominant_cause);
-    return {
-      title: cause ? `QA circuit breaker open: ${cause}` : "QA circuit breaker tripped",
-      detail: `${summary.circuit_breaker.consecutive_failures} consecutive failures -- QA staffer stopped dispatching.`,
-      severity: "critical",
-    };
-  }
-
-  if (summary.staffer_status === "unknown_patrol_status") {
-    return {
-      title: "QA patrol status unknown",
-      detail: "Latest QA patrol reported an unrecognized status. Inspect the patrol details.",
-      severity: "high",
-    };
-  }
-
-  if (hasRecentQaPatrolFailure(summary, now)) {
-    return {
-      title: "QA patrol failed",
-      detail:
-        summary.last_patrol?.error_detail ??
-        "Last patrol ended in a failed state.",
-      severity: "high",
-    };
-  }
-
-  if (pubPaused) {
-    const held = pub.held_proposals ?? 0;
-    const blocker = pub.blocker ?? "bu-mc01y5.7";
-    return {
-      title:
-        held > 0
-          ? `QA: ${held} ${held === 1 ? "fix" : "fixes"} drafted and held`
-          : "QA: publication paused",
-      detail: `Publication paused pending isolation (${blocker}); executions healthy.`,
-      severity: "medium",
-      href: "/qa?state=unpublished&since=all",
-      ...(held > 0 ? { count: held } : {}),
-    };
-  }
-
-  const activeCases = summary.kpis.active_cases_now;
-  if (activeCases > 0) {
-    return {
-      title: `${activeCases} active QA investigation${activeCases === 1 ? "" : "s"}`,
-      detail: "QA has active investigation work.",
-      severity: "medium",
-      count: activeCases,
-    };
-  }
-
-  return null;
-}
-
-function hasRecentQaPatrolFailure(summary: QaSummary, now: Date): boolean {
-  const patrol = summary.last_patrol;
-  // ``error`` is the persisted terminal failure state; error_detail is
-  // optional context and must not turn another status into a failure.
-  if (!patrol || patrol.status !== "error") return false;
-  const startedAt = Date.parse(patrol.started_at);
-  if (Number.isNaN(startedAt)) return false;
-  const ageMs = now.getTime() - startedAt;
-  return ageMs >= 0 && ageMs <= QA_PATROL_FAILURE_WINDOW_MS;
-}
-
-function summarizeQaActivity(
-  summary: QaSummary | null | undefined,
-): { title: string; detail: string; count: number } | null {
-  if (!summary) return null;
-
-  if (summary.stats_24h.dispatched_investigations > 0) {
-    const dispatched = summary.stats_24h.dispatched_investigations;
-    return {
-      title: `${dispatched} QA investigation${dispatched === 1 ? "" : "s"} dispatched in the last 24 hours`,
-      detail: "Dispatched in the last 24 hours.",
-      count: dispatched,
-    };
-  }
-
-  if (summary.stats_24h.novel_findings > 0) {
-    const findings = summary.stats_24h.novel_findings;
-    return {
-      title: `${findings} novel QA finding${findings === 1 ? "" : "s"} in the last 24 hours`,
-      detail: "Recorded in the last 24 hours.",
-      count: findings,
-    };
-  }
-
-  return null;
 }
 
 function normalizeIssueSeverity(severity: string): OverviewSeverity {

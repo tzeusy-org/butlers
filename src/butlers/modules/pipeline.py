@@ -77,7 +77,6 @@ def _decomposition_empty_counter() -> metrics.Counter:
 
 
 _ROUTE_TOOL_NAME_RE = re.compile(r"(?:^|[^a-z0-9])route_to_butler$", re.IGNORECASE)
-_FILE_BUG_REPORT_TOOL_NAME_RE = re.compile(r"(?:^|[^a-z0-9])file_bug_report$", re.IGNORECASE)
 _ANSWER_QUESTION_TOOL_NAME_RE = re.compile(r"(?:^|[^a-z0-9])answer_question$", re.IGNORECASE)
 _CANNOT_ANSWER_TOOL_NAME_RE = re.compile(r"(?:^|[^a-z0-9])cannot_answer$", re.IGNORECASE)
 _ROUTE_RESULT_ERROR_CLASSES = frozenset(
@@ -518,8 +517,6 @@ def _build_dashboard_lane_prompt(
       to interpret/apply/confirm regardless of what this prompt asks it to
       do — that injection happens in the ``route_to_butler`` tool itself
       (see ``core_tools/_switchboard.py``), not here.
-    - **Lane B (bug/system report):** call ``file_bug_report`` instead. Bug
-      reports must NEVER be routed to a domain butler via ``route_to_butler``.
     - **Lane C (action request):** call ``route_to_butler`` exactly as in
       Lane A — this classifier's only job is picking the target butler. The
       deterministic block injected into the routed envelope (see Lane A)
@@ -554,7 +551,7 @@ def _build_dashboard_lane_prompt(
     prompt_parts = [
         "This message was sent from the owner's dashboard chat widget "
         "(a floating chat panel available on every dashboard page). Decide "
-        "which of FOUR LANES it belongs to, then call at most one tool:\n\n"
+        "which of THREE LANES it belongs to, then call at most one tool:\n\n"
         "LANE A — data statement or correction (e.g. 'Alice's birthday is "
         "actually March 3rd', 'mark this receipt as reimbursed'): call the "
         "`route_to_butler` MCP tool exactly as you would for any other "
@@ -562,12 +559,6 @@ def _build_dashboard_lane_prompt(
         "Do NOT attempt to interpret/apply/confirm the statement yourself; "
         "the routed butler session receives the conversation context "
         "automatically and does that.\n\n"
-        "LANE B — bug or system report (e.g. 'the concentration chart is "
-        "empty for child-of', 'this page is broken', 'the numbers on the "
-        "finance dashboard look wrong'): call the `file_bug_report` MCP tool "
-        "with a concise `summary` of the problem. Do NOT call `route_to_butler` "
-        "for a bug/system report — it must never be routed to a domain "
-        "butler.\n\n"
         "LANE C — action request (e.g. 'send an email to Alice about dinner', "
         "'book this flight', 'delete that reminder'): the owner is asking you "
         "to DO something with a real-world effect, not just record a fact. "
@@ -579,8 +570,8 @@ def _build_dashboard_lane_prompt(
         "need to (and must not try to) apply or confirm anything here.\n\n"
         "LANE D — question (e.g. 'how much did I spend on groceries this "
         "month?', 'what model does the finance butler use?', 'why did health "
-        "flag milk?'): the owner is asking something, not asserting a fact, "
-        "reporting a bug, or requesting an action.\n"
+        "flag milk?'): the owner is asking something, not asserting a fact "
+        "or requesting an action.\n"
         "  - If a specialist butler's own data clearly owns the answer, call "
         "`answer_question` with scope='domain', a self-contained `question`, "
         "and `target`=that butler. Do NOT call `route_to_butler` for a "
@@ -598,7 +589,7 @@ def _build_dashboard_lane_prompt(
         "considered), and `reason` instead.\n\n"
         "If the message is genuinely ambiguous — you cannot tell which lane "
         "it belongs to, or whether it is a statement or an action request — "
-        "do NOT guess. Do not call `route_to_butler`, `file_bug_report`, "
+        "do NOT guess. Do not call `route_to_butler`, "
         "`answer_question`, `cannot_answer`, or any other tool. Respond only "
         "with your brief text summary explaining what is unclear; the owner "
         "will see an in-thread prompt asking them to clarify, and can resend "
@@ -606,10 +597,10 @@ def _build_dashboard_lane_prompt(
         "that are not clearly a question at all — an actual question with no "
         "identifiable owner always resolves via LANE D's `cannot_answer`, "
         "never this silent path and never a guessed route.\n\n"
-        "IMPORTANT: For LANE A, B, C, or D, call exactly one of "
-        "`route_to_butler`, `file_bug_report`, `answer_question`, or "
+        "IMPORTANT: For LANE A, C, or D, call exactly one of "
+        "`route_to_butler`, `answer_question`, or "
         "`cannot_answer` at least once. Do NOT call `notify`.\n\n"
-        "If any of `route_to_butler`, `file_bug_report`, `answer_question`, or "
+        "If any of `route_to_butler`, `answer_question`, or "
         "`cannot_answer` returns `{status: 'refused', reason: "
         "'dashboard_lane_conflict'}`, another one of these tools already "
         "handled the message this turn. Treat that refusal as terminal: do "
@@ -663,39 +654,6 @@ def _build_dashboard_lane_prompt(
         )
 
     return "".join(prompt_parts)
-
-
-def _extract_bug_report_calls(
-    tool_calls: list[dict[str, Any]],
-) -> tuple[bool, bool, str | None]:
-    """Parse ``file_bug_report`` tool calls out of a spawn result's tool_calls.
-
-    Returns
-    -------
-    tuple
-        ``(attempted, succeeded, case_reference)`` — whether the bug-report
-        lane was engaged at all, whether the (first) call reported success,
-        and the case reference string if the tool returned one.
-    """
-    for call in tool_calls:
-        name = str(call.get("name", "") or "").strip()
-        if not _FILE_BUG_REPORT_TOOL_NAME_RE.search(name):
-            continue
-
-        result = call.get("result")
-        if isinstance(result, str):
-            try:
-                result = json.loads(result)
-            except (json.JSONDecodeError, ValueError):
-                result = {}
-        if not isinstance(result, dict):
-            result = {}
-
-        succeeded = result.get("status") in ("ok", "accepted")
-        case_reference = result.get("case_reference")
-        return True, succeeded, case_reference if isinstance(case_reference, str) else None
-
-    return False, False, None
 
 
 def _extract_cannot_answer_calls(
@@ -1657,7 +1615,7 @@ class MessagePipeline:
         dashboard_context: dict[str, Any] | None,
         failure_reason: str = (
             "Dashboard message classification produced no lane decision "
-            "(neither route_to_butler nor file_bug_report was called)"
+            "(no routing or question tool was called)"
         ),
         failure_category: str = "unknown",
     ) -> RoutingResult:
@@ -1667,8 +1625,7 @@ class MessagePipeline:
         single dashboard "silence is a bug" net, reused by three distinct
         callers:
 
-        - the LLM called neither ``route_to_butler`` nor ``file_bug_report``
-          (no lane decision at all);
+        - the LLM called no lane tool (no lane decision at all);
         - a ``route_to_butler`` call was made but ``route.execute`` failed for
           every targeted butler (attempted-but-unrouted);
         - the classification spawn itself raised (model timeout/error).
@@ -3247,8 +3204,8 @@ class MessagePipeline:
                         )
 
                     # Dashboard channel: load conversation_id/page_context (if any) so
-                    # the two-lane prompt can surface them and route_to_butler /
-                    # file_bug_report can deterministically inject them downstream.
+                    # the dashboard lane prompt can surface them and route_to_butler
+                    # can deterministically inject them downstream.
                     # (already bound to None above the try/except)
                     if source == "dashboard" and _payload_type != "conversation_history":
                         if dashboard_context is None:
@@ -3269,11 +3226,10 @@ class MessagePipeline:
                                 message_text, butlers, conversation_history, attachments
                             )
                         elif source == "dashboard":
-                            # Dashboard chat widget: four-lane classification
+                            # Dashboard chat widget: lane classification
                             # (data statement/action -> route_to_butler;
-                            # bug/system report -> file_bug_report; question ->
-                            # answer_question/cannot_answer) instead of the
-                            # always-route standard prompt.
+                            # question -> answer_question/cannot_answer) instead
+                            # of the always-route standard prompt.
                             routing_prompt = _build_dashboard_lane_prompt(
                                 message_text,
                                 butlers,
@@ -3335,7 +3291,7 @@ class MessagePipeline:
                         # attempt it first when a local FastMCP server is
                         # wired and this isn't the decomposition/signal-
                         # extraction lane (that lane parses a JSON signal
-                        # array, not route_to_butler/file_bug_report calls,
+                        # array, not route_to_butler calls,
                         # and is out of scope here). Dashboard turns
                         # deliberately bypass this direct-adapter path: only
                         # Spawner registers a runtime before invocation and
@@ -3364,7 +3320,6 @@ class MessagePipeline:
                                     self._pool,
                                     mcp_server=_local_tool_server,
                                     prompt=routing_prompt,
-                                    include_bug_report=(source == "dashboard"),
                                     include_question_lane=(source == "dashboard"),
                                     butler_name=self._source_butler,
                                     credential_store=self._credential_store,
@@ -3754,111 +3709,7 @@ class MessagePipeline:
                             failed_targets=_decomp_failed,
                         )
 
-                    # Dashboard Lane B: bug/system report filed via file_bug_report.
-                    # This is a terminal outcome that must NEVER fall through to
-                    # route_to_butler extraction/fallback below — bug reports are
-                    # never routed to a domain butler.
                     if source == "dashboard" and _payload_type != "conversation_history":
-                        bug_attempted, bug_succeeded, bug_case_ref = _extract_bug_report_calls(
-                            tool_calls
-                        )
-                        if bug_attempted:
-                            bug_lifecycle = "routed" if bug_succeeded else "errored"
-                            # Lane co-occurrence guard (bu-j5jqv): the tool-layer
-                            # guard in route_to_butler/file_bug_report prevents a
-                            # domain butler dispatch from being silently invisible,
-                            # but this pipeline result must independently surface
-                            # any co-occurring route_to_butler call (in either
-                            # order) instead of _extract_bug_report_calls hiding
-                            # it — bug lane always wins, but the conflict must be
-                            # observable in the routing result and logs.
-                            _co_routed, _co_acked, _co_failed = _extract_routed_butlers(tool_calls)
-                            _co_dispatched_targets = sorted(set(_co_acked))
-                            # A target acknowledged anywhere in this session is a
-                            # real dispatch, even if another call to that target
-                            # later failed or was refused. Keep the telemetry
-                            # fields mutually exclusive so consumers never infer
-                            # a failed-only route from a successful dispatch.
-                            _co_attempted_only_targets = sorted(
-                                set(_co_failed) - set(_co_dispatched_targets)
-                            )
-                            _co_occurrence_metadata: dict[str, list[str]] = {}
-                            if _co_dispatched_targets:
-                                _co_occurrence_metadata["co_occurring_dispatched_targets"] = (
-                                    _co_dispatched_targets
-                                )
-                            if _co_attempted_only_targets:
-                                _co_occurrence_metadata["co_occurring_attempted_only_targets"] = (
-                                    _co_attempted_only_targets
-                                )
-                            if _co_routed:
-                                logger.warning(
-                                    "Dashboard lane co-occurrence: both file_bug_report "
-                                    "and route_to_butler were called in the same "
-                                    "classification session; bug lane wins "
-                                    "(dispatched targets=%s; attempted-only targets=%s)",
-                                    _co_dispatched_targets,
-                                    _co_attempted_only_targets,
-                                    extra=self._log_fields(
-                                        source=source,
-                                        chat_id=chat_id,
-                                        target_butler="qa",
-                                        latency_ms=spawn_latency_ms,
-                                        content_blind=content_blind_observability,
-                                        request_id=request_id,
-                                        case_reference=bug_case_ref,
-                                        **_co_occurrence_metadata,
-                                    ),
-                                )
-                            logger.info(
-                                "Dashboard message filed as bug/system report (lane B)",
-                                extra=self._log_fields(
-                                    source=source,
-                                    chat_id=chat_id,
-                                    target_butler="qa",
-                                    latency_ms=spawn_latency_ms,
-                                    content_blind=content_blind_observability,
-                                    request_id=request_id,
-                                    lifecycle_state=bug_lifecycle,
-                                    case_reference=bug_case_ref,
-                                ),
-                            )
-                            if message_inbox_id:
-                                completed_at = datetime.now(UTC)
-                                await self._update_message_inbox_lifecycle(
-                                    message_inbox_id=message_inbox_id,
-                                    decomposition_output={
-                                        "request_id": request_id,
-                                        "lane": "bug_report",
-                                        "case_reference": bug_case_ref,
-                                        **_co_occurrence_metadata,
-                                    },
-                                    dispatch_outcomes={
-                                        "request_id": request_id,
-                                        "acked": ["qa"] if bug_succeeded else [],
-                                        "failed": [] if bug_succeeded else ["qa"],
-                                    },
-                                    response_summary=cc_output[:500] if cc_output else "",
-                                    lifecycle_state=bug_lifecycle,
-                                    classified_at=completed_at,
-                                    classification_duration_ms=spawn_latency_ms,
-                                    final_state_at=completed_at,
-                                )
-                            return RoutingResult(
-                                target_butler="qa",
-                                route_result={
-                                    "lane": "bug_report",
-                                    "case_reference": bug_case_ref,
-                                    **_co_occurrence_metadata,
-                                },
-                                routing_error=(
-                                    None if bug_succeeded else "qa: file_bug_report failed"
-                                ),
-                                routed_targets=[],
-                                acked_targets=["qa"] if bug_succeeded else [],
-                                failed_targets=[] if bug_succeeded else ["qa"],
-                            )
-
                         from butlers.core_tools._dashboard_system_answer import (
                             extract_system_answer,
                             persist_system_answer,
@@ -4086,8 +3937,7 @@ class MessagePipeline:
                         else:
                             failure_reason = (
                                 "Dashboard message classification produced no lane "
-                                "decision (neither route_to_butler nor "
-                                "file_bug_report was called)"
+                                "decision (no routing or question tool was called)"
                             )
                             failure_category = "unknown"
                         return await self._dead_letter_dashboard_unroutable(

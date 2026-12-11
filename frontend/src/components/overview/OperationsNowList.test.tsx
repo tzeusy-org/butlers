@@ -3,7 +3,7 @@
  *
  * Covers:
  * - Compact zero state (single serif italic line when no rows)
- * - Approval, QA, notification, and activity rows render with correct labels
+ * - Approval, notification, and activity rows render with correct labels
  * - Kind badges render correctly
  * - Click targets link to canonical routes
  * - Count badges are shown only when count > 0
@@ -56,21 +56,6 @@ describe("OperationsNowList", () => {
     expect(html).toContain("3 pending approvals");
     expect(html).toContain("approval");
     expect(html).toContain(">3<");
-  });
-
-  it("renders a QA state row with label and kind badge", () => {
-    const html = render([
-      {
-        id: "now:qa",
-        kind: "qa",
-        label: "QA patrol failed",
-        detail: "log scanner failed",
-        href: "/qa",
-      },
-    ]);
-    expect(html).toContain("QA patrol failed");
-    expect(html).toContain("qa");
-    expect(html).toContain('href="/qa"');
   });
 
   it("renders a notification pressure row linking to /notifications", () => {
@@ -132,29 +117,27 @@ describe("OperationsNowList", () => {
   it("omits count badge when count is undefined", () => {
     const html = render([
       {
-        id: "now:qa",
-        kind: "qa",
-        label: "QA patrol failed",
-        detail: "error",
-        href: "/qa",
+        id: "now:activity:evt-1",
+        kind: "activity",
+        label: "general ran health check",
+        detail: "general · session",
+        href: "/timeline",
         // no count
       },
     ]);
-    expect(html).toContain("QA patrol failed");
+    expect(html).toContain("general ran health check");
     // Should not have a numeric badge
     expect(html).not.toMatch(/>[0-9]+<\/span>/);
   });
 
-  it("renders all four kind badge labels correctly", () => {
+  it("renders all kind badge labels correctly", () => {
     const rows: OverviewNowRow[] = [
       { id: "a", kind: "approval", label: "A", detail: "", href: "/approvals" },
-      { id: "q", kind: "qa", label: "Q", detail: "", href: "/qa" },
       { id: "n", kind: "notification", label: "N", detail: "", href: "/notifications" },
       { id: "t", kind: "activity", label: "T", detail: "", href: "/timeline" },
     ];
     const html = render(rows);
     expect(html).toContain("approval");
-    expect(html).toContain("qa");
     expect(html).toContain("notif");
     expect(html).toContain("activity");
   });
@@ -167,30 +150,13 @@ describe("OperationsNowList", () => {
   it("click targets link to correct canonical routes", () => {
     const rows: OverviewNowRow[] = [
       { id: "a", kind: "approval", label: "1 pending approval", detail: "", href: "/approvals" },
-      { id: "q", kind: "qa", label: "QA issue", detail: "", href: "/qa" },
       { id: "n", kind: "notification", label: "1 failed notification", detail: "", href: "/notifications" },
       { id: "t", kind: "activity", label: "session ran", detail: "", href: "/timeline" },
     ];
     const html = render(rows);
     expect(html).toContain('href="/approvals"');
-    expect(html).toContain('href="/qa"');
     expect(html).toContain('href="/notifications"');
     expect(html).toContain('href="/timeline"');
-  });
-
-  it("renders a QA unavailable error row with correct label and link", () => {
-    const html = render([
-      {
-        id: "now:qa:error",
-        kind: "error",
-        label: "QA status: unavailable",
-        detail: "QA data could not be loaded.",
-        href: "/qa",
-      },
-    ]);
-    expect(html).toContain("QA status: unavailable");
-    expect(html).toContain("unavail");
-    expect(html).toContain('href="/qa"');
   });
 
   it("renders a notification unavailable error row with correct label and link", () => {
@@ -226,11 +192,11 @@ describe("OperationsNowList", () => {
   it("renders error rows with italic style and 'unavail' kind badge", () => {
     const html = render([
       {
-        id: "now:qa:error",
+        id: "now:notifications:error",
         kind: "error",
-        label: "QA status: unavailable",
-        detail: "QA data could not be loaded.",
-        href: "/qa",
+        label: "Notification status: unavailable",
+        detail: "Notification data could not be loaded.",
+        href: "/notifications",
       },
     ]);
     expect(html).toContain("font-style:italic");
@@ -243,11 +209,11 @@ describe("OperationsNowList", () => {
     // must live on an element nested inside the listitem instead.
     const html = render([
       {
-        id: "now:qa:error",
+        id: "now:notifications:error",
         kind: "error",
-        label: "QA status: unavailable",
-        detail: "QA data could not be loaded.",
-        href: "/qa",
+        label: "Notification status: unavailable",
+        detail: "Notification data could not be loaded.",
+        href: "/notifications",
       },
     ]);
     expect(html).toContain('role="listitem"');

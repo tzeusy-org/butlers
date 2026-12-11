@@ -77,7 +77,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -90,7 +89,6 @@ from butlers.api.read_models.calendar_workspace import (
     query_calendar_sources,
 )
 from butlers.core import audit as audit_router
-from butlers.core.healing.tracking import create_or_join_attempt, update_attempt_status
 from butlers.core.infra_conditions import (
     ConditionTransition,
     Observation,
@@ -99,7 +97,6 @@ from butlers.core.infra_conditions import (
 )
 from butlers.core.job_health import mark_tick_incomplete, record_tick
 from butlers.modules.calendar import (
-    PROJECTION_STALENESS_MULTIPLIER,
     SOURCE_KIND_PROVIDER,
     projection_staleness_threshold,
 )
@@ -270,39 +267,19 @@ def _summarize(stale_sources: tuple[StaleCalendarSource, ...]) -> str:
 async def _escalate_calendar_l1(
     pool: asyncpg.Pool, transition: ConditionTransition, summary: str
 ) -> dict[str, Any]:
-    """Open the terminal human-action QA case for one episode's first (L1) due transition."""
+    """Record the L1 escalation audit entry for sustained calendar sync staleness."""
     try:
-        attempt_id, _is_new = await create_or_join_attempt(
-            pool,
-            fingerprint=transition.fingerprint,
-            butler_name="switchboard",
-            severity=1,  # "high" -- see core.qa.severity.map_severity
-            exception_type="CalendarSyncDeadman",
-            call_site="butlers.jobs.calendar_sync_deadman:calendar_sync_deadman",
-            session_id=uuid.uuid4(),
-            sanitized_msg=summary,
-        )
-        await update_attempt_status(
-            pool,
-            attempt_id,
-            "unfixable",
-            error_detail=(
-                "Escalated: human action required — calendar provider sync has not "
-                f"stamped a cursor within {PROJECTION_STALENESS_MULTIPLIER}x the poll "
-                f"interval, persisting past its initial grace period. {summary}"
-            ),
-        )
         await audit_router.append(
             pool,
             _DEADMAN_ACTOR,
             _ESCALATED_ACTION,
             target=transition.fingerprint,
-            note=str(attempt_id),
+            note=summary,
             result="escalated",
         )
     except Exception:
         mark_tick_incomplete()
-        logger.exception("calendar sync deadman: QA escalation failed")
+        logger.exception("calendar sync deadman: escalation audit failed")
         return {
             "fingerprint": transition.fingerprint,
             "transition": transition.transition,
@@ -313,7 +290,6 @@ async def _escalate_calendar_l1(
         "fingerprint": transition.fingerprint,
         "transition": transition.transition,
         "escalated": True,
-        "healing_attempt_id": str(attempt_id),
     }
 
 

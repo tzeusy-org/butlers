@@ -51,7 +51,6 @@ export const PAGE_CONTEXT_REGISTRY: Record<string, PageContextDescriptor> = {
   "/chat": { policy: "ref-only", summary: "Chat" },
   "/chat/:conversationId": { policy: "ref-only", summary: "Conversation" },
   "/butlers": SNAPSHOT("Butlers"),
-  "/qa": SNAPSHOT("QA"),
   "/ingestion": SNAPSHOT("Ingestion timeline"),
   "/approvals": SNAPSHOT("Approvals"),
   "/memory": SNAPSHOT("Memory"),
@@ -112,8 +111,6 @@ export const PAGE_CONTEXT_REGISTRY: Record<string, PageContextDescriptor> = {
   "/security": SNAPSHOT("Security questions"),
   "/security/:eventId": SNAPSHOT("Security question"),
   "/ingestion/connectors/:connectorType/:endpointIdentity": SNAPSHOT("Connector detail"),
-  "/qa/patrols/:patrolId": SNAPSHOT("QA patrol detail"),
-  "/qa/investigations/:attemptId": SNAPSHOT("QA investigation detail"),
 };
 
 /** Default descriptor for any route absent from the registry (should not happen). */

@@ -44,7 +44,6 @@ from butlers.api.briefing.classify import classify
 from butlers.api.routers.dashboard_briefing import (
     _fetch_dashboard_state,
     _map_board_rows,
-    _qa_attention_item,
 )
 from butlers.testing.fake_pool import fake_pool
 from tests.audit_helpers import clear_audit_log_for_test
@@ -107,7 +106,6 @@ async def _classify_scenario(scenario: dict, pool: Any) -> str:
         scenario["failed_notifications"],
         not scenario["notifications_source_available"],
     )
-    qa = (scenario["qa"], False)
 
     now = datetime(2026, 7, 12, 12, 0, tzinfo=UTC)
 
@@ -123,10 +121,6 @@ async def _classify_scenario(scenario: dict, pool: Any) -> str:
         patch(
             "butlers.api.routers.dashboard_briefing._fetch_notifications_state",
             new=AsyncMock(return_value=notifications),
-        ),
-        patch(
-            "butlers.api.routers.dashboard_briefing._fetch_qa_state",
-            new=AsyncMock(return_value=qa),
         ),
     ):
         state = await _fetch_dashboard_state(
@@ -153,17 +147,6 @@ class TestAttentionContractBackend:
             f"scenario {scenario['name']!r}: expected state_class "
             f"{scenario['expect']['backend_state_class']!r}, got {state_class!r}"
         )
-
-    @pytest.mark.parametrize(
-        "scenario",
-        [s for s in _SCENARIOS if "qa_attention_text_contains" in s["expect"]],
-        ids=lambda s: s["name"],
-    )
-    def test_qa_attention_text_names_the_cause(self, scenario: dict):
-        """The briefing says what the Overview says; model.contract.test.ts asserts the same."""
-        item = _qa_attention_item(scenario["qa"])
-        assert item is not None
-        assert scenario["expect"]["qa_attention_text_contains"] in item["description"]
 
     def test_fixture_file_is_nonempty(self):
         """A silently-empty fixture file would make every parametrized test
