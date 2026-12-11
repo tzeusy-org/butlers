@@ -233,15 +233,15 @@ async def test_https_probe_verifies_health_before_accepting_readiness(route_gate
 
 
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
-@pytest.mark.parametrize("split", [False, True])
-def test_google_health_target_gate_rendering_preserves_other_connectors(split):
-    # REQ-connector-google-health-016: exercise Helm, not template source text.
+def test_google_health_target_gate_rendering_preserves_other_connectors():
+    # Under Jarvis Super-Butler (single daemon on :41100), every connector —
+    # including google-health — waits on http://butlers-up:41100/health rather
+    # than a separate legacy health daemon on :41103.
     chart = _ROOT / "deploy/helm/butlers"
     result = subprocess.run(
         ["helm", "template", "butlers", str(chart),
          "--set", "image.tag=synthetic", "--set", "frontendImage.tag=synthetic",
-         "--set", "database.host=postgres.invalid",
-         "--set", f"butlersControl.enabled={str(split).lower()}"],
+         "--set", "database.host=postgres.invalid"],
         check=False, capture_output=True, text=True, timeout=30,
     )  # fmt: skip
     assert result.returncode == 0, result.stderr
@@ -257,26 +257,8 @@ def test_google_health_target_gate_rendering_preserves_other_connectors(split):
         pod = connectors[f"connector-{name}"]
         initializers = pod["initContainers"]
         expected = (["oauth-gate"] if config.get("oauth") else []) + ["wait-for-butlers-up"]
-        if name == "google-health":
-            expected += ["wait-for-health-routes"]
-            gate = initializers[-1]
-            assert gate["image"] == pod["containers"][0]["image"]
-            assert gate["command"] == [
-                "/usr/local/bin/python",
-                "-I",
-                "/app/scripts/runtime_clis/python_entrypoint.py",
-                "python",
-                "scripts/wait_for_butler_routes.py",
-            ]
-            assert gate["args"] == [
-                "--url",
-                "http://butlers-up:41103/internal/control-plane/identity",
-                "--butler",
-                "health",
-            ]
         assert [item["name"] for item in initializers] == expected
-        switchboard = "butlers-control" if split else "butlers-up"
         wait = next(item for item in initializers if item["name"] == "wait-for-butlers-up")
-        assert f"http://{switchboard}:41100/health" in wait["args"][0]
+        assert "http://butlers-up:41100/health" in wait["args"][0]
         if config.get("oauth"):
             assert initializers[0]["command"][-1] == "scripts/oauth_gate.py"

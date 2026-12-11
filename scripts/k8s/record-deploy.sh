@@ -53,14 +53,6 @@ status=0
 helm upgrade --install "$release" . --create-namespace "$@" || status=$?
 [ "$status" -eq 0 ] && { kubectl -n "$ns" rollout status deploy/dashboard-api --timeout=10m || status=$?; }
 [ "$status" -eq 0 ] && { kubectl -n "$ns" rollout status deploy/butlers-up --timeout=10m || status=$?; }
-# The split control workload is optional in the chart. Do not confuse an API
-# error with absence, and do not record success before an enabled control rolls.
-if [ "$status" -eq 0 ]; then
-  control="$(kubectl -n "$ns" get deployment butlers-control --ignore-not-found -o name)" || status=$?
-  if [ "$status" -eq 0 ] && [ -n "$control" ]; then
-    kubectl -n "$ns" rollout status deploy/butlers-control --timeout=10m || status=$?
-  fi
-fi
 
 # Process rollout is not deployment completion: a restarted API can pass /health while
 # routing fails minutes later. A readiness exec failure fails closed.

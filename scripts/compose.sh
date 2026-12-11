@@ -82,7 +82,6 @@ if [ "${BUTLERS_ALLOW_COMPOSE_WITH_K8S:-0}" != "1" ] && command -v kubectl &>/de
     K8S_REPLICA_TEMPLATE='present {{.spec.replicas}}'
     K8S_REPLICA_PATTERN='^present ([0-9]+)$'
     if [ "$BUTLERS_MODE" = "dev" ]; then
-      K8S_DEPLOYMENTS+=(butlers-control)
       # Desired zero is insufficient while the old staged pods still exist.
       # A Deployment not yet reconciled may legitimately lack observed replicas.
       K8S_REPLICA_TEMPLATE+=' {{if eq .status.replicas nil}}0{{else}}{{.status.replicas}}{{end}}'
@@ -483,18 +482,7 @@ CMD=(docker compose -f docker-compose.yml)
 if [ "$RESTORE_DRILL_ENABLED" = "true" ]; then
   CMD+=(-f docker-compose.restore-drill.yml)
 fi
-# Source-selected dev topology only. Production retains the unsplit service
-# and its process-local capacity five; no environment-file profile selection.
-if [ "$BUTLERS_MODE" = "dev" ]; then
-  CMD+=(-f docker-compose.control-stage.yml)
-  export BUTLERS_SWITCHBOARD_SERVICE=butlers-control
-  PROFILES+=(control-stage)
-  if [ "$HOTRELOAD_OPT" = "true" ]; then
-    PROFILES+=(control-stage-hotreload)
-  fi
-else
-  export BUTLERS_SWITCHBOARD_SERVICE=butlers-up
-fi
+export BUTLERS_SWITCHBOARD_SERVICE=butlers-up
 if [ "$OBSERVABILITY" = "true" ]; then
   CMD+=(-f docker-compose.observability.yml)
 fi
@@ -512,9 +500,6 @@ SCALE_ARGS=()
 for p in "${PROFILES[@]}"; do
   if [ "$p" = "hotreload" ]; then
     SCALE_ARGS+=(--scale butlers-up=0 --scale dashboard-api=0)
-    if [ "$BUTLERS_MODE" = "dev" ]; then
-      SCALE_ARGS+=(--scale butlers-control=0)
-    fi
     echo "Hotreload: replacing baked services with the selected hotreload variants"
   fi
 done

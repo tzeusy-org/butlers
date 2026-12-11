@@ -43,11 +43,6 @@ class RenderedPythonRoles(unittest.TestCase):
                 "--namespace", "butlers-dev",
                 "--set", "image.tag=synthetic", "--set", "frontendImage.tag=synthetic",
                 "--set", "database.host=postgres.invalid", "--set", "egressPolicy.enabled=false",
-                "--set", "egressProfiles.enabled=false",
-                "--set", "egressProfiles.sites.database.namespace=postgres-dev",
-                "--set", "egressProfiles.sites.otlp.cidr=198.51.100.9/32",
-                "--set", "egressProfiles.sites.home-assistant.cidr=198.51.100.10/32",
-                "--set", "egressProfiles.sites.offsite-backup.cidr=198.51.100.11/32",
             ],
             capture_output=True, text=True, timeout=30, check=False,
         )  # fmt: skip
@@ -64,48 +59,10 @@ class RenderedPythonRoles(unittest.TestCase):
         }
         health_init = self.pods["connector-google-health"]["initContainers"]
         oauth = next(role for role in health_init if role["name"] == "oauth-gate")
-        waiter = next(role for role in health_init if role["name"] == "wait-for-health-routes")
-        gateway_render = subprocess.run(
-            [
-                *rendered.args,
-                "-f",
-                str(ROOT / "tests/fixtures/egress-gateway-values.yaml"),
-                "--set",
-                "egressProfiles.enabled=true",
-                "--set",
-                "trackerEgress.deniedCidrs={192.0.2.1/32}",
-                "--set",
-                "connectors.telegram-user.enabled=false",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        self.assertEqual(gateway_render.returncode, 0, gateway_render.stderr)
-        gateway_doc = next(
-            doc
-            for doc in yaml.safe_load_all(gateway_render.stdout)
-            if doc and doc["kind"] == "Deployment" and doc["metadata"]["name"] == "egress-gateway"
-        )
-        gateway = gateway_doc["spec"]["template"]["spec"]["containers"][0]
-        workload_doc = next(
-            doc
-            for doc in yaml.safe_load_all(gateway_render.stdout)
-            if doc and doc["kind"] == "Deployment" and doc["metadata"]["name"] == "butlers-up"
-        )
-        relay = next(
-            container
-            for container in workload_doc["spec"]["template"]["spec"]["containers"]
-            if container["name"] == "egress-relay"
-        )
         compose = yaml.safe_load((ROOT / "docker-compose.restore-drill.yml").read_text())
         executor = compose["services"]["restore-drill-executor"]
         self.direct = {
             "oauth": oauth["command"],
-            "health-waiter": waiter["command"] + waiter["args"],
-            "gateway": gateway["command"],
-            "gateway-relay": relay["command"] + relay["args"],
             "restore-executor": executor["entrypoint"] + executor["command"],
         }
         self.payload = "import json,sys; print(json.dumps(sys.argv[1:]))\n"

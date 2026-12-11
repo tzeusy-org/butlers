@@ -30,8 +30,6 @@ _COMPOSE_READERS = ("dashboard-api", "dashboard-api-hotreload")
 _COMPOSE_DAEMONS = (
     "butlers-up",
     "butlers-up-hotreload",
-    "butlers-control",
-    "butlers-control-hotreload",
 )
 
 
@@ -78,8 +76,6 @@ def helm_pods() -> dict[str, dict]:
             "frontendImage.tag=test",
             "--set",
             "database.host=postgres.invalid",
-            "--set",
-            "butlersControl.enabled=true",
         ],
         capture_output=True,
         text=True,

@@ -55,8 +55,6 @@ _SIGNING_SERVICES = ("dashboard-api", "dashboard-api-hotreload")
 _VERIFYING_ONLY_SERVICES = (
     "butlers-up",
     "butlers-up-hotreload",
-    "butlers-control",
-    "butlers-control-hotreload",
 )
 
 _PLACEHOLDERS = _REPO_ROOT / "deploy" / "runtime-probe-control"
