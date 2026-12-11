@@ -386,7 +386,6 @@ async def route(
     *,
     internal_context: dict[str, Any] | None = None,
     call_fn: Any | None = None,
-    finance_warning_call: Any | None = None,
 ) -> dict[str, Any]:
     """Route a tool call to a target butler via its MCP endpoint.
 
@@ -423,12 +422,6 @@ async def route(
         forwarded as a target MCP keyword or to an arbitrary target tool.
     """
     operation_pool = pool
-    if finance_warning_call is not None:
-        from butlers.core.finance_warning_control import _HeldCall
-
-        if type(finance_warning_call) is not _HeldCall:
-            raise PermissionError("finance_warning_binding_refused")
-        operation_pool = finance_warning_call.pool_operations(pool)
     tracer = trace.get_tracer("butlers")
     telemetry = get_switchboard_telemetry()
     route_args, route_context = _extract_route_context(args)
@@ -545,7 +538,7 @@ async def route(
             # routing retains exactly its current authority in the meantime.
             receiver_cutover = receiver_route_cutover_enabled()
             transient_refusal = False
-            if receiver_cutover or finance_warning_call is not None:
+            if receiver_cutover:
                 decision, resolve_error, transient_refusal = await _resolve_receiver_route_target(
                     operation_pool,
                     target_butler,
@@ -607,7 +600,7 @@ async def route(
 
             # Inject trace context into args
             trace_context = inject_trace_context()
-            if trace_context and finance_warning_call is None and tool_name in TRACE_CONTEXT_TOOLS:
+            if trace_context and tool_name in TRACE_CONTEXT_TOOLS:
                 route_args = {**route_args, "trace_context": trace_context}
             # Only the transport call itself belongs in this try. Everything
             # after it is bookkeeping about a send that already happened, and
@@ -621,16 +614,7 @@ async def route(
                 else:
                     from butlers.core.fact_authority import source_transport_headers
 
-                    private_headers = {}
-                    if finance_warning_call is not None:
-                        from butlers.core.finance_warning_control import _HeldCall
-
-                        if type(finance_warning_call) is not _HeldCall or decision is None:
-                            raise PermissionError("finance_warning_binding_refused")
-                        private_headers = finance_warning_call.headers(
-                            pool, target_butler, tool_name, route_args, decision
-                        )
-                    headers = private_headers or (
+                    headers = (
                         source_transport_headers(target_butler)
                         if tool_name == "route.execute"
                         else {}
@@ -661,24 +645,13 @@ async def route(
                             else None,
                         )
                         peer_client = MCPClient(peer_transport)
-                        peer_context = (
-                            finance_warning_call.client_context(peer_client)
-                            if finance_warning_call is not None
-                            else peer_client
-                        )
-                        async with peer_context as peer:
+                        async with peer_client as peer:
                             result = await peer.call_tool(
                                 tool_name, route_args, raise_on_error=False
                             )
                             if _is_error_result(result):
                                 raise TransportRejected(_extract_mcp_error_text(result))
                             result = _extract_fact_route_result(result)
-                            if (
-                                private_headers
-                                and type(result) is dict
-                                and set(result) == {"result"}
-                            ):
-                                result = result["result"]
                     else:
                         result = await _call_butler_tool(endpoint_url, tool_name, route_args)
             except Exception as exc:

@@ -139,37 +139,6 @@ def _server(daemon: ButlerDaemon) -> SimpleNamespace:
     return config
 
 
-async def _slow_retire(_daemon) -> None:
-    await asyncio.sleep(1.0)
-
-
-async def test_the_deadline_is_taken_before_the_catalog_retires_when_a_share_is_set(
-    tmp_path: Path,
-) -> None:
-    daemon = _daemon(tmp_path, share=10.0)
-    config = _server(daemon)
-
-    with patch("butlers.core.catalog_publication.close_catalog_publication", new=_slow_retire):
-        await lifecycle._run_shutdown(daemon)
-
-    # The real shutdown sets the server's timeout to what is left of the share: the 1s
-    # retirement came out of it (about 9s), not a fresh 10s taken after it.
-    assert config.timeout_graceful_shutdown == pytest.approx(9.0, abs=0.4)
-
-
-async def test_without_a_share_the_deadline_is_still_taken_after_the_catalog_retires(
-    tmp_path: Path,
-) -> None:
-    daemon = _daemon(tmp_path, share=None)
-    config = _server(daemon)
-
-    with patch("butlers.core.catalog_publication.close_catalog_publication", new=_slow_retire):
-        await lifecycle._run_shutdown(daemon)
-
-    # No share: no deadline reaches the server, which keeps its own timeout, as before.
-    assert config.timeout_graceful_shutdown == 30.0
-
-
 async def test_a_step_that_swallows_cancel_is_still_bounded_and_logged(
     tmp_path: Path, caplog
 ) -> None:

@@ -224,15 +224,8 @@ def register_tools(mcp: Any, module: Any, config: Any = None) -> None:
         subject: str, selected_date: str, epoch: StrictInt
     ) -> bool | None:
         """Private fixed currentness read; an ordinary model invocation has no read authority."""
-        from butlers.core.finance_warning_control import lookup_owner
-
-        owner = lookup_owner(module._get_pool())
-        if owner is None:
-            return None
-        return await owner.consume_and_read(
-            {"subject": subject, "selected_date": selected_date, "epoch": epoch},
-            _subscriptions.subscription_warning_still_relevant,
-        )
+        del subject, selected_date, epoch
+        return None
 
     # =================================================================
     # Bill tools
