@@ -101,7 +101,6 @@ def test_approval_self_routes_are_registered():
         assert_registered(
             template.format(
                 action_id="11111111-1111-4111-8111-111111111111",
-                set_id="44444444-4444-4444-8444-444444444444",
             )
         )
 

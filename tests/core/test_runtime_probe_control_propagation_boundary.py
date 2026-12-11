@@ -138,21 +138,6 @@ def test_the_secrets_api_only_borrows_the_reserved_name() -> None:
     }
 
 
-def test_assertion_verification_only_borrows_the_verifier_keyring_codec() -> None:
-    """bu-pkuny2 parses its own non-secret keyring; it never reaches a signer or client."""
-    from butlers.capability_broker import verification
-
-    imported = _imported_modules(Path(verification.__file__).read_text())
-    control_imports = {name for name in imported if name.startswith(_PACKAGE)}
-
-    assert control_imports == {
-        f"{_PACKAGE}.keys",
-        f"{_PACKAGE}.keys.RuntimeProbeControlKeyError",
-        f"{_PACKAGE}.keys.VerifierKeyring",
-        f"{_PACKAGE}.keys.load_verifier_keyring",
-    }
-
-
 def test_the_public_mcp_host_only_borrows_the_verifier_codec() -> None:
     """RFC 0039 D7: verify-only codec pieces and the keyring parser; no signer, no client."""
     from butlers.capability_host import assertion, config

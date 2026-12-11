@@ -63,7 +63,6 @@ not a bug in either side.
 | `roster/switchboard/tools/insight/broker.py::_get_suppressing_context_signal_detail` | read for insight suppression | `dnd`, `focused`, `meeting`, `sleeping`, `traveling` | `owner.suppression`, `owner.activity` and owner mode holds | bu-dhloi1.22 | deferred to bu-dhloi1.22 |
 | `roster/switchboard/tools/insight/timed.py::timed_delivery_cycle` | read for timed-lane insight holds (dark) | `dnd`, `focused`, `meeting`, `sleeping`, `traveling` | `owner.suppression`, `owner.activity` and owner mode holds | bu-dhloi1.22 | deferred to bu-dhloi1.22, with the broker row above |
 | `src/butlers/core/spawner_context.py::fetch_situational_context_preamble` | read for the session preamble | all | bounded starting context from typed reads | bu-dhloi1.8 | deferred to bu-dhloi1.8 |
-| `src/butlers/perception/legacy_parity.py::<module>` | read all active signals for shadow parity (dark) | all | none: it exists to retire the bus and goes with it | bu-enbrs2 | retire with the table |
 | `src/butlers/core/tool_presentation_inventory.py::<module>` | declares the store's readers and writers | n/a | updated with the tools above | bu-enbrs2 | follows the tool rows |
 | `src/butlers/db_authority/grants.py::<module>` | the table's grant map | n/a | dropped with the table | bu-enbrs2 | follows retirement |
 | `src/butlers/api/audit_emit.py::emit_dashboard_audit` | namesake: the audit row's request context field | n/a | not this table | none | namesake, stays |
@@ -90,7 +89,6 @@ matched.
 | Reference | Use | Owner | Status |
 | --- | --- | --- | --- |
 | `src/butlers/core/temporal/city_zones.py::<module>` | the pinned airport and city to zone table (Singapore is one place among many, not a default) | bu-5ii4gj.5 | permanent, a place lookup and not an owner-zone default |
-| `src/butlers/perception/clock.py::<module>` | `LEGACY_FALLBACK_ZONE`, the legacy basis shadow parity compares against | bu-enbrs2 | switch-time, removed when `OWNER_CLOCK_LIVE` flips |
 | `roster/chronicler/api/models.py::CreateRoutineRequest` | routine zone default | bu-enbrs2 | switch-time, no code until `OWNER_CLOCK_LIVE` |
 | `roster/chronicler/api/models.py::RollupsResponse` | rollup zone default | bu-enbrs2 | switch-time, no code until `OWNER_CLOCK_LIVE` |
 | `roster/chronicler/api/models.py::TrendsResponse` | trends zone default | bu-enbrs2 | switch-time, no code until `OWNER_CLOCK_LIVE` |

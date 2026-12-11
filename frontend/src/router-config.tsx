@@ -18,7 +18,6 @@ import { RouteErrorFallback } from './components/layout/RouteErrorFallback.tsx'
 import RootLayout from './layouts/RootLayout.tsx'
 import NotFoundPage from './pages/NotFoundPage.tsx'
 import { getShellCapability } from './lib/shell-capability'
-import { d19Routes } from './pages/d19/routes'
 import {
   ChroniclesEpisodeRedirect,
   ColumnsToPlexRedirect,
@@ -68,7 +67,6 @@ const SymptomsPage = shellPage('/health/symptoms')
 const MealsPage = shellPage('/health/meals')
 const ResearchPage = shellPage('/health/research')
 const ApprovalsPage = shellPage('/approvals')
-const DecisionSetPage = shellPage('/decision-sets/:setId')
 const CustodyPage = shellPage('/custody')
 const CustodyCasePage = shellPage('/custody/:episodeId')
 const SecurityQuestionsPage = shellPage('/security')
@@ -98,7 +96,6 @@ export const routes: RouteObject[] = [
       element: <RootLayout />,
       errorElement: <RouteErrorFallback />,
       children: [
-        ...d19Routes,
         { path: '/', element: routeElement(<DashboardPage />) },
         { path: '/chat', element: routeElement(<ChatPage />) },
         { path: '/chat/:conversationId', element: routeElement(<ChatConversationPage />) },
@@ -112,7 +109,6 @@ export const routes: RouteObject[] = [
         { path: '/audit-log', element: routeElement(<AuditLogPage />) },
         { path: '/approvals', element: routeElement(<ApprovalsPage />) },
         { path: '/approvals/:id', element: routeElement(<ApprovalsPage />) },
-        { path: '/decision-sets/:setId', element: routeElement(<DecisionSetPage />) },
         { path: '/custody', element: routeElement(<CustodyPage />) },
         { path: '/custody/:episodeId', element: routeElement(<CustodyCasePage />) },
         { path: '/security', element: routeElement(<SecurityQuestionsPage />) },

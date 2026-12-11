@@ -160,14 +160,12 @@ def test_the_daemon_to_daemon_call_sites_use_the_liveness_client() -> None:
     """A raw ``fastmcp.Client`` at one of these sites would hang on a dead peer again."""
     from butlers import switchboard_wiring
     from butlers.api import deps
-    from butlers.capability_broker import forwarder
     from butlers.roster_imports import roster_module
 
     route = roster_module("switchboard", "tools/routing/route")
 
     assert switchboard_wiring.MCPClient is LivenessClient
     assert deps.MCPClient is LivenessClient
-    assert forwarder.Client is LivenessClient
     assert route.MCPClient is LivenessClient
 
 

@@ -572,7 +572,6 @@ class GoalAdmission:
             hint = await ledger.effect_hint(facts.caused_by_effect)
             if not hint or hint["goal_id"] != facts.caused_by_goal:
                 return await ledger.decide(source, attempt_id, "refused", "cause_invalid")
-        from butlers.core.goal_wake import WakeAdmission  # goal_wake imports this module
 
         reply = (
             await ledger.reply_hint(facts.reply_delivery)
@@ -628,31 +627,13 @@ class GoalAdmission:
                 and binding["prompt_expires_at"] is not None
                 and binding["prompt_expires_at"] > prompt_now
             )
-            # A waiting goal joins only by the exact reply to the prompt its wait names (RFC 0038
-            # S2.2). On an owner-answer wait the reply is that wait's one wake. On a conditions
-            # wait with an owner_input leaf on the prompt, the reply joins as an unread inbox row
-            # and the goal stays waiting: the conditions feed makes it the leaf's event. Any
-            # other waiting goal (settle, approval, a conditions wait not naming the prompt) has
-            # no waiting -> running edge for an inbox row, so a reply to it is new intent.
-            answer, awaited = None, False
-            if prompt_live and goal["status"] == "waiting":
-                wakes = WakeAdmission(ledger.connection)
-                answer = await wakes.answer_envelope(goal["id"], binding["id"])
-                if answer is None:
-                    awaited = await wakes.awaits_input(goal["id"], binding["id"])
-            if prompt_live and (
-                goal["status"] in {"admitted", "running"} or answer is not None or awaited
-            ):
+            if prompt_live and goal["status"] in {"admitted", "running"}:
                 joined = await ledger.decide(
                     source, attempt_id, "joined", "reply_joined", goal["id"]
                 )
                 # The inbox row carries the reply's label (sw_057); its reader
                 # joins it. Only the reply's own outside content is added here.
-                inbox_id = await ledger.deliver(joined, source, outside_content=plan.exposed)
-                if answer is not None:
-                    await WakeAdmission(ledger.connection).admit_answer(
-                        answer, joined.decision_id, inbox_id
-                    )
+                await ledger.deliver(joined, source, outside_content=plan.exposed)
                 return joined
         await ledger.lock_keys(
             [

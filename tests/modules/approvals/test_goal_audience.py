@@ -9,7 +9,6 @@ from uuid import uuid4
 
 import pytest
 
-from butlers.capability_broker import domains
 from butlers.modules.approvals.lineage_facts import lineage_facts
 from butlers.modules.approvals.models import PendingAction, audience_addresses
 from butlers.modules.calendar.goal_audience import (
@@ -113,23 +112,6 @@ async def test_more_parties_than_a_card_lists_record_a_marker_not_a_list():
 
     assert await goal_event_audience(_pool(many), None, "e") == TOO_MANY
     assert len(await goal_event_audience(_pool(full), None, "e")) == MAX_AUDIENCE
-
-
-async def test_only_a_calendar_update_reads_an_audience_and_a_failed_read_is_unread(
-    monkeypatch, caplog
-):
-    read = AsyncMock(return_value=["a@example.test"])
-    monkeypatch.setattr("butlers.modules.calendar.goal_audience.goal_event_audience", read)
-
-    update = "calendar__calendar_update_event"
-    assert await domains._update_audience(object(), update, {"event_id": "e"}) == ["a@example.test"]
-    assert await domains._update_audience(object(), "calendar__calendar_create_event", {}) is None
-    assert await domains._update_audience(object(), "messenger__notify", {}) is None
-
-    read.side_effect = RuntimeError("down")
-    with caplog.at_level("WARNING"):
-        assert await domains._update_audience(object(), update, {"event_id": "e"}) == UNREAD
-    assert "could not be read" in caplog.text
 
 
 def _action(**extra):

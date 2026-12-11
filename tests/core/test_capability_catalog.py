@@ -147,27 +147,6 @@ async def test_invalid_final_authority_descriptor_refuses(fault):
             await BrokerCatalogReader().load(connection)
 
 
-async def test_the_broker_reads_declared_categories_and_refuses_a_missing_declaration():
-    """REQ-capability-authorization-019: missing categories are ungrantable."""
-    from butlers.capability_broker.catalog import PublishedCatalogSource
-    from butlers.capability_broker.contracts import BrokerRefused, Reason
-
-    store, _ = await complete_fleet()
-    connection = Connection(store, "switchboard")
-    async with connection.transaction():
-        row = store.current["health"]
-        item = row["body"]["descriptors"][0]
-        catalog = await PublishedCatalogSource().load(connection)
-        capability = catalog.get(f"health__{item['canonical_name']}")
-        assert capability is not None
-        assert capability.categories == frozenset(item["categories"])
-        item["categories"] = None
-        _republish(row)
-        with pytest.raises(BrokerRefused) as refused:
-            await PublishedCatalogSource().load(connection)
-        assert refused.value.reason is Reason.UNAVAILABLE
-
-
 async def test_real_messenger_finalizer_publication_maps_declared_mode(monkeypatch):
     from unittest.mock import AsyncMock
 

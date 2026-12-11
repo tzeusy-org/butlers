@@ -3,7 +3,7 @@
  *
  * The server prepares every answer and judges it against a fresh read; the page shows the exact
  * calls and posts back only the ticked cards' ids with the digest each was shown with. Types live
- * here, not in types.ts, for the same reason as decision-sets.ts.
+ * alongside the client functions rather than in types.ts.
  */
 
 import { apiFetch } from "@/api/client.ts";

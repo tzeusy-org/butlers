@@ -24,8 +24,11 @@ from tests.modules.test_calendar_participants import _event, _module, _project
 _DOCKER = pytest.mark.skipif(not shutil.which("docker"), reason="Docker not available")
 
 
+_PREP_NOW = datetime(2026, 12, 1, 4, 0, tzinfo=UTC)
+
+
 def _ago(days: int) -> datetime:
-    return datetime.now(UTC) - timedelta(days=days)
+    return _PREP_NOW - timedelta(days=days)
 
 
 async def _row(pool, entity_id, state, basis, when, *, event=None) -> None:
@@ -59,7 +62,7 @@ async def _link(pool, ref: str, *entity_ids) -> None:
 async def _past_meeting(pool, alice, days_ago: int) -> datetime:
     """A past co-attended meeting Alice accepted, projected the way the provider sync does."""
     source = await pool.fetchval("SELECT id FROM calendar_sources")
-    start = (datetime.now(UTC) - timedelta(days=days_ago)).replace(microsecond=0)
+    start = (_PREP_NOW - timedelta(days=days_ago)).replace(microsecond=0)
     event = _event(f"past-{days_ago}").model_copy(
         update={"start_at": start, "end_at": start + timedelta(hours=1), "title": "Old sync"}
     )
@@ -204,7 +207,7 @@ async def test_one_covered_and_one_uncovered_attendee_in_one_envelope(db):
     ]
     both = _event("both", attendees=attendees)
     await _project(_module(pool), source, both)
-    start = (datetime.now(UTC) - timedelta(days=150)).replace(microsecond=0)
+    start = (_PREP_NOW - timedelta(days=150)).replace(microsecond=0)
     old = both.model_copy(
         update={"event_id": "old-both", "start_at": start, "end_at": start + timedelta(hours=1)}
     )
@@ -271,16 +274,14 @@ async def test_a_manual_link_on_a_quarantined_invitation_leaves_no_trace(db):
     # A row an earlier reducer run could have written before the predicate existed.
     await _row(pool, alice, "unknown", "schedule", _ago(3), event=quarantined)
 
-    seen = (await read_person_time(pool, [alice], datetime.now(UTC)))[alice]
+    seen = (await read_person_time(pool, [alice], _PREP_NOW))[alice]
     assert seen.last_scheduled is None and seen.last_scheduled_event is None
 
     result = await run_encounter_reducer(pool)
 
     assert result["complete"] is True
     assert await pool.fetchval("SELECT count(*) FROM relationship.encounters") == 0
-    assert "Third-party secret" not in repr(
-        await read_person_time(pool, [alice], datetime.now(UTC))
-    )
+    assert "Third-party secret" not in repr(await read_person_time(pool, [alice], _PREP_NOW))
 
 
 @pytest.mark.integration
@@ -289,11 +290,11 @@ async def test_a_manual_link_on_a_quarantined_invitation_leaves_no_trace(db):
 async def test_a_non_active_person_is_never_reported(db):
     pool, alice, _event_id = await _seed(db)
     await _row(pool, alice, "happened_attested", "owner_debrief", _ago(10))
-    assert alice in await read_person_time(pool, [alice], datetime.now(UTC))
+    assert alice in await read_person_time(pool, [alice], _PREP_NOW)
 
     await pool.execute("UPDATE public.entities SET posture = 'memorial' WHERE id = $1", alice)
 
-    assert await read_person_time(pool, [alice], datetime.now(UTC)) == {}
+    assert await read_person_time(pool, [alice], _PREP_NOW) == {}
 
 
 @pytest.mark.integration

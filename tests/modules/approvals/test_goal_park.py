@@ -15,7 +15,6 @@ from uuid import uuid4
 
 import pytest
 
-from butlers.capability_broker import domains
 from butlers.modules.approvals import goal_park
 from butlers.modules.approvals.goal_park import GoalLineage, park_goal_effect
 
@@ -161,19 +160,6 @@ async def test_unpinned_safety_argument_parks_like_the_gate():
         recipient_is_owner=False,
         safety_args=("connector_type", "endpoint_identity"),
     )
-
-
-async def test_cancel_is_scoped_to_the_goals_own_approval_refs(monkeypatch):
-    calls = []
-
-    async def cancel(pool, goal_id, action_ids):
-        calls.append((pool, goal_id, action_ids))
-        return action_ids
-
-    monkeypatch.setattr(domains, "cancel_goal_effects", cancel)
-    goal, ref = uuid4(), uuid4()
-    await domains.ApprovalsParking({"messenger": "pool"}).cancel("messenger", goal, [str(ref)])
-    assert calls == [("pool", goal, [ref])]
 
 
 @pytest.mark.parametrize(
