@@ -376,7 +376,7 @@ class TestUpCommand:
             cli, ["db", "prepare-chronicler-memory", "--dry-run", "--dir", "roster"]
         )
         assert result.exit_code == 0, result.output
-        assert "unified memory" in result.output
+        assert "chronicler (schema=chronicler_mem): core, memory" in result.output
 
     def test_up_error_cases(self, runner, tmp_path, butler_config_dir):
         """up fails with no configs and with nonexistent --only target."""

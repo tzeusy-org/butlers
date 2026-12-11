@@ -342,18 +342,19 @@ def test_one_db_schema_table_matrix_for_core_and_enabled_modules(postgres_contai
         f"found={sorted(retired_messenger_tables)}"
     )
 
-    # Chronicler domain isolation: domain chronicler.episodes must exist and
-    # memory-only tables live in Jarvis's unified memory schema (switchboard),
-    # never leaking into the chronicler domain schema.
+    # Chronicler memory isolation (bu-93y4rt / bu-w6jca): the chronicler routes
+    # its memory chain to chronicler_mem so the memory `episodes` table never
+    # collides with the domain `chronicler.episodes`. Prove the two coexist and
+    # that memory-only tables never leak into the chronicler domain schema.
     chronicler_tables = actual_by_schema.get("chronicler", set())
-    jarvis_memory_tables = actual_by_schema.get("switchboard", set())
+    chronicler_mem_tables = actual_by_schema.get("chronicler_mem", set())
     assert "episodes" in chronicler_tables, "domain chronicler.episodes must exist"
+    assert "episodes" in chronicler_mem_tables, "memory chronicler_mem.episodes must exist"
     memory_only = {"facts", "rules", "memory_links", "memory_events"}
     leaked = memory_only & chronicler_tables
     assert leaked == set(), (
         f"memory-only tables leaked into the chronicler domain schema: {sorted(leaked)}"
     )
-    assert memory_only <= jarvis_memory_tables, (
-        f"memory tables missing from unified switchboard schema: "
-        f"{sorted(memory_only - jarvis_memory_tables)}"
+    assert memory_only <= chronicler_mem_tables, (
+        f"memory tables missing from chronicler_mem: {sorted(memory_only - chronicler_mem_tables)}"
     )

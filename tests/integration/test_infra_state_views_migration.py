@@ -661,14 +661,14 @@ async def _assert_l2_receiver_records_under_narrow_role_without_dashboard_owner_
     )
     from butlers.core.utils import generate_uuid7_string
 
-    config = ButlerConfig(name="health", port=41103, db_name="butlers", db_schema="health")
+    config = ButlerConfig(name="health", port=41100, db_name="butlers", db_schema="health")
     expected = ExpectedDaemon(config.name, config.port, "butlers-up")
     pool = await asyncpg.create_pool(migrated_db_url, min_size=1, max_size=3)
     assert pool is not None
     try:
         await pool.execute(
             "INSERT INTO switchboard.butler_registry (name, endpoint_url, capabilities) "
-            "VALUES ('health', 'http://health:41103/mcp', '[\"trigger\"]'::jsonb) "
+            "VALUES ('health', 'http://health:41100/mcp', '[\"trigger\"]'::jsonb) "
             "ON CONFLICT (name) DO NOTHING"
         )
         await pool.execute(

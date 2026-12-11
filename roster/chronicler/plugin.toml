@@ -9,6 +9,11 @@ keywords = ["chronicle", "timeline", "day close", "daily summary", "yesterday", 
 
 [modules.chronicler]
 
+# Preserve chronicler_mem migration chain compatibility in Phase 2B (until Phase 2C
+# consolidates memory into public.*); Jarvis owns the single live MemoryModule runtime.
+[modules.memory]
+memory_schema = "chronicler_mem"
+
 [[plugin.schedule]]
 name = "chronicler_project_sessions"
 cron = "*/15 * * * *"
