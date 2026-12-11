@@ -49,7 +49,6 @@ _BUTLER_SCHEMAS = (
     "home",
     "lifestyle",
     "messenger",
-    "qa",
     "relationship",
     "switchboard",
     "travel",
@@ -101,7 +100,13 @@ def upgrade() -> None:
     for schema in _BUTLER_SCHEMAS:
         op.execute(
             _role_exists_guard(
-                f"EXECUTE 'REVOKE SELECT ON ALL TABLES IN SCHEMA {_q(schema)} FROM {_role()}';"
+                f"""
+                IF EXISTS (
+                    SELECT 1 FROM pg_namespace WHERE nspname = {_lit(schema)}
+                ) THEN
+                    EXECUTE 'REVOKE SELECT ON ALL TABLES IN SCHEMA {_q(schema)} FROM {_role()}';
+                END IF;
+                """
             )
         )
 
@@ -150,17 +155,27 @@ def downgrade() -> None:
     for schema in _BUTLER_SCHEMAS:
         op.execute(
             _role_exists_guard(
-                f"EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA {_q(schema)} TO {_role()}';"
+                f"""
+                IF EXISTS (
+                    SELECT 1 FROM pg_namespace WHERE nspname = {_lit(schema)}
+                ) THEN
+                    EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA {_q(schema)} TO {_role()}';
+                END IF;
+                """
             )
         )
         op.execute(
             _role_exists_guard(
                 f"""
-                EXECUTE format(
-                    'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA {_q(schema)} '
-                    'GRANT SELECT ON TABLES TO {_role()}',
-                    current_user
-                );
+                IF EXISTS (
+                    SELECT 1 FROM pg_namespace WHERE nspname = {_lit(schema)}
+                ) THEN
+                    EXECUTE format(
+                        'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA {_q(schema)} '
+                        'GRANT SELECT ON TABLES TO {_role()}',
+                        current_user
+                    );
+                END IF;
                 """
             )
         )

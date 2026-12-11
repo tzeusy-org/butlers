@@ -26,7 +26,6 @@ DOMAINS = (
     "home",
     "lifestyle",
     "messenger",
-    "qa",
     "relationship",
     "switchboard",
     "travel",
