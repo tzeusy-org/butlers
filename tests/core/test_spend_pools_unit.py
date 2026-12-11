@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from butlers.core.model_routing import CEILING_DENIAL_REASON_PREFIX
 from butlers.core.runtime_config import GoalAdmissionConfig
 from butlers.core.spend_pools import (
     CEILING_REACHED,
@@ -14,11 +13,6 @@ from butlers.core.spend_pools import (
     SPEND_UNREADABLE,
     SpendPolicy,
     SpendPools,
-)
-from butlers.goal_runner.owner_failure import (
-    CEILING_REACHED_LINE,
-    SPEND_UNREADABLE_LINE,
-    line_for,
 )
 from tests.switchboard.goal_admission_fixtures import limits
 
@@ -123,18 +117,6 @@ def test_spend_policy_is_read_from_config_without_changing_the_digest():
     assert plain.spend.owner_reserve_pct == Decimal("0.20") and plain.spend.lanes_enabled
     assert custom.spend.owner_reserve_pct == Decimal("0.5")
     assert plain.model_dump(mode="json") == custom.model_dump(mode="json")
-
-
-def test_the_owner_hears_a_spend_state_reason():
-    assert line_for("admission_refused", "spend_state_unreadable") == SPEND_UNREADABLE_LINE
-
-
-def test_a_ceiling_refusal_has_its_own_owner_line_and_is_retryable():
-    from butlers.core.goal_ledger import RETRYABLE_REFUSALS
-
-    assert line_for("admission_refused", "ceiling_reached") == CEILING_REACHED_LINE
-    assert CEILING_DENIAL_REASON_PREFIX in CEILING_REACHED_LINE
-    assert "ceiling_reached" in RETRYABLE_REFUSALS
 
 
 class ExplodingPools(FakeConnection):

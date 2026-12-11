@@ -26,7 +26,6 @@ import httpx
 from pydantic import BaseModel, ConfigDict
 
 from butlers.core.goal_lineage import current_lineage, enforcement_enabled
-from butlers.egress.http_transport import external_async_client
 from butlers.gmail_payload import (
     attachment_metadata,
     extract_body,
@@ -154,7 +153,7 @@ class GmailModule(Module):
         self._credential_store = credential_store
         if self._http_client is not None:
             await self._http_client.aclose()
-        self._http_client = external_async_client(timeout=30.0)
+        self._http_client = httpx.AsyncClient(timeout=30.0)
 
     async def on_shutdown(self) -> None:
         if self._http_client is not None:

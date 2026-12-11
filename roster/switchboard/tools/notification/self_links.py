@@ -33,16 +33,12 @@ SELF_ROUTES: Mapping[str, str] = MappingProxyType(
     {
         "approval_detail": "/approvals/{action_id}",
         "approvals_queue": "/approvals",
-        # A decision set card opens its own page by id alone: no selection or call in the URL.
-        "decision_set": "/decision-sets/{set_id}",
         # Where a degraded vendor door points: the Finance subscriptions roster.
         DOOR_FALLBACK_ROUTE_KEY: "/butlers/finance?tab=finances",
     }
 )
 # Routes that take exactly one canonical UUID parameter, by route key.
-_ID_ROUTES: Mapping[str, str] = MappingProxyType(
-    {"approval_detail": "action_id", "decision_set": "set_id"}
-)
+_ID_ROUTES: Mapping[str, str] = MappingProxyType({"approval_detail": "action_id"})
 _UNVERIFIED = "[link not verified]"
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z", re.ASCII)
 # One path segment of a deployment prefix such as ``/butlers-dev``: plain ASCII,

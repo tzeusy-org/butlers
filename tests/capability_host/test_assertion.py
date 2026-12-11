@@ -8,9 +8,7 @@ from uuid import uuid4
 
 import pytest
 import rfc8785
-from cryptography.hazmat.primitives.asymmetric import ed25519
 
-from butlers.capability_broker.assertions import AssertionSigner, dashboard_assertion_payload
 from butlers.core.runtime_probe_control import capability as cap
 from butlers.core.runtime_probe_control.keys import (
     parse_signer_document,
@@ -184,16 +182,6 @@ async def test_a_probe_capability_is_refused_as_an_assertion(env: Env):
     )
     probe = cap.sign_capability(signer, caller="dashboard", catalog_entry_id=uuid4(), now=when)
     assert await _cause(env, probe) == "malformed"
-
-
-async def test_broker_assertion_is_not_accepted(env: Env):
-    broker = AssertionSigner(KID, ed25519.Ed25519PrivateKey.from_private_bytes(SEED))
-    token = broker.sign(
-        dashboard_assertion_payload(audience="relationship", capability="x", arguments={}, now=NOW)
-    )
-    assert await _cause(env, token) == "malformed"
-    response = await env.send(BODY, assertion=None, headers=[("X-Butlers-Assertion", token)])
-    assert _refused(response) and env.audits()[-1]["cause"] == "missing"
 
 
 async def test_two_assertion_headers_are_refused(env: Env):

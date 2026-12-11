@@ -40,21 +40,14 @@ import functools
 import importlib
 import json
 import logging
-import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from fastmcp.client.transports import StreamableHttpTransport
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from butlers.capability_broker.assertions import (
-    ASSERTION_HEADER,
-    AssertionSigner,
-    dashboard_assertion_payload,
-)
 from butlers.core.runtime_probe_control.capability import CapabilityRejected
 from butlers.core.runtime_probe_control.endpoint import _bearer_capability
 from butlers.core.runtime_probe_control.service_call import (
@@ -64,9 +57,6 @@ from butlers.core.runtime_probe_control.service_call import (
     verify_deployed_service_call,
 )
 from butlers.core.service_plane.dashboard_call import routes_through_control_plane
-from butlers.core.service_plane.health_peer import health_medication_transport
-from butlers.core.switchboard_tls import health_http_options, scoped_mcp_httpx_factory
-from butlers.mcp_liveness import LivenessClient
 
 logger = logging.getLogger(__name__)
 
@@ -202,50 +192,9 @@ def _sent_args(args: dict[str, Any], original_args: dict[str, Any]) -> dict[str,
     return {key: value for key, value in args.items() if key != _TRACE_CONTEXT_KEY}
 
 
-def assertion_call_fn(
-    signer: AssertionSigner,
-    audience: str,
-    original_args: dict[str, Any],
-    *,
-    clock: Callable[[], float] = time.time,
-    httpx_client_factory: Callable[..., Any] | None = None,
-) -> Callable[[str, str, dict[str, Any]], Awaitable[dict[str, Any]]]:
-    """A ``route()`` ``call_fn`` that forwards with one dashboard assertion (D7).
-
-    The assertion names the target butler as ``aud`` and digests exactly the
-    arguments sent, after the trace carrier is dropped, so the target's
-    verification middleware checks it against what it received. Each call
-    opens its own session: the header is per call, so the router's cached
-    clients are never reused, and the call is sent once, never resent. The
-    target's whole MCP result comes back, as ``mcp_result_call_fn`` returns it;
-    a refused assertion is an error result.
-    """
-
-    async def call(endpoint_url: str, tool: str, args: dict[str, Any]) -> dict[str, Any]:
-        sent = _sent_args(args, original_args)
-        payload = dashboard_assertion_payload(
-            audience=audience, capability=tool, arguments=sent, now=int(clock())
-        )
-        headers = {ASSERTION_HEADER: signer.sign(payload)}
-        transport = health_medication_transport(endpoint_url, tool, "switchboard", headers=headers)
-        if transport is None:
-            factory = httpx_client_factory
-            if factory is None and (options := health_http_options(endpoint_url)):
-                factory = scoped_mcp_httpx_factory(options)
-            transport = StreamableHttpTransport(
-                endpoint_url, headers=headers, httpx_client_factory=factory
-            )
-        async with LivenessClient(transport) as client:
-            result = await client.call_tool_mcp(tool, sent)
-        return result.model_dump(mode="json", by_alias=True, exclude_none=True)
-
-    return call
-
-
 def switchboard_dashboard_dispatch(
     pool: Any,
     *,
-    assertion_signer: AssertionSigner | None = None,
     unsigned_until_broker_cutover: bool = False,
 ) -> Dispatch | None:
     """Dispatch one dashboard call through Switchboard's own ``route()``.
@@ -259,28 +208,17 @@ def switchboard_dashboard_dispatch(
     nothing was sent. route() calls a timeout retryable whether or not the
     request went out; a dashboard retry after an ambiguous send could repeat
     the write, so that failure is reported not retryable.
-
-    With an assertion signer, each call is forwarded with a dashboard
-    assertion (D7). Without one, a call is forwarded unsigned, as Switchboard
-    itself, only under the explicit ``unsigned_until_broker_cutover`` opt-in;
-    a domain that verifies assertions refuses such a call. With neither there
-    is no dispatch (``None``) and the route refuses every call. The opt-in
-    exists so the dark rollout keeps the dashboard working; it is removed at
-    cutover (bu-jnhxc5), when the broker's signer is provisioned.
     """
-    if assertion_signer is None and not unsigned_until_broker_cutover:
+    if not unsigned_until_broker_cutover:
         return None
 
     async def dispatch(butler: str, tool: str, args: dict[str, Any]) -> dict[str, Any]:
         # Switchboard's routing package is loaded from the roster at runtime.
         routing = importlib.import_module("butlers.tools.switchboard.routing.route")
-        if assertion_signer is not None:
-            call_fn = assertion_call_fn(assertion_signer, butler, args)
-        else:
-            call_tool = functools.partial(
-                routing._call_tool_with_router_client, resend_after_send=False
-            )
-            call_fn = mcp_result_call_fn(call_tool, args)
+        call_tool = functools.partial(
+            routing._call_tool_with_router_client, resend_after_send=False
+        )
+        call_fn = mcp_result_call_fn(call_tool, args)
         outcome = await routing.route(
             pool, butler, tool, args, source_butler=DASHBOARD_SOURCE, call_fn=call_fn
         )
@@ -300,15 +238,9 @@ def _retryable_only_if_not_sent(outcome: Any) -> Any:
 def build_switchboard_dashboard_call_route(
     pool: Any,
     *,
-    assertion_signer: AssertionSigner | None = None,
     unsigned_until_broker_cutover: bool = False,
 ) -> Route:
-    """The route, dispatching through Switchboard's own ``route()``.
-
-    See ``switchboard_dashboard_dispatch`` for the signer and the unsigned
-    opt-in (removed at cutover, bu-jnhxc5); with neither, every call is
-    refused ``503 auth_unavailable``.
-    """
+    """The route, dispatching through Switchboard's own ``route()``."""
     from butlers.core.runtime_probe_control.receipts import RuntimeProbeControlReceipts
     from butlers.core.runtime_probe_control.service_call import SERVICE_CALL_AUDIENCE
     from butlers.core.service_plane.messenger_delivery import service_plane_auth_enabled
@@ -318,7 +250,6 @@ def build_switchboard_dashboard_call_route(
         receipts=RuntimeProbeControlReceipts(pool, audience=SERVICE_CALL_AUDIENCE),
         dispatch=switchboard_dashboard_dispatch(
             pool,
-            assertion_signer=assertion_signer,
             unsigned_until_broker_cutover=unsigned_until_broker_cutover,
         ),
     )

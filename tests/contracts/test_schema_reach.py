@@ -733,30 +733,6 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         "<dynamic:{source}>",
     ): "dynamic-review: closed memory-relation export source expanded per butler on its own pool",
     (
-        "src/butlers/api/routers/goals.py",
-        "switchboard.budgets",
-    ): "sanctioned: RFC 0038 D19 and bu-0rbswe; the owner-authenticated goal-ledger read API projects the ledger content-free through the switchboard pool; read-only, the runner and broker stay the only writers",
-    (
-        "src/butlers/api/routers/goals.py",
-        "switchboard.effects",
-    ): "sanctioned: RFC 0038 D19 and bu-0rbswe; the owner-authenticated goal-ledger read API projects the ledger content-free through the switchboard pool; read-only, the runner and broker stay the only writers",
-    (
-        "src/butlers/api/routers/goals.py",
-        "switchboard.goal_region_reads",
-    ): "sanctioned: RFC 0038 D19 and bu-85bqeq.5; content-free Switchboard-owned effect participation projection for bounded owner-authenticated region reads",
-    (
-        "src/butlers/api/routers/goals.py",
-        "switchboard.goal_outcomes",
-    ): "sanctioned: RFC 0038 D19 and bu-0rbswe; the owner-authenticated goal-ledger read API projects the ledger content-free through the switchboard pool; read-only, the runner and broker stay the only writers",
-    (
-        "src/butlers/api/routers/goals.py",
-        "switchboard.goals",
-    ): "sanctioned: RFC 0038 D19 and bu-0rbswe; the owner-authenticated goal-ledger read API projects the ledger content-free through the switchboard pool; read-only, the runner and broker stay the only writers",
-    (
-        "src/butlers/api/routers/goals.py",
-        "switchboard.invocations",
-    ): "sanctioned: RFC 0038 D19 and bu-0rbswe; the owner-authenticated goal-ledger read API projects the ledger content-free through the switchboard pool; read-only, the runner and broker stay the only writers",
-    (
         "src/butlers/api/routers/identity.py",
         "relationship.entity_facts",
     ): "pending-bu-lsxqb0.2: on-demand schema-selected dashboard/calendar source read; no exception adopted here",
@@ -965,10 +941,6 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         "switchboard.media_refs",
     ): "burn-down: existing switchboard.media_refs coupling; route through owning service or make local schema authority explicit",
     (
-        "src/butlers/control.py",
-        "switchboard.butler_secrets",
-    ): "sanctioned:RFC-0038: KEY_ABSENT_STAGE startup refuses when Switchboard's own secret store holds GOAL private-key metadata (secret_key names only, never values); public.butler_secrets is checked beside it",
-    (
         "src/butlers/core/condition_ledger.py",
         "<dynamic:{table}>",
     ): "dynamic-local: validated public condition-ledger relation selector; baseline ownership justification, not a foreign-schema exception or cleanup authorization",
@@ -1037,14 +1009,6 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         "switchboard.admission_attempt_bindings",
     ): "sanctioned:RFC-0038: D1/D17 Switchboard-owned immutable admission retry identity; same ledger transaction and runtime role as canonical decisions (bu-lb99gq)",
     (
-        "src/butlers/goal_runner/owner_recovery.py",
-        "switchboard.goals",
-    ): "sanctioned:RFC-0038 S6: the owner-retry evidence reader reads the failed goal's exposure label (bu-dhloi1.14 4b)",
-    (
-        "src/butlers/goal_runner/owner_failure.py",
-        "switchboard.goal_inbox_releases",
-    ): "sanctioned:RFC-0038 S2.2/S6: content-blind count of owner replies a goal released unread (sw_070), read to state it on the owner cause line (bu-dhloi1.323)",
-    (
         "src/butlers/core/break_through.py",
         "switchboard.break_through_hits",
     ): "sanctioned:bu-s11n0s.8 S1: the ingest sensor's content-blind (clause, request) hit record (sw_080), written on the Switchboard runtime pool that ingest already holds",
@@ -1052,10 +1016,6 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         "src/butlers/core/break_through_decay.py",
         "switchboard.break_through_hits",
     ): "sanctioned:bu-s11n0s.8 S4: the decay sweep reads the content-blind hit record (clause ids and times) on the Switchboard pool it runs on, to age a clause",
-    (
-        "src/butlers/goal_runner/owner_recovery.py",
-        "switchboard.pending_asks",
-    ): "sanctioned:RFC-0038 S6: Run/Drop decisions over the Switchboard-owned pending_asks (bu-dhloi1.14 4b)",
     (
         "src/butlers/core/goal_ledger.py",
         "switchboard.pending_asks",
@@ -1085,51 +1045,6 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         "switchboard.invocations",
     ): "sanctioned:RFC-0038: Switchboard-owned goal ledger; D1/D17 control-plane record with qualified SQL allocated to core/goal_ledger.py (bu-fkoexp)",
     **{
-        ("src/butlers/capability_broker/ledger.py", f"switchboard.{table}"): (
-            "sanctioned:RFC-0038: D7/D11 broker per-call transaction over the Switchboard-owned "
-            "goal ledger; qualified SQL allocated to capability_broker/ledger.py (bu-cadcr1)"
-        )
-        for table in ("budgets", "effects", "goals", "invocations")
-    },
-    **{
-        ("src/butlers/capability_broker/invites.py", f"switchboard.{relation}"): (
-            "sanctioned:bu-5ii4gj.8.1 S1: the broker records a goal's calendar invite attendees "
-            "(keyed digests by position, no address) and their closed-enum echoes in the "
-            "Switchboard-owned goal ledger (sw_088); qualified SQL allocated to "
-            "capability_broker/invites.py"
-        )
-        for relation in ("effect_attendees", "effect_echoes", "effects")
-    },
-    (
-        "src/butlers/capability_broker/ledger.py",
-        "switchboard.broker_refusals",
-    ): (
-        "sanctioned:RFC-0038: D7 durable broker refusal records in the Switchboard-owned "
-        "ledger (sw_056); qualified SQL allocated to capability_broker/ledger.py (bu-m1u7zy.12)"
-    ),
-    **{
-        ("src/butlers/capability_broker/ledger.py", f"switchboard.{relation}"): (
-            "sanctioned:RFC-0038: S1 label joins at the runner's reads over the "
-            "Switchboard-owned goal ledger (sw_057); qualified SQL allocated to "
-            "capability_broker/ledger.py (bu-dhloi1.6)"
-        )
-        for relation in ("goal_inbox", "goal_label_exposed", "goal_label_union")
-    },
-    **{
-        ("src/butlers/capability_broker/boundaries.py", f"switchboard.{relation}"): (
-            "sanctioned:RFC-0038: M7 typed boundaries (handles, extraction cache, child "
-            "results; sw_058) over the Switchboard-owned goal ledger; qualified SQL allocated "
-            "to capability_broker/boundaries.py (bu-4c7nvp.1.2)"
-        )
-        for relation in (
-            "effects",
-            "extraction_cache",
-            "goal_child_results",
-            "goal_handles",
-            "invocations",
-        )
-    },
-    **{
         ("src/butlers/core/goal_waiting.py", f"switchboard.{relation}"): (
             "sanctioned:RFC-0038: S2/S2.2 waiting records (sw_063) over the Switchboard-owned "
             "goal ledger; qualified SQL allocated to core/goal_waiting.py (bu-dhloi1.7)"
@@ -1146,53 +1061,6 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         )
     },
     **{
-        ("src/butlers/core/goal_wake.py", f"switchboard.{relation}"): (
-            "sanctioned:RFC-0038: S2.1/S2.2 wake admission (sw_063) over the Switchboard-owned "
-            "goal ledger; qualified SQL allocated to core/goal_wake.py (bu-dhloi1.7)"
-        )
-        for relation in (
-            "admission_attempt_bindings",
-            "admission_decisions",
-            "goal_epochs",
-            "goal_inbox",
-            "goals",
-            "invocations",
-            "wait_envelopes",
-            "wait_generations",
-            "wake_intents",
-        )
-    },
-    **{
-        ("src/butlers/goal_runner/ledger.py", f"switchboard.{relation}"): (
-            "sanctioned:RFC-0038: D9-D11/D14 goal runner over the Switchboard-owned goal "
-            "ledger (sw_062 outcomes and invocation accounting); qualified SQL allocated to "
-            "goal_runner/ledger.py (bu-u5s4w8)"
-        )
-        for relation in (
-            "broker_refusals",
-            "budgets",
-            "effects",
-            "goal_child_results",
-            "goal_inbox",
-            "goal_inbox_releases",
-            "goal_outcomes",
-            "goal_plans",
-            "goals",
-            "invocations",
-            "wait_envelopes",
-            "wait_generations",
-            "wake_intents",
-        )
-    },
-    **{
-        ("src/butlers/goal_runner/ledger.py", f"switchboard.{relation}"): (
-            "sanctioned:RFC-0038: S1/S2.2 a wake lead starts with its epoch's label (sw_063) "
-            "over the Switchboard-owned goal ledger; qualified SQL allocated to "
-            "goal_runner/ledger.py (bu-dhloi1.305)"
-        )
-        for relation in ("goal_epochs", "goal_label_start")
-    },
-    **{
         ("src/butlers/core/decision_sets.py", f"switchboard.{relation}"): (
             "sanctioned:RFC-0038: D13/M7 decision sets (sw_072) over the Switchboard-owned goal "
             "ledger; qualified SQL allocated to core/decision_sets.py (bu-4c7nvp.1.3)"
@@ -1207,46 +1075,11 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
             "invocations",
         )
     },
-    **{
-        ("src/butlers/goal_runner/ledger.py", f"switchboard.{relation}"): (
-            "sanctioned:RFC-0038: D11/D13 evidence-based completion (sw_075) reads owner "
-            "decision receipts and records the settled goal's evidence over the "
-            "Switchboard-owned goal ledger; qualified SQL allocated to goal_runner/ledger.py "
-            "(bu-4c7nvp.1.3)"
-        )
-        for relation in ("goal_outcome_evidence", "owner_decision_items")
-    },
-    **{
-        ("src/butlers/goal_runner/ledger.py", f"switchboard.{relation}"): (
-            "sanctioned:bu-5ii4gj.8.1 S2: a wait on the goal's own invite reads the attendees "
-            "recorded for its committed effects and their closed-enum echoes (sw_088) over the "
-            "Switchboard-owned goal ledger; qualified SQL allocated to goal_runner/ledger.py"
-        )
-        for relation in ("effect_attendees", "effect_echoes")
-    },
     ("src/butlers/perception/mode_overlay.py", "switchboard.owner_mode_overlay"): (
         "sanctioned:RFC-0038: S3.1 owner mode edits (sw_076, bu-u33sb7) live in the "
         "Switchboard-owned overlay beside owner policy, written in the same transaction as "
         "the mode_loosen dashboard step-up; qualified SQL allocated to "
         "perception/mode_overlay.py (bu-dhloi1.21)"
-    ),
-    ("src/butlers/capability_broker/ledger.py", "switchboard.wait_envelopes"): (
-        "sanctioned:RFC-0038: D7/S2.1 the lead's goal.inbox read names the effect a timer wait "
-        "rode on when the owner rejected it (rejected_effect_id, an id only), from the "
-        "Switchboard-owned wait envelope (sw_063); qualified SQL allocated to "
-        "capability_broker/ledger.py (bu-dhloi1.305)"
-    ),
-    ("src/butlers/perception/mode_entries.py", "switchboard.owner_mode_entries"): (
-        "sanctioned:RFC-0038: S3.1 owner mode entries and exits (sw_077, bu-u33sb7) live in "
-        "the Switchboard-owned entries beside the mode overlay, written in the same "
-        "transaction as the mode_loosen dashboard step-up; qualified SQL allocated to "
-        "perception/mode_entries.py (bu-dhloi1.21)"
-    ),
-    ("src/butlers/perception/mode_projection.py", "switchboard.owner_mode_entries"): (
-        "sanctioned:RFC-0038: S3.1 the owner.mode projection reads only the owner's mode "
-        "entries (sw_077) as perception_context_writer and writes them through "
-        "perception_write; qualified SQL allocated to perception/mode_projection.py "
-        "(bu-dhloi1.21)"
     ),
     **{
         ("src/butlers/core/decision_sets.py", f"switchboard.{relation}"): (
@@ -1257,66 +1090,12 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         for relation in ("owner_decision_items", "owner_decisions")
     },
     **{
-        ("src/butlers/capability_broker/owner_decisions.py", f"switchboard.{relation}"): (
-            "sanctioned:RFC-0038: D11-D13/M7 owner decision receipts and the decision-set "
-            "resolver (sw_073) over the Switchboard-owned goal ledger, including the timer wait "
-            "an approved or rejected effect carries (wait_envelopes, wake_intents; "
-            "bu-dhloi1.305); qualified SQL allocated to capability_broker/owner_decisions.py "
-            "(bu-4c7nvp.1.3)"
-        )
-        for relation in (
-            "decision_set_versions",
-            "effects",
-            "goal_epochs",
-            "goals",
-            "owner_decision_items",
-            "owner_decisions",
-            "wait_envelopes",
-            "wake_intents",
-        )
-    },
-    **{
-        ("src/butlers/goal_runner/owner_failure.py", f"switchboard.{relation}"): (
-            "sanctioned:RFC-0038: S6 owner failure cause line (sw_068) over the Switchboard-owned "
-            "goal ledger; qualified SQL allocated to goal_runner/owner_failure.py (bu-dhloi1.14)"
-        )
-        for relation in ("broker_refusals", "effects", "goals", "pending_asks")
-    },
-    **{
-        ("src/butlers/goal_runner/decision_set_cards.py", f"switchboard.{relation}"): (
-            "sanctioned:RFC-0038: M7 decision-set card sweep over the Switchboard-owned set "
-            "versions and owner decision receipts, on the Switchboard pool (bu-jv1moa.75)"
-        )
-        for relation in ("decision_set_versions", "owner_decisions")
-    },
-    **{
-        ("src/butlers/capability_broker/m7_report.py", f"switchboard.{relation}"): (
-            "sanctioned:RFC-0038: M7 gate report, content-blind counts over the owner-only "
-            "S1 measurements view and sw_058 stores (bu-4c7nvp.1.2)"
-        )
-        for relation in (
-            "admission_decisions",
-            "extraction_cache",
-            "goal_child_results",
-            "goal_handles",
-            "invocation_exposure_measurements",
-            "source_containments",
-        )
-    },
-    **{
         ("src/butlers/core/source_containment.py", f"switchboard.{relation}"): (
             "sanctioned:RFC-0038: D13 Contain over the Switchboard-owned admission ledger "
             "(sw_058); qualified SQL allocated to core/source_containment.py (bu-4c7nvp.1.2)"
         )
         for relation in ("admission_decisions", "goals", "source_containments")
     },
-    (
-        "src/butlers/capability_broker/ledger.py",
-        "switchboard.owner_policy_holds",
-    ): (
-        "sanctioned:RFC-0038: S1 owner-law hold receipts in the Switchboard-owned ledger "
-        "(sw_059); qualified SQL allocated to capability_broker/ledger.py (bu-dhloi1.10)"
-    ),
     **{
         ("src/butlers/core/owner_policy.py", f"switchboard.{table}"): (
             "sanctioned:RFC-0038: S1 owner tighten-only policy in the Switchboard-owned "

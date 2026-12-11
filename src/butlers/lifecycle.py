@@ -123,20 +123,10 @@ Phase = Callable[[Any, StartupState], Awaitable[None]]
 
 
 async def _startup_config(daemon: Any, state: StartupState) -> None:
-    """Load config and logging; retain the selected control profile and log root."""
-    # Only an explicitly installed startup selection activates this boundary.
-    state.profile = vars(daemon).get("_control_profile")
-    if state.profile is not None:
-        from butlers.control import check_private_key_absent
-
-        check_private_key_absent(state.profile)
-
+    """Load config and logging; retain the log root."""
     # 1. Load config (skip if pre-set, e.g. by e2e fixtures)
     if daemon.config is None:
         daemon.config = load_config(daemon.config_dir)
-
-    if state.profile is not None and daemon.config.name != "switchboard":
-        raise ValueError("control profile requires the switchboard config")
 
     # 1b. Configure structured logging for this butler
     from butlers.core.logging import configure_logging
@@ -210,10 +200,6 @@ async def _startup_database(daemon: Any, state: StartupState) -> None:
         if state.pool is None:
             raise RuntimeError("Injected Database must already be connected")
     daemon.db.owner_butler = daemon.config.name
-    if state.profile is not None:
-        from butlers.control import check_stored_private_key_absent
-
-        await check_stored_private_key_absent(state.pool)
 
     # 6b. Attach the butler-scoped DB log handler so /api/butlers/{name}/logs
     # surfaces live application logs.  The handler filters by butler context
@@ -608,23 +594,10 @@ async def _startup_spawner(daemon: Any, state: StartupState) -> None:
 async def _startup_core_tools(daemon: Any, state: StartupState) -> None:
     """Create FastMCP and register core tools."""
     # 13. Create FastMCP and register core tools
-    from butlers.capability_broker.verification import (
-        DomainVerificationSwitch,
-        attach_domain_verification,
-        service_plane_tool_names,
-    )
     from butlers.core.owner_creation import OwnerCreationMiddleware
 
     daemon.mcp = FastMCP(daemon.config.name)
     daemon.mcp.add_middleware(OwnerCreationMiddleware(daemon.config.name))
-    # RFC 0038 D7 domain verification: dark until the M6 switch release turns
-    # the default-off switch on; off, this installs nothing.
-    attach_domain_verification(
-        daemon.mcp,
-        DomainVerificationSwitch(),
-        audience=daemon.config.name,
-        service_tools=service_plane_tool_names(),
-    )
     daemon._register_core_tools()
 
 

@@ -193,27 +193,3 @@ def test_two_schemas_downgrade_restores_the_old_rule_only_when_the_last_one_leav
     assert not is_exact(), "the last schema out restores core_296's suffix rule"
     asyncio.run(asyncio.to_thread(command.upgrade, first, "core@head"))
     assert is_exact()
-
-
-@pytest.mark.db
-@pytest.mark.asyncio(loop_scope="session")
-class TestBrokerAgainstTheRealDefiner:
-    """The broker's recipient rule reads the shared definer, not a copy of it."""
-
-    @pytest.mark.parametrize("digits", (_OWNER_DIGITS, *_LOOKALIKES))
-    async def test_whatsapp_recipient_classification(self, owned, digits) -> None:
-        from butlers.capability_broker.recipients import classify_recipients
-        from butlers.core.tool_catalog import RecipientParameters
-        from tests.capability_broker.helpers import capability
-
-        pool, _ = owned
-        cap = capability(
-            "whatsapp_send_message",
-            "communicate",
-            "whatsapp",
-            recipient_params=RecipientParameters(argument_names=("recipient",)),
-        )
-        args = {"recipient": f"{digits}@s.whatsapp.net"}
-        async with pool.acquire() as connection:
-            expected = "owner" if digits == _OWNER_DIGITS else "non_owner"
-            assert await classify_recipients(connection, cap, args) == expected

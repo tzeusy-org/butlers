@@ -119,12 +119,11 @@ async def test_a_catalog_fetch_reads_the_owner_from_switchboards_catalog_row(mon
     assert routed == []
 
 
-async def test_switchboard_serves_relays_on_the_service_listener_and_never_the_session_one(
+async def test_switchboard_serves_relays_on_the_service_listener(
     monkeypatch,
 ) -> None:
     from fastmcp import FastMCP
 
-    from butlers.control import SessionRefusalListener
     from butlers.daemon import ButlerDaemon
 
     monkeypatch.setenv("BUTLERS_SERVICE_PLANE_AUTH", "1")
@@ -135,7 +134,6 @@ async def test_switchboard_serves_relays_on_the_service_listener_and_never_the_s
         butler_name="switchboard",
         service_relay_route=wiring.build_switchboard_relay_route("POOL", _ROSTER),
     )
-    listener = SessionRefusalListener(host="127.0.0.1", port=0)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=service), base_url="http://service"
     ) as current:
@@ -143,12 +141,6 @@ async def test_switchboard_serves_relays_on_the_service_listener_and_never_the_s
         refused = await current.post(path, json={"args": _LOOKUP})
         assert refused.status_code == 403
         assert refused.json() == {"status": "refused", "code": "caller_unauthenticated"}
-        await listener.start()
-        try:
-            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{listener.port}") as session:
-                assert (await session.post(path, json={"args": _LOOKUP})).status_code == 404
-        finally:
-            await listener.close()
 
 
 async def test_off_the_route_refuses_and_routes_nothing(monkeypatch) -> None:

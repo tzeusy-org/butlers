@@ -4,15 +4,11 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from butlers.capability_broker.contracts import BrokerRefused
-from butlers.capability_broker.verification import DomainVerifier
-from butlers.core.runtime_probe_control.keys import VerifierKey, VerifierKeyring
 from butlers.core.service_plane import messenger_delivery
 from butlers.core.service_plane.messenger_delivery import (
     AUTH_UNAVAILABLE,
@@ -174,16 +170,6 @@ async def test_a_built_verifier_names_only_the_chart_accounts(
 
 def test_a_refused_delivery_caller_is_a_permanent_validation_error() -> None:
     assert delivery_refusal_error(REFUSED) == ("validation_error", False)
-
-
-def test_a_delivery_token_is_never_a_broker_call_assertion() -> None:
-    key = Ed25519PrivateKey.generate()
-    keyring = VerifierKeyring(
-        VerifierKey("broker", key.public_key().public_bytes_raw(), datetime(2026, 1, 1, tzinfo=UTC))
-    )
-
-    with pytest.raises(BrokerRefused):
-        DomainVerifier("messenger", keyring).verify(_SWITCHBOARD, "route.execute", {})
 
 
 async def test_switch_off_pins_legacy_behaviour_on_both_sides(tmp_path: Path) -> None:

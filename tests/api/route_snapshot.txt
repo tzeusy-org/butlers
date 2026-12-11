@@ -171,7 +171,6 @@ OP GET /api/custody/security-questions/{event_id} 99af24912899
 OP GET /api/custody/targets 6bb272c17ef1
 OP GET /api/dashboard/briefing f41083e3f0c0
 OP GET /api/data/export/download/{export_id} 5669ed0c101b
-OP GET /api/decision-sets/{set_id} b41b7c8a201c
 OP GET /api/delegation/ledger 14558d8a87dc
 OP GET /api/delegation/ledger/{ledger_id} 0d96095bf87f
 OP GET /api/dispatch/attempts b422b61cb9fa
@@ -216,9 +215,6 @@ OP GET /api/general/entities/{entity_id} 9889d2803a32
 OP GET /api/general/projects 49de71e1875b
 OP GET /api/general/projects/{project_id} 9fe8bd260b21
 OP GET /api/general/stats 1a5709ce3ef1
-OP GET /api/goals da7b15d239e2
-OP GET /api/goals/regions 98a61f85e7e0
-OP GET /api/goals/{goal_id} b6da13beebd4
 OP GET /api/health b6097a0943ad
 OP GET /api/health/baselines f4a084b42e8d
 OP GET /api/health/briefing 23f0b677e9dd
@@ -304,7 +300,6 @@ OP GET /api/memory/rules/{rule_id} 96c6aabf74fc
 OP GET /api/memory/stats 9b941fbf472e
 OP GET /api/notifications a1c83448ee75
 OP GET /api/notifications/stats f35021b74ded
-OP GET /api/now e52c42b2e47a
 OP GET /api/oauth/google/accounts 0d6f2ec4aba7
 OP GET /api/oauth/google/accounts/{account_id}/status 5365735899d0
 OP GET /api/oauth/google/callback 4b076612fbc0
@@ -314,9 +309,6 @@ OP GET /api/oauth/status f2436c91e07f
 OP GET /api/oauth/{provider}/callback 76631af49c4f
 OP GET /api/oauth/{provider}/start 82205231aab0
 OP GET /api/owner-delivery/retractions 145836752671
-OP GET /api/owner-modes 5ea7297d41d9
-OP GET /api/owner-policy 4a70812b80db
-OP GET /api/owner-policy/holds 825404277021
 OP GET /api/permissions 09f11c49a328
 OP GET /api/preferences bcf14d3c8bc0
 OP GET /api/projections 694326a0694d
@@ -538,7 +530,6 @@ OP POST /api/custody/holds/{hold_id}/release 95b0f4369e03
 OP POST /api/custody/holds/{hold_id}/replace 8faccf475bcf
 OP POST /api/custody/security-questions/{event_id}/answer 201d133928d9
 OP POST /api/data/export ef7048daaa86
-OP POST /api/decision-sets/{set_id}/decision fe17f9b5cafe
 OP POST /api/domain-events/deliveries/{delivery_id}/replay b5bac8bd9638
 OP POST /api/education/curriculum-requests 74c92c7ab429
 OP POST /api/finance/transactions/bulk 2ff008c7eb69
@@ -584,16 +575,8 @@ OP POST /api/memory/rules/{rule_id}/endorse 9d85f99576fc
 OP POST /api/notifications/ack-failed 5338c3b3047a
 OP POST /api/notifications/{notification_id}/escalate 968f63b9f6db
 OP POST /api/notifications/{notification_id}/retry 8b66dd930f06
-OP POST /api/owner-delivery/actions 23c2e3072294
+OP POST /api/owner-delivery/actions c376574bf6e6
 OP POST /api/owner-delivery/retractions/{presentation_id} 6a146e9fc239
-OP POST /api/owner-modes/step-up/options 6fa008478869
-OP POST /api/owner-modes/{mode}/edit 2273945808ca
-OP POST /api/owner-modes/{mode}/enter 99d68ab761c4
-OP POST /api/owner-modes/{mode}/exit aaa7fdea607b
-OP POST /api/owner-policy/step-up/options 0544807c7640
-OP POST /api/owner-policy/terms c8d698c97040
-OP POST /api/owner-policy/terms/{term_id}/loosen a97524d5ed92
-OP POST /api/owner-policy/terms/{term_id}/tighten c79d9a805a95
 OP POST /api/projections 58c43352cca6
 OP POST /api/projections/{projection_id}/rotate 3a12d90d65bb
 OP POST /api/relationship/care/duties dec3d9fe105a
@@ -877,7 +860,6 @@ ROUTE APIRoute GET '/api/custody/security-questions/{event_id}' name=read_securi
 ROUTE APIRoute GET '/api/custody/targets' name=list_targets op=list_targets_api_custody_targets_get tags=custody schema=True
 ROUTE APIRoute GET '/api/dashboard/briefing' name=get_dashboard_briefing op=get_dashboard_briefing_api_dashboard_briefing_get tags=dashboard-briefing schema=True
 ROUTE APIRoute GET '/api/data/export/download/{export_id}' name=download_export op=download_export_api_data_export_download__export_id__get tags=data-ops schema=True
-ROUTE APIRoute GET '/api/decision-sets/{set_id}' name=get_decision_set op=get_decision_set_api_decision_sets__set_id__get tags=decision-sets schema=True
 ROUTE APIRoute GET '/api/delegation/ledger' name=list_delegation_ledger op=list_delegation_ledger_api_delegation_ledger_get tags=delegation schema=True
 ROUTE APIRoute GET '/api/delegation/ledger/{ledger_id}' name=get_delegation_ledger_entry op=get_delegation_ledger_entry_api_delegation_ledger__ledger_id__get tags=delegation schema=True
 ROUTE APIRoute GET '/api/dispatch/attempts' name=get_dispatch_attempts op=get_dispatch_attempts_api_dispatch_attempts_get tags=dispatch schema=True
@@ -919,9 +901,6 @@ ROUTE APIRoute GET '/api/general/entities/{entity_id}' name=get_entity op=get_en
 ROUTE APIRoute GET '/api/general/projects' name=list_projects op=list_projects_api_general_projects_get tags=general schema=True
 ROUTE APIRoute GET '/api/general/projects/{project_id}' name=get_project op=get_project_api_general_projects__project_id__get tags=general schema=True
 ROUTE APIRoute GET '/api/general/stats' name=get_stats op=get_stats_api_general_stats_get tags=general schema=True
-ROUTE APIRoute GET '/api/goals' name=list_goals op=list_goals_api_goals_get tags=goals schema=True
-ROUTE APIRoute GET '/api/goals/regions' name=region_summaries op=region_summaries_api_goals_regions_get tags=goals schema=True
-ROUTE APIRoute GET '/api/goals/{goal_id}' name=goal_detail op=goal_detail_api_goals__goal_id__get tags=goals schema=True
 ROUTE APIRoute GET '/api/health' name=health op=health_api_health_get tags=- schema=True
 ROUTE APIRoute GET '/api/health/baselines' name=get_baselines op=get_baselines_api_health_baselines_get tags=health schema=True
 ROUTE APIRoute GET '/api/health/briefing' name=get_health_briefing op=get_health_briefing_api_health_briefing_get tags=health schema=True
@@ -997,7 +976,6 @@ ROUTE APIRoute GET '/api/memory/rules/{rule_id}' name=get_rule op=get_rule_api_m
 ROUTE APIRoute GET '/api/memory/stats' name=get_memory_stats op=get_memory_stats_api_memory_stats_get tags=memory schema=True
 ROUTE APIRoute GET '/api/notifications' name=list_notifications op=list_notifications_api_notifications_get tags=notifications schema=True
 ROUTE APIRoute GET '/api/notifications/stats' name=notification_stats op=notification_stats_api_notifications_stats_get tags=notifications schema=True
-ROUTE APIRoute GET '/api/now' name=get_now op=get_now_api_now_get tags=now schema=True
 ROUTE APIRoute GET '/api/oauth/google/accounts' name=list_google_accounts_endpoint op=list_google_accounts_endpoint_api_oauth_google_accounts_get tags=oauth schema=True
 ROUTE APIRoute GET '/api/oauth/google/accounts/{account_id}/status' name=get_google_account_status op=get_google_account_status_api_oauth_google_accounts__account_id__status_get tags=oauth schema=True
 ROUTE APIRoute GET '/api/oauth/google/callback' name=oauth_google_callback op=oauth_google_callback_api_oauth_google_callback_get tags=oauth schema=True
@@ -1007,9 +985,6 @@ ROUTE APIRoute GET '/api/oauth/status' name=oauth_status op=oauth_status_api_oau
 ROUTE APIRoute GET '/api/oauth/{provider}/callback' name=oauth_provider_callback op=oauth_provider_callback_api_oauth__provider__callback_get tags=oauth schema=True
 ROUTE APIRoute GET '/api/oauth/{provider}/start' name=oauth_provider_start op=oauth_provider_start_api_oauth__provider__start_get tags=oauth schema=True
 ROUTE APIRoute GET '/api/owner-delivery/retractions' name=list_owner_delivery_retractions op=list_owner_delivery_retractions_api_owner_delivery_retractions_get tags=owner-delivery schema=True
-ROUTE APIRoute GET '/api/owner-modes' name=get_owner_modes op=get_owner_modes_api_owner_modes_get tags=owner-modes schema=True
-ROUTE APIRoute GET '/api/owner-policy' name=get_owner_policy op=get_owner_policy_api_owner_policy_get tags=owner-policy schema=True
-ROUTE APIRoute GET '/api/owner-policy/holds' name=list_owner_policy_holds op=list_owner_policy_holds_api_owner_policy_holds_get tags=owner-policy schema=True
 ROUTE APIRoute GET '/api/permissions' name=get_permissions_matrix op=get_permissions_matrix_api_permissions_get tags=permissions schema=True
 ROUTE APIRoute GET '/api/preferences' name=get_preferences op=get_preferences_api_preferences_get tags=preferences schema=True
 ROUTE APIRoute GET '/api/projections' name=list_projections op=list_projections_api_projections_get tags=projections schema=True
@@ -1233,7 +1208,6 @@ ROUTE APIRoute POST '/api/custody/holds/{hold_id}/release' name=release op=relea
 ROUTE APIRoute POST '/api/custody/holds/{hold_id}/replace' name=replace op=replace_api_custody_holds__hold_id__replace_post tags=custody schema=True
 ROUTE APIRoute POST '/api/custody/security-questions/{event_id}/answer' name=answer_security_question op=answer_security_question_api_custody_security_questions__event_id__answer_post tags=custody schema=True
 ROUTE APIRoute POST '/api/data/export' name=export_data op=export_data_api_data_export_post tags=data-ops schema=True
-ROUTE APIRoute POST '/api/decision-sets/{set_id}/decision' name=decide_decision_set op=decide_decision_set_api_decision_sets__set_id__decision_post tags=decision-sets schema=True
 ROUTE APIRoute POST '/api/domain-events/deliveries/{delivery_id}/replay' name=replay_domain_event_delivery op=replay_domain_event_delivery_api_domain_events_deliveries__delivery_id__replay_post tags=domain-events schema=True
 ROUTE APIRoute POST '/api/education/curriculum-requests' name=submit_curriculum_request op=submit_curriculum_request_api_education_curriculum_requests_post tags=education schema=True
 ROUTE APIRoute POST '/api/finance/transactions/bulk' name=bulk_ingest_transactions op=bulk_ingest_transactions_api_finance_transactions_bulk_post tags=finance schema=True
@@ -1277,14 +1251,6 @@ ROUTE APIRoute POST '/api/notifications/{notification_id}/escalate' name=escalat
 ROUTE APIRoute POST '/api/notifications/{notification_id}/retry' name=retry_notification op=retry_notification_api_notifications__notification_id__retry_post tags=notifications schema=True
 ROUTE APIRoute POST '/api/owner-delivery/actions' name=redeem_owner_action op=redeem_owner_action_api_owner_delivery_actions_post tags=owner-delivery schema=True
 ROUTE APIRoute POST '/api/owner-delivery/retractions/{presentation_id}' name=report_owner_delivery_retraction op=report_owner_delivery_retraction_api_owner_delivery_retractions__presentation_id__post tags=owner-delivery schema=True
-ROUTE APIRoute POST '/api/owner-modes/step-up/options' name=owner_modes_stepup_options op=owner_modes_stepup_options_api_owner_modes_step_up_options_post tags=owner-modes schema=True
-ROUTE APIRoute POST '/api/owner-modes/{mode}/edit' name=edit_owner_mode op=edit_owner_mode_api_owner_modes__mode__edit_post tags=owner-modes schema=True
-ROUTE APIRoute POST '/api/owner-modes/{mode}/enter' name=enter_owner_mode op=enter_owner_mode_api_owner_modes__mode__enter_post tags=owner-modes schema=True
-ROUTE APIRoute POST '/api/owner-modes/{mode}/exit' name=exit_owner_mode op=exit_owner_mode_api_owner_modes__mode__exit_post tags=owner-modes schema=True
-ROUTE APIRoute POST '/api/owner-policy/step-up/options' name=owner_policy_stepup_options op=owner_policy_stepup_options_api_owner_policy_step_up_options_post tags=owner-policy schema=True
-ROUTE APIRoute POST '/api/owner-policy/terms' name=create_owner_policy_term op=create_owner_policy_term_api_owner_policy_terms_post tags=owner-policy schema=True
-ROUTE APIRoute POST '/api/owner-policy/terms/{term_id}/loosen' name=loosen_owner_policy_term op=loosen_owner_policy_term_api_owner_policy_terms__term_id__loosen_post tags=owner-policy schema=True
-ROUTE APIRoute POST '/api/owner-policy/terms/{term_id}/tighten' name=tighten_owner_policy_term op=tighten_owner_policy_term_api_owner_policy_terms__term_id__tighten_post tags=owner-policy schema=True
 ROUTE APIRoute POST '/api/projections' name=mint_projection op=mint_projection_api_projections_post tags=projections schema=True
 ROUTE APIRoute POST '/api/projections/{projection_id}/rotate' name=rotate_projection op=rotate_projection_api_projections__projection_id__rotate_post tags=projections schema=True
 ROUTE APIRoute POST '/api/relationship/care/duties' name=create_care_duty op=create_care_duty_api_relationship_care_duties_post tags=relationship schema=True
@@ -1498,8 +1464,6 @@ SCHEMA ApiResponse_DatabaseFacts_ 5b3003f41a06
 SCHEMA ApiResponse_DaySheetResponse_ e6517c900bda
 SCHEMA ApiResponse_DayVerdictResponse_ e255b5249cf8
 SCHEMA ApiResponse_DeadlineRecord_ 8414759fac0f
-SCHEMA ApiResponse_DecisionSetDecisionResult_ 9ce18e403eca
-SCHEMA ApiResponse_DecisionSetView_ 9cfed7a127b1
 SCHEMA ApiResponse_DelegationLedgerEntry_ c05f59df6c01
 SCHEMA ApiResponse_DeliveryReplayResult_ 35f7e19f95b3
 SCHEMA ApiResponse_DeploymentFacts_ 70c81a700ac4
@@ -1524,7 +1488,6 @@ SCHEMA ApiResponse_ForecastResponse_ ae84e3ab51d0
 SCHEMA ApiResponse_FrictionSummary_ 177d3e920d4e
 SCHEMA ApiResponse_GeneralSettingsResponse_ 6f64240f5d85
 SCHEMA ApiResponse_Glance_ bf01a7af7311
-SCHEMA ApiResponse_GoalDetail_ c491f0eea176
 SCHEMA ApiResponse_HeartbeatFacts_ ec165b10ebef
 SCHEMA ApiResponse_HourlyActivity_ bf207375eceb
 SCHEMA ApiResponse_HouseholdTimeResponse_ 7e2a2cfda841
@@ -1553,12 +1516,7 @@ SCHEMA ApiResponse_ModuleRuntimeStateResponse_ 95044d5a70c4
 SCHEMA ApiResponse_NotificationActionResult_ 03fbc4da9faf
 SCHEMA ApiResponse_NotificationStats_ 39a37b28535f
 SCHEMA ApiResponse_NotificationSummary_ f93c713fd366
-SCHEMA ApiResponse_NowCardModel_ cfb39311b5d5
-SCHEMA ApiResponse_OwnerModeReceipt_ 12ed95a13484
-SCHEMA ApiResponse_OwnerModes_ bd6c7c5b94e4
 SCHEMA ApiResponse_OwnerPlaceResponse_ 42593605fbe9
-SCHEMA ApiResponse_OwnerPolicyReceipt_ 85846d7c600f
-SCHEMA ApiResponse_OwnerPolicy_ aa8e8022e512
 SCHEMA ApiResponse_PermissionSetResponse_ bbc0b29c8c20
 SCHEMA ApiResponse_PermissionsMatrix_ 8dca22714444
 SCHEMA ApiResponse_PresenceOwnerEntitiesResponse_ 3bcdcedaa5ca
@@ -1574,7 +1532,6 @@ SCHEMA ApiResponse_QuickAddParseResponse_ 172814005008
 SCHEMA ApiResponse_ReauthorizeResponse_ c9d0599713dc
 SCHEMA ApiResponse_ReembedPendingCounts_ 32d416163287
 SCHEMA ApiResponse_ReembedRunResult_ 67e8c15d8dbd
-SCHEMA ApiResponse_RegionSummaries_ acffd531f3a2
 SCHEMA ApiResponse_ResolveModelResponse_ 0900e7f40eca
 SCHEMA ApiResponse_RollupsResponse_ 2676400e6354
 SCHEMA ApiResponse_RoutingInstruction_ d8300f7ab486
@@ -1653,7 +1610,6 @@ SCHEMA ApiResponse_list_ModuleRuntimeStateResponse__ f4763ff27905
 SCHEMA ApiResponse_list_ModuleStatus__ ba909945afa8
 SCHEMA ApiResponse_list_OwnerDeliveryRetraction__ 496cd209181b
 SCHEMA ApiResponse_list_OwnerPlaceResponse__ 80bdba5974c2
-SCHEMA ApiResponse_list_OwnerPolicyHold__ 9bdbaa3a5c9f
 SCHEMA ApiResponse_list_PreferenceEntry__ 5ce0ccbf131c
 SCHEMA ApiResponse_list_ProjectionHealthRow__ d0537591e0fc
 SCHEMA ApiResponse_list_ProjectionView__ 0b458a381843
@@ -1964,13 +1920,6 @@ SCHEMA DayVerdictEntry 5697491f4275
 SCHEMA DayVerdictResponse e8aabfd0bcd3
 SCHEMA DayVerdictWindow bdf8864c9672
 SCHEMA DeadlineRecord d0154fa0197f
-SCHEMA DecisionSetDecisionRequest 1df717775a1d
-SCHEMA DecisionSetDecisionResult eac3a5931c9a
-SCHEMA DecisionSetFact e6214bf25f8b
-SCHEMA DecisionSetItemOutcome 93c4e52b7e0b
-SCHEMA DecisionSetItemView 5bb7609db242
-SCHEMA DecisionSetPick 5fcadcc02aeb
-SCHEMA DecisionSetView 1ebe608e0c27
 SCHEMA DelegationLedgerEntry 294a7fc8d140
 SCHEMA DeleteContactResponse c36333c1a42e
 SCHEMA DeleteCredentialsResponse dc301a9d0123
@@ -2079,13 +2028,6 @@ SCHEMA GeneralStats 80259c3a9a8e
 SCHEMA Glance 219342903f13
 SCHEMA GlanceCoverage b6215d9a0136
 SCHEMA GlanceTopItem 591a6ef49f3e
-SCHEMA GoalApprovalLineage f164ea869d73
-SCHEMA GoalBudget 5cccf2e12844
-SCHEMA GoalDetail 7240d8141c5b
-SCHEMA GoalEffect 29e8d69e4dc1
-SCHEMA GoalInvocation c5bf1d5a767a
-SCHEMA GoalOutcome 7aae60b0fa1e
-SCHEMA GoalSummary 4234fc90c6f2
 SCHEMA GoogleAccountResponse dc27b80e012d
 SCHEMA GoogleAccountStatus 94d21c5e38cd
 SCHEMA GoogleCredentialStatusResponse b33490003982
@@ -2222,8 +2164,6 @@ SCHEMA NotificationActionResult 9e98bb47766a
 SCHEMA NotificationListResponse 76b1537a9bef
 SCHEMA NotificationStats 87332b2cb7d9
 SCHEMA NotificationSummary 2aeec4c7da8c
-SCHEMA NowCardModel 92dd2004cf88
-SCHEMA NowLineModel 2846013983c4
 SCHEMA NutritionDailyAverage 92f5354bf6dd
 SCHEMA NutritionSummaryResponse 2b1b68a0cd85
 SCHEMA OAuthCredentialState 20eeca9cdb20
@@ -2250,35 +2190,13 @@ SCHEMA OwnerDeliveryCard f52401e3dee8
 SCHEMA OwnerDeliveryRetraction b83839dbad06
 SCHEMA OwnerDeliveryRetractionReport 086e02926afd
 SCHEMA OwnerEntityInfoResponse d596c1058f5d
-SCHEMA OwnerLawReceipt 66c0392973e2
-SCHEMA OwnerModeEdit ad6661ae1102
-SCHEMA OwnerModeEditOptions 3a1e7e2543f9
-SCHEMA OwnerModeEnter 9822b7d9b3e4
-SCHEMA OwnerModeEnterOptions 80074aa983ce
-SCHEMA OwnerModeEntry 4d736b283e1c
-SCHEMA OwnerModeExit 2a85a8c28f6a
-SCHEMA OwnerModeExitOptions 55ff3bdfc7c7
-SCHEMA OwnerModeProfile c68dce60e1d3
-SCHEMA OwnerModeReceipt 9fa227e25d6e
-SCHEMA OwnerModeState 684ed47fa0fa
-SCHEMA OwnerModes 85b7838a9655
 SCHEMA OwnerPlaceResponse 9ed0de620fd9
-SCHEMA OwnerPolicy 246d7cfda1e9
-SCHEMA OwnerPolicyHold 09266498299d
-SCHEMA OwnerPolicyLoosenOptions 0cd070979744
-SCHEMA OwnerPolicyReceipt a606267fb4f0
-SCHEMA OwnerPolicyTerm f8dd20849327
-SCHEMA OwnerPolicyTermCreate ed6c7c604c68
-SCHEMA OwnerPolicyTermLoosen 79b2680faf08
-SCHEMA OwnerPolicyTermRef cbe7470d5d6f
-SCHEMA OwnerPolicyTermTighten 1aef6104cfc0
 SCHEMA OwnerSetupStatus 32f995df4bb1
 SCHEMA PageContext 182e6b0803de
 SCHEMA Page_CaptureStatus_ 71149e250264
 SCHEMA Page_DoorView_ 7c8d059923a7
 SCHEMA Page_EntityFactEntry_ 11ad68f8a95a
 SCHEMA Page_FleetCaseSummary_ 594f7698dd4e
-SCHEMA Page_GoalSummary_ 43aff081123a
 SCHEMA Page_IngestionEventSummary_ 307e0f0b28bc
 SCHEMA Page_MemoryGap_ 32385070b1b5
 SCHEMA Page_MessageSearchResult_ f178406171a6
@@ -2388,10 +2306,6 @@ SCHEMA ReauthorizeResponse 8e2463297818
 SCHEMA ReembedPendingCounts 417988560886
 SCHEMA ReembedRunRequest 76c41a45f346
 SCHEMA ReembedRunResult 133de3befd50
-SCHEMA RegionGoal cc57e5f829cc
-SCHEMA RegionObligation 7cbecba326dc
-SCHEMA RegionSummaries b9d7a35bb816
-SCHEMA RegionSummary 88f8cd23bf7f
 SCHEMA RegistryEntry 9bf0c2911a51
 SCHEMA RemoveGroupLabelResponse b4cca6cd392c
 SCHEMA ReplayHistoryEntry 549f42ff9bea

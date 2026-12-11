@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from butlers.egress.http_transport import external_async_client
+import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ async def resolve_telegram_endpoint_identity(token: str) -> str:
         RuntimeError: If the API call fails or returns no usable identity.
     """
     try:
-        async with external_async_client(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.get(
                 f"https://api.telegram.org/bot{token}/getMe",
             )
