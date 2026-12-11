@@ -785,12 +785,6 @@ async def _startup_readiness(daemon: Any, state: StartupState) -> None:
         daemon._boot_registration_task = asyncio.create_task(
             daemon._retry_boot_registration(), name=f"boot-register-{daemon.config.name}"
         )
-    # Publish only the actual final wrapped registry after startup completed.
-    # The administrative D4 control defaults OFF; no ingress is enabled here.
-    from butlers.core.catalog_publication import start_catalog_publication
-
-    if registered:
-        await start_catalog_publication(daemon, state.pool)
     daemon._started_at = time.monotonic()
 
     failed_count = sum(1 for s in daemon._module_statuses.values() if s.status != "active")
@@ -916,14 +910,10 @@ async def run_shutdown(daemon: Any) -> None:
     """
     task = getattr(daemon, "_catalog_shutdown_task", None)
     if task is None:
-        if (
-            getattr(daemon, "_catalog_publication", None) is None
-            and vars(daemon).get("_chronicler_refresh_service") is None
-            and vars(daemon).get("_finance_warning_control_owner") is None
-        ):
+        if vars(daemon).get("_chronicler_refresh_service") is None:
             await _run_shutdown(daemon)
             return
-        task = asyncio.create_task(_run_shutdown(daemon), name="catalog-owned-shutdown")
+        task = asyncio.create_task(_run_shutdown(daemon), name="retained-owned-shutdown")
         daemon._catalog_shutdown_task = task
     interrupted = False
     try:
@@ -960,9 +950,6 @@ async def _run_shutdown(daemon: Any) -> None:
         daemon.config.name if daemon.config else "unknown",
     )
 
-    finance_owner = vars(daemon).get("_finance_warning_control_owner")
-    if finance_owner is not None:
-        finance_owner.stop_admission()
     daemon._shutting_down = True
     daemon._accepting_connections = False
     if daemon._boot_registration_task is not None:
@@ -973,28 +960,13 @@ async def _run_shutdown(daemon: Any) -> None:
             pass
         daemon._boot_registration_task = None
 
-    # With a share set, it runs from here, so the catalog retirement below counts against it.
-    # Otherwise the deadline is taken after it, as before (``_shutdown_resources`` does that).
     deadline = (
         asyncio.get_running_loop().time() + _shutdown_budget_s(daemon)
         if vars(daemon).get("_shutdown_budget_s") is not None
         else None
     )
 
-    # Retire only this boot's registration before stopping its real registry.
-    from butlers.core.catalog_publication import close_catalog_publication
-
-    retirement_error = None
-    try:
-        await close_catalog_publication(daemon)
-    except BaseException as exc:
-        retirement_error = exc
-
-    try:
-        await _shutdown_resources(daemon, deadline)
-    finally:
-        if retirement_error is not None:
-            raise retirement_error
+    await _shutdown_resources(daemon, deadline)
 
 
 async def _stop_scheduler_loop(daemon: Any, deadline: float) -> None:
@@ -1119,7 +1091,6 @@ async def _shutdown_resources(daemon: Any, deadline: float | None = None) -> Non
     """
 
     refresh_owner = vars(daemon).get("_chronicler_refresh_service")
-    finance_owner = vars(daemon).get("_finance_warning_control_owner")
     if deadline is None:
         deadline = asyncio.get_running_loop().time() + _shutdown_budget_s(daemon)
     if refresh_owner is not None:
@@ -1219,7 +1190,7 @@ async def _shutdown_resources(daemon: Any, deadline: float | None = None) -> Non
             pass
         daemon._liveness_reporter_task = None
 
-    owners = [owner for owner in (refresh_owner, finance_owner) if owner is not None]
+    owners = [owner for owner in (refresh_owner,) if owner is not None]
 
     async def close_owned(owner):
         return await owner.close(max(0, deadline - asyncio.get_running_loop().time()))

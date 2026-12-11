@@ -874,52 +874,43 @@ async def test_finance_fixed_warning_read_is_registered_sensitive_and_never_owne
 
 async def test_declared_approval_modes_survive_real_roster_publication(monkeypatch) -> None:
     """D4/D13 mode is declared by the tool, independent of configured gate facts."""
-    from butlers.core.catalog_publication import decode_publication, publication
-
     monkeypatch.setattr("butlers.db.Database.connect", AsyncMock())
     catalog = await _roster_catalog("jarvis")
-    restored = decode_publication(publication(catalog, "jarvis"), "jarvis")
-    assert restored.generation_digest == catalog.generation_digest
-    for snapshot in (catalog, restored):
-        response = snapshot["calendar_respond"]
-        assert response.approval_policy["mode"] == "always_per_event"
-        assert response.approval_policy["enabled"] is True
-        assert response.approval_policy["configured_gate"] is True
-        assert response.grantable
-        # A configured gate is not an always-mode declaration.
-        assert snapshot["state_get"].approval_policy["mode"] == "default"
-        assert snapshot["calendar_response_fence_status"].approval_policy["mode"] == "default"
-        for field in ("enabled", "configured_gate"):
-            policy = {**response.approval_policy, field: False}
-            unready = replace(response, approval_policy=policy)
-            assert unready.authorization_complete
-            assert not unready.grantable
-            ungated = replace(
-                snapshot,
-                descriptors=tuple(
-                    unready if d.canonical_name == response.canonical_name else d
-                    for d in snapshot.descriptors
-                ),
-            )
-            with pytest.raises(ToolCatalogError, match="always_per_event.*calendar_respond"):
-                validate_authorization_catalog(ungated, store_writers=STORE_WRITERS)
-        with pytest.raises(TypeError):
-            response.approval_policy["mode"] = "default"
+    response = catalog["calendar_respond"]
+    assert response.approval_policy["mode"] == "always_per_event"
+    assert response.approval_policy["enabled"] is True
+    assert response.approval_policy["configured_gate"] is True
+    assert response.grantable
+    # A configured gate is not an always-mode declaration.
+    assert catalog["state_get"].approval_policy["mode"] == "default"
+    assert catalog["calendar_response_fence_status"].approval_policy["mode"] == "default"
+    for field in ("enabled", "configured_gate"):
+        policy = {**response.approval_policy, field: False}
+        unready = replace(response, approval_policy=policy)
+        assert unready.authorization_complete
+        assert not unready.grantable
+        ungated = replace(
+            catalog,
+            descriptors=tuple(
+                unready if d.canonical_name == response.canonical_name else d
+                for d in catalog.descriptors
+            ),
+        )
+        with pytest.raises(ToolCatalogError, match="always_per_event.*calendar_respond"):
+            validate_authorization_catalog(ungated, store_writers=STORE_WRITERS)
+    with pytest.raises(TypeError):
+        response.approval_policy["mode"] = "default"
 
 
 async def test_alias_resolvers_survive_real_roster_publication(monkeypatch) -> None:
-    """bu-dhloi1.30: the broker reads the resolver kind from the published catalog."""
-    from butlers.core.catalog_publication import decode_publication, publication
-
+    """bu-dhloi1.30: the catalog carries the alias resolver kind per tool."""
     monkeypatch.setattr("butlers.db.Database.connect", AsyncMock())
     catalog = await _roster_catalog("jarvis")
-    restored = decode_publication(publication(catalog, "jarvis"), "jarvis")
-    for snapshot in (catalog, restored):
-        events = snapshot["calendar_list_events"]
-        assert dict(events.alias_resolvers) == {"calendar_id": "calendar"}
-        assert dict(snapshot["state_get"].alias_resolvers) == {}
+    events = catalog["calendar_list_events"]
+    assert dict(events.alias_resolvers) == {"calendar_id": "calendar"}
+    assert dict(catalog["state_get"].alias_resolvers) == {}
     with pytest.raises(TypeError):
-        restored["calendar_list_events"].alias_resolvers["calendar_id"] = "entity"
+        events.alias_resolvers["calendar_id"] = "entity"
 
 
 @pytest.mark.parametrize("mode", [None, "", "sometimes", True, 1, [], {}])

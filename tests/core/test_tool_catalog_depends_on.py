@@ -107,11 +107,3 @@ async def test_known_sorted_unique_depends_on_validates() -> None:
 async def test_malformed_depends_on_is_refused_naming_tool_and_field(bad: object) -> None:
     with pytest.raises(ToolCatalogError, match="state_get.*depends_on"):
         await _validated(bad)
-
-
-async def test_depends_on_is_part_of_the_authorization_digest() -> None:
-    from butlers.core.catalog_publication import authorization_digest
-
-    plain = await _catalog()
-    declared = await _catalog((sorted(DEPENDENCY_IDS)[0],))
-    assert authorization_digest(plain) != authorization_digest(declared)

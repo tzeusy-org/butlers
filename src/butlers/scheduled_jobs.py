@@ -308,15 +308,12 @@ async def _run_switchboard_insight_delivery_cycle_job(
     regardless of whether the owner is reachable yet.
     """
     del job_args
-    from butlers.core.finance_warning_control import lookup_owner
     from butlers.tools.switchboard.insight.broker import delivery_cycle
 
-    owner = lookup_owner(pool)
     notify_fn = _build_switchboard_insight_notify_fn(pool)
     return await delivery_cycle(
         pool,
         notify_fn=notify_fn,
-        **({"finance_warning_reader": owner.read} if owner is not None else {}),
         daily_hold_mode=True,
         amend_fn=_build_switchboard_insight_amend_fn(pool),
     )
@@ -334,13 +331,8 @@ async def _run_switchboard_insight_outcome_sweep_job(
     del job_args
     import importlib
 
-    from butlers.core.finance_warning_control import lookup_owner
-
     outcomes = importlib.import_module("butlers.tools.switchboard.insight.outcomes")
-    owner = lookup_owner(pool)
-    return await outcomes.run_insight_outcome_sweep(
-        pool, finance_warning_reader=owner.read if owner is not None else None
-    )
+    return await outcomes.run_insight_outcome_sweep(pool, finance_warning_reader=None)
 
 
 async def _run_switchboard_insight_urgent_subcycle_job(
@@ -362,7 +354,6 @@ async def _run_switchboard_insight_urgent_subcycle_job(
     del job_args
     from butlers.core.break_through import retry_unpublished
     from butlers.core.break_through_decay import sweep as break_through_decay_sweep
-    from butlers.core.finance_warning_control import lookup_owner
     from butlers.tools.switchboard.insight.broker import delivery_cycle
 
     # Announce break-through hits whose announcement lapsed (bu-s11n0s.8), so the candidate
@@ -370,12 +361,10 @@ async def _run_switchboard_insight_urgent_subcycle_job(
     await retry_unpublished(pool)
     # Decay (bu-s11n0s.8 S4): ask about / dormant stale clauses; deterministic, only narrows.
     await break_through_decay_sweep(pool)
-    owner = lookup_owner(pool)
     notify_fn = _build_switchboard_insight_notify_fn(pool)
     return await delivery_cycle(
         pool,
         notify_fn=notify_fn,
-        **({"finance_warning_reader": owner.read} if owner is not None else {}),
         urgent_only=True,
         amend_fn=_build_switchboard_insight_amend_fn(pool),
     )

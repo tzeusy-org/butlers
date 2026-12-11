@@ -838,42 +838,6 @@ async def test_actual_insight_cycle_quarantines_partial_through_failed_terminal_
     assert not broker._PARTIAL_INSIGHTS.keys(pool)
 
 
-@pytest.mark.parametrize(
-    "job_name",
-    ["_run_switchboard_insight_delivery_cycle_job", "_run_switchboard_insight_urgent_subcycle_job"],
-)
-async def test_actual_daily_and_urgent_assembly_supplies_only_installed_pool_reader(job_name):
-    from types import SimpleNamespace
-    from uuid import UUID
-
-    from butlers import scheduled_jobs
-    from butlers.core import finance_warning_control as control
-
-    pool = object()
-    daemon = SimpleNamespace(
-        db=SimpleNamespace(pool=pool),
-        config=SimpleNamespace(name="switchboard"),
-        _tool_catalog=None,
-        _boot_instance_id=UUID(int=1),
-        _boot_epoch=1,
-    )
-    owner = control.FinanceWarningControlOwner(daemon)
-    daemon._finance_warning_control_owner = owner
-    cycle = AsyncMock(return_value={})
-    try:
-        with patch("butlers.tools.switchboard.insight.broker.delivery_cycle", cycle):
-            await getattr(scheduled_jobs, job_name)(pool, None)
-        callback = cycle.call_args.kwargs["finance_warning_reader"]
-        assert callback.__self__ is owner
-        assert cycle.call_args.kwargs["notify_fn"] is not None
-        assert (
-            await callback({"subject": str(UUID(int=1)), "selected_date": "2026-10-27", "epoch": 0})
-            is None
-        )
-    finally:
-        await owner.close(1)
-
-
 @pytest.mark.parametrize("final_verdict", [False, None])
 async def test_real_delivery_cycle_rechecks_finance_after_format_and_preserves_unknown(
     final_verdict,

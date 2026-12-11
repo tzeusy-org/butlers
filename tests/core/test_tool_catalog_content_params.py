@@ -10,7 +10,6 @@ from dataclasses import replace
 
 import pytest
 
-from butlers.core.catalog_publication import decode_publication, publication
 from butlers.core.tool_catalog import (
     ToolCatalog,
     ToolCatalogError,
@@ -67,24 +66,6 @@ async def test_malformed_content_params_are_refused_naming_the_field(bad) -> Non
         validate_authorization_catalog(catalog, store_writers=STORE_WRITERS)
 
 
-async def test_an_undeclared_tool_publishes_without_the_key_and_keeps_its_digest() -> None:
-    catalog = await _catalog()
-    published = publication(catalog, "general")
-    assert all("content_params" not in item for item in published["descriptors"])
-    assert decode_publication(published, "general") == catalog
-
-
-async def test_a_declared_tool_round_trips_through_publication_and_moves_the_digest() -> None:
-    plain = await _catalog()
-    declared = _with(plain, "notify", content_params=("message",))
-    assert _digest_of(declared) != _digest_of(plain)
-    declared = replace(declared, generation_digest=_digest_of(declared))
-    published = publication(declared, "general")
-    [item] = [i for i in published["descriptors"] if i["canonical_name"] == "notify"]
-    assert item["content_params"] == ["message"]
-    assert decode_publication(published, "general")["notify"].content_params == ("message",)
-
-
 async def test_building_a_catalog_carries_content_params_and_moves_only_that_digest() -> None:
     from fastmcp import FastMCP
 
@@ -120,20 +101,3 @@ async def test_building_a_catalog_carries_content_params_and_moves_only_that_dig
     assert plain["send"].content_params is None
     assert declared["send"].content_params == ("body",)
     assert plain.generation_digest != declared.generation_digest
-
-
-def _digest_of(catalog: ToolCatalog) -> str:
-    from dataclasses import fields
-
-    from butlers.core.catalog_publication import OPTIONAL_FIELDS, generation, plain
-    from butlers.core.tool_catalog import ToolDescriptor
-
-    items = [
-        {
-            field.name: plain(getattr(item, field.name))
-            for field in fields(ToolDescriptor)
-            if field.name not in OPTIONAL_FIELDS or getattr(item, field.name) is not None
-        }
-        for item in sorted(catalog.descriptors, key=lambda item: item.canonical_name)
-    ]
-    return generation(items)

@@ -298,7 +298,6 @@ class ButlerDaemon:
         self._direct_ingress: Any = None
         self._resolved_tool_metadata: dict[str, ToolMeta] = {}
         self._tool_catalog: ToolCatalog | None = None
-        self._finance_warning_control_owner = None
         self._declared_tool_names: set[str] = set()
         self._effective_tool_names: set[str] = set()
         self._registered_tool_names: set[str] = set()
@@ -607,15 +606,6 @@ class ButlerDaemon:
         while not self._shutting_down and self._boot_epoch is None:
             await asyncio.sleep(delay_s)
             if await self._register_boot_epoch() and not self._shutting_down:
-                from butlers.core.catalog_publication import start_catalog_publication
-
-                try:
-                    await start_catalog_publication(self, self.db.pool)
-                except Exception:
-                    # No acceptance from a partial/uncertain publication. Its
-                    # retained operation is available to bounded shutdown.
-                    self._catalog_publication_failed = True
-                    return
                 self._accepting_connections = True
                 logger.info("Boot epoch committed for butler=%s", self.config.name)
                 return
@@ -642,30 +632,6 @@ class ButlerDaemon:
 
             self.mcp.add_middleware(HealthMedicationPeerAdmission())
         self._fact_receiver_registry = FactReceiverContextRegistry(self.db.pool, self.config.name)
-        if self.config.name in {"finance", "switchboard"}:
-            from butlers.config import list_butlers
-            from butlers.core.control_plane_identity import IDENTITY_PATH, expected_from_roster
-            from butlers.core.finance_warning_control import VERIFY_PATH, FinanceWarningControlOwner
-
-            expected = next(
-                (
-                    target
-                    for target in expected_from_roster(list_butlers(self.config_dir.parent))
-                    if target.name == "switchboard"
-                ),
-                None,
-            )
-            verifier_url = (
-                expected.url.removesuffix(IDENTITY_PATH) + VERIFY_PATH if expected else None
-            )
-            route_call = None
-            if self.config.name == "switchboard":
-                from butlers.tools.switchboard.routing.route import route
-
-                route_call = route
-            self._finance_warning_control_owner = FinanceWarningControlOwner(
-                self, route_call=route_call, verifier_url=verifier_url
-            )
 
         app = self._build_mcp_http_app(
             self.mcp,
@@ -677,7 +643,6 @@ class ButlerDaemon:
             route_preflight=self._build_route_preflight(),
             fact_source_registry=getattr(self, "_fact_source_registry", None),
             fact_receiver_registry=self._fact_receiver_registry,
-            finance_warning_control_owner=self._finance_warning_control_owner,
             service_relay_route=self._build_service_relay_route(),
         )
         service_host = self._service_tls_bind or "0.0.0.0"
@@ -878,7 +843,6 @@ class ButlerDaemon:
         route_preflight: Any | None = None,
         fact_source_registry: Any | None = None,
         fact_receiver_registry: Any | None = None,
-        finance_warning_control_owner: Any | None = None,
         service_relay_route: Any | None = None,
     ) -> Any:
         """Build a unified ASGI app exposing streamable HTTP and legacy SSE MCP routes."""
@@ -982,11 +946,6 @@ class ButlerDaemon:
         if butler_name == "switchboard" and service_relay_route is not None:
             if not cls._attach_route_via_public_api(streamable_app, service_relay_route):
                 streamable_app.routes.append(service_relay_route)
-
-        if butler_name == "switchboard" and finance_warning_control_owner is not None:
-            control_route = finance_warning_control_owner.route()
-            if not cls._attach_route_via_public_api(streamable_app, control_route):
-                streamable_app.routes.append(control_route)
 
         guarded_app = _McpRuntimeSessionGuard(
             streamable_app,
@@ -1856,16 +1815,6 @@ class ButlerDaemon:
         if current is not None and current.generation_digest == candidate.generation_digest:
             return current
         self._tool_catalog = candidate
-        # Republish a real definition replacement, never renew an old digest
-        # against a changed registry. The role-bound owner is created only by
-        # the explicitly enabled final-startup publication hook.
-        publication = getattr(self, "_catalog_publication", None)
-        if publication is not None:
-            try:
-                await publication.publish(candidate)
-            except BaseException:
-                await publication.retire()
-                raise
         return candidate
 
     @property

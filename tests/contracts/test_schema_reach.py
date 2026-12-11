@@ -466,10 +466,6 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         "<dynamic:{quoted}.alembic_version>",
     ): "dynamic-local: post-memory finalization restricts normalized_schema to None/public/finance/health and quotes that owning namespace; fixed domain revision patterns detect missing installers, not foreign data access.",
     (
-        "roster/finance/tests/test_jobs.py",
-        "switchboard.butler_registry_control_plane",
-    ): "sanctioned:Finance-warning-currentness: privileged independent test observer reads the committed boot successor; production Finance receives no table read grant",
-    (
         "roster/switchboard/migrations/052_finance_warning_boot_read.py",
         "<dynamic:{quoted}.butler_registry_control_plane>",
     ): "sanctioned:Finance-warning-currentness: trusted migration-selected schema is quoted and baked into the fixed pure Finance boot reader; no caller relation selector",
@@ -477,10 +473,6 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         "roster/switchboard/migrations/052_finance_warning_boot_read.py",
         "<dynamic:{quoted}.butler_boot_registrations>",
     ): "sanctioned:Finance-warning-currentness: the same selected-schema pure reader verifies existing committed boot history without creating facts or granting table access",
-    (
-        "src/butlers/core/finance_warning_control.py",
-        "switchboard.butler_registry_control_plane",
-    ): "sanctioned:Finance-warning-currentness: fixed Switchboard issuer reads its existing authorized boot facts beside the current catalog snapshot; no Finance table access or new grant",
     (
         "src/butlers/core/queue_claim.py",
         "<dynamic:{queue.table}>",

@@ -1,14 +1,18 @@
 """Database connection manager for the dashboard API.
 
-Maintains one asyncpg pool per butler key and supports both legacy multi-DB
-and one-DB/multi-schema topologies through schema-scoped search_path settings.
+Maintains one shared physical asyncpg pool per PostgreSQL database and exposes
+lightweight schema-scoped pool handles (``_SchemaScopedPool``) for each butler
+or domain plugin so the dashboard API never multiplies connection pools across
+schemas in one-DB mode.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from typing import Any
+from unittest.mock import NonCallableMock
 
 import asyncpg
 
@@ -20,6 +24,163 @@ from butlers.db import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _format_set_search_path(search_path: str) -> str:
+    quoted = ", ".join(f'"{part.strip()}"' for part in search_path.split(",") if part.strip())
+    return f"SET search_path TO {quoted}"
+
+
+def _conn_cache_key(conn: Any) -> tuple[int, int | None]:
+    raw = getattr(conn, "_con", conn)
+    pid: int | None = None
+    if not isinstance(conn, NonCallableMock) and hasattr(conn, "get_server_pid"):
+        try:
+            pid = int(conn.get_server_pid())
+        except Exception:
+            pid = None
+    return (id(raw), pid)
+
+
+class _SchemaScopedPool:
+    """Lightweight asyncpg-compatible handle backed by one shared physical pool.
+
+    Sets PostgreSQL ``search_path`` for the logical schema on connection
+    checkout, caching each physical backend's active ``search_path`` to avoid
+    redundant round-trips across consecutive queries for the same schema.
+    """
+
+    def __init__(
+        self,
+        base_pool: asyncpg.Pool,
+        search_path: str,
+        search_path_cache: dict[tuple[int, int | None], str],
+    ) -> None:
+        self._base_pool = base_pool
+        self._search_path = search_path
+        self._set_sql = _format_set_search_path(search_path)
+        self._search_path_cache = search_path_cache
+
+    async def _ensure_search_path(self, conn: Any) -> tuple[int, int | None]:
+        key = _conn_cache_key(conn)
+        if self._search_path_cache.get(key) != self._search_path:
+            await conn.execute(self._set_sql)
+            if len(self._search_path_cache) > 128:
+                self._search_path_cache.clear()
+            self._search_path_cache[key] = self._search_path
+        return key
+
+    @asynccontextmanager
+    async def acquire(self, *, timeout: float | None = None):  # noqa: ASYNC109
+        acquire_ctx = (
+            self._base_pool.acquire()
+            if timeout is None
+            else self._base_pool.acquire(timeout=timeout)
+        )
+        async with acquire_ctx as conn:
+            key = await self._ensure_search_path(conn)
+            try:
+                yield conn
+            finally:
+                # Direct connection holders may run SET search_path or abort a
+                # transaction; clear the cached entry so the next checkout
+                # re-verifies the schema unconditionally.
+                self._search_path_cache.pop(key, None)
+
+    async def fetch(
+        self,
+        query: str,
+        *args: Any,
+        timeout: float | None = None,  # noqa: ASYNC109
+    ) -> list[Any]:
+        async with self._base_pool.acquire() as conn:
+            key = await self._ensure_search_path(conn)
+            try:
+                if timeout is None:
+                    return await conn.fetch(query, *args)
+                return await conn.fetch(query, *args, timeout=timeout)
+            except Exception:
+                self._search_path_cache.pop(key, None)
+                raise
+
+    async def fetchrow(
+        self,
+        query: str,
+        *args: Any,
+        timeout: float | None = None,  # noqa: ASYNC109
+    ) -> Any:
+        async with self._base_pool.acquire() as conn:
+            key = await self._ensure_search_path(conn)
+            try:
+                if timeout is None:
+                    return await conn.fetchrow(query, *args)
+                return await conn.fetchrow(query, *args, timeout=timeout)
+            except Exception:
+                self._search_path_cache.pop(key, None)
+                raise
+
+    async def fetchval(
+        self,
+        query: str,
+        *args: Any,
+        column: int = 0,
+        timeout: float | None = None,  # noqa: ASYNC109
+    ) -> Any:
+        async with self._base_pool.acquire() as conn:
+            key = await self._ensure_search_path(conn)
+            try:
+                if timeout is None:
+                    return await conn.fetchval(query, *args, column=column)
+                return await conn.fetchval(query, *args, column=column, timeout=timeout)
+            except Exception:
+                self._search_path_cache.pop(key, None)
+                raise
+
+    async def execute(
+        self,
+        query: str,
+        *args: Any,
+        timeout: float | None = None,  # noqa: ASYNC109
+    ) -> str:
+        async with self._base_pool.acquire() as conn:
+            key = await self._ensure_search_path(conn)
+            try:
+                if timeout is None:
+                    result = await conn.execute(query, *args)
+                else:
+                    result = await conn.execute(query, *args, timeout=timeout)
+            except Exception:
+                self._search_path_cache.pop(key, None)
+                raise
+            if query.lstrip().upper().startswith(("SET ", "RESET ")):
+                self._search_path_cache.pop(key, None)
+            return result
+
+    async def executemany(
+        self,
+        command: str,
+        args: Any,
+        *,
+        timeout: float | None = None,  # noqa: ASYNC109
+    ) -> None:
+        async with self._base_pool.acquire() as conn:
+            key = await self._ensure_search_path(conn)
+            try:
+                if timeout is None:
+                    await conn.executemany(command, args)
+                else:
+                    await conn.executemany(command, args, timeout=timeout)
+            except Exception:
+                self._search_path_cache.pop(key, None)
+                raise
+
+    async def close(self) -> None:
+        # Lifecycle is owned by DatabaseManager.close() so closing one logical
+        # handle never tears down the shared physical pool prematurely.
+        return None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._base_pool, name)
 
 
 class DatabaseManager:
@@ -57,8 +218,11 @@ class DatabaseManager:
         self._ssl = ssl
         self._min_pool_size = env_min_pool_size if min_pool_size is None else min_pool_size
         self._max_pool_size = env_max_pool_size if max_pool_size is None else max_pool_size
-        self._pools: dict[str, asyncpg.Pool] = {}
-        self._shared_pool: asyncpg.Pool | None = None
+        self._pools: dict[str, Any] = {}
+        self._shared_db_pools: dict[str, asyncpg.Pool] = {}
+        self._shared_db_search_path_caches: dict[str, dict[tuple[int, int | None], str]] = {}
+        self._shared_pool: Any | None = None
+        self._shared_pool_owned: bool = False
         self._butler_modules: dict[str, frozenset[str]] = {}
         self._configured_butler_modules: dict[str, frozenset[str] | None] = {}
         # The explicit target schema for each butler pool.  Query paths that
@@ -115,6 +279,22 @@ class DatabaseManager:
             )
             return await asyncpg.create_pool(**retry_kwargs)
 
+    async def _get_or_create_shared_db_pool(
+        self,
+        *,
+        database: str,
+        log_name: str,
+    ) -> tuple[asyncpg.Pool, dict[tuple[int, int | None], str]]:
+        """Return the single physical asyncpg pool for *database*, creating it once."""
+        existing = self._shared_db_pools.get(database)
+        if existing is not None:
+            return existing, self._shared_db_search_path_caches[database]
+        pool = await self._create_pool(database=database, log_name=log_name, schema=None)
+        cache: dict[tuple[int, int | None], str] = {}
+        self._shared_db_pools[database] = pool
+        self._shared_db_search_path_caches[database] = cache
+        return pool, cache
+
     async def add_butler(
         self,
         butler_name: str,
@@ -123,24 +303,11 @@ class DatabaseManager:
         modules: frozenset[str] | None = None,
         memory_schema: str | None = None,
     ) -> None:
-        """Add a butler database connection pool.
+        """Add a butler database connection handle.
 
-        Parameters
-        ----------
-        butler_name:
-            The butler's name (used as key for pool lookup).
-        db_name:
-            The database name. Defaults to butler_name if not provided.
-        db_schema:
-            Optional schema name for one-db multi-schema topology.
-        memory_schema:
-            Optional private schema that owns this butler's memory relations.
-            When omitted, memory relations use ``db_schema`` (or legacy
-            unqualified lookup when no schema is configured).
-        modules:
-            Optional set of module names enabled for this butler (e.g.
-            ``frozenset({"calendar", "email"})``). Used by
-            ``butlers_with_module()`` to filter fan_out targets.
+        In one-DB multi-schema mode (``db_schema`` provided), all butlers and
+        domain plugins targeting the same ``db_name`` share ONE underlying
+        ``asyncpg.Pool`` via :class:`_SchemaScopedPool`.
         """
         self.register_configured_modules(butler_name, modules)
         if butler_name in self._pools:
@@ -148,21 +315,24 @@ class DatabaseManager:
             return
 
         effective_db = db_name or butler_name
-        # ``schema_search_path`` validates and normalizes the configured
-        # schema.  Retain its first component as the explicit local target for
-        # table-owning dashboard queries; ``search_path`` itself intentionally
-        # keeps ``public`` available for cross-butler reads.
         search_path = schema_search_path(db_schema)
         local_schema = search_path.split(",", maxsplit=1)[0] if search_path is not None else None
         memory_search_path = schema_search_path(memory_schema)
         local_memory_schema = (
             memory_search_path.split(",", maxsplit=1)[0] if memory_search_path is not None else None
         )
-        pool = await self._create_pool(
-            database=effective_db,
-            log_name=f"butler {butler_name}",
-            schema=db_schema,
-        )
+        if search_path is not None:
+            base_pool, cache = await self._get_or_create_shared_db_pool(
+                database=effective_db,
+                log_name=f"shared db {effective_db}",
+            )
+            pool: Any = _SchemaScopedPool(base_pool, search_path, cache)
+        else:
+            pool = await self._create_pool(
+                database=effective_db,
+                log_name=f"butler {butler_name}",
+                schema=None,
+            )
         self._pools[butler_name] = pool
         self._butler_schemas[butler_name] = local_schema
         self._butler_memory_schema_overrides[butler_name] = local_memory_schema
@@ -177,15 +347,27 @@ class DatabaseManager:
         )
 
     async def set_credential_shared_pool(self, db_name: str, db_schema: str | None = None) -> None:
-        """Set the dedicated shared credential DB pool."""
-        if self._shared_pool is not None:
+        """Set the shared credential DB pool, reusing the database's shared pool."""
+        if self._shared_pool is not None and self._shared_pool_owned:
             await self._shared_pool.close()
-            self._shared_pool = None
-        self._shared_pool = await self._create_pool(
-            database=db_name,
-            log_name="shared credentials",
-            schema=db_schema,
-        )
+        self._shared_pool = None
+        self._shared_pool_owned = False
+
+        search_path = schema_search_path(db_schema)
+        if search_path is not None:
+            base_pool, cache = await self._get_or_create_shared_db_pool(
+                database=db_name,
+                log_name=f"shared db {db_name}",
+            )
+            self._shared_pool = _SchemaScopedPool(base_pool, search_path, cache)
+            self._shared_pool_owned = False
+        else:
+            self._shared_pool = await self._create_pool(
+                database=db_name,
+                log_name="shared credentials",
+                schema=None,
+            )
+            self._shared_pool_owned = True
         logger.info("Configured shared credential pool (db=%s, schema=%s)", db_name, db_schema)
 
     def credential_shared_pool(self) -> asyncpg.Pool:
@@ -449,21 +631,33 @@ class DatabaseManager:
         return dict(results), failed
 
     async def close(self) -> None:
-        """Close all connection pools."""
-        if self._shared_pool is not None:
+        """Close all physical connection pools (each unique pool closed once)."""
+        closed_ids: set[int] = set()
+
+        async def _close_once(pool_obj: Any, label: str) -> None:
+            if pool_obj is None or isinstance(pool_obj, _SchemaScopedPool):
+                return
+            obj_id = id(pool_obj)
+            if obj_id in closed_ids:
+                return
+            closed_ids.add(obj_id)
             try:
-                await self._shared_pool.close()
-                logger.info("Closed shared credential pool")
+                await pool_obj.close()
+                logger.info("Closed %s", label)
             except Exception:
-                logger.warning("Error closing shared credential pool", exc_info=True)
-            self._shared_pool = None
+                logger.warning("Error closing %s", label, exc_info=True)
+
+        await _close_once(self._shared_pool, "shared credential pool")
+        self._shared_pool = None
+        self._shared_pool_owned = False
+
+        for db_name, base_pool in self._shared_db_pools.items():
+            await _close_once(base_pool, f"shared database pool: {db_name}")
+        self._shared_db_pools.clear()
+        self._shared_db_search_path_caches.clear()
 
         for name, p in self._pools.items():
-            try:
-                await p.close()
-                logger.info("Closed pool for butler: %s", name)
-            except Exception:
-                logger.warning("Error closing pool for butler: %s", name, exc_info=True)
+            await _close_once(p, f"pool for butler: {name}")
         self._pools.clear()
         self._butler_schemas.clear()
         self._butler_memory_schema_overrides.clear()
