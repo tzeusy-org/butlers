@@ -10,6 +10,12 @@ keywords = ["anniversary", "birthday", "catch up", "check-in", "contact", "famil
 [modules.relationship]
 groups = ["contacts", "contacts_ingress", "contacts_extended", "interactions", "relationships", "social", "notes", "tracking", "management", "entity"]
 
+# Declare calendar access so db_authority grants public.attendee_identity_claims
+# to butler_relationship_rw (Jarvis owns the single live CalendarModule runtime).
+[modules.calendar]
+provider = "google"
+groups = ["core", "response"]
+
 [[plugin.schedule]]
 name = "upcoming-dates-check"
 cron = "0 8 * * *"

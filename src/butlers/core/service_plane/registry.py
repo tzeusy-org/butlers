@@ -176,22 +176,26 @@ def _roster_root(roster_dir: Path | None) -> Path:
 
 
 def roster_daemons(roster_dir: Path | None = None) -> frozenset[str]:
-    """Every roster butler, by directory with a ``butler.toml``."""
+    """Every roster daemon or domain plugin (directory with ``butler.toml`` or ``plugin.toml``)."""
     root = _roster_root(roster_dir)
-    return frozenset(entry.name for entry in root.iterdir() if (entry / "butler.toml").is_file())
+    return frozenset(
+        entry.name
+        for entry in root.iterdir()
+        if (entry / "butler.toml").is_file() or (entry / "plugin.toml").is_file()
+    )
 
 
 def roster_module_daemons(module: str, roster_dir: Path | None = None) -> frozenset[str]:
-    """Every roster butler whose ``butler.toml`` declares ``[modules.<module>]``."""
+    """Every roster butler or plugin whose manifest declares ``[modules.<module>]``."""
     root = _roster_root(roster_dir)
-    return frozenset(
-        daemon
-        for daemon in roster_daemons(root)
-        if module
-        in tomllib.loads((root / daemon / "butler.toml").read_text(encoding="utf-8")).get(
-            "modules", {}
-        )
-    )
+    found: set[str] = set()
+    for daemon in roster_daemons(root):
+        manifest = root / daemon / "butler.toml"
+        if not manifest.is_file():
+            manifest = root / daemon / "plugin.toml"
+        if module in tomllib.loads(manifest.read_text(encoding="utf-8")).get("modules", {}):
+            found.add(daemon)
+    return frozenset(found)
 
 
 def _domain_callers(daemons: Iterable[str]) -> frozenset[ServiceCaller]:

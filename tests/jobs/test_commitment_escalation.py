@@ -416,11 +416,11 @@ class TestSchedulerRegistration:
         from pathlib import Path
 
         config = tomllib.loads(
-            (Path(__file__).resolve().parents[2] / "roster/switchboard/butler.toml").read_text()
+            (Path(__file__).resolve().parents[2] / "roster/switchboard/plugin.toml").read_text()
         )
         entries = [
             entry
-            for entry in config["butler"]["schedule"]
+            for entry in config["plugin"]["schedule"]
             if entry.get("job_name") == "commitment_escalation"
         ]
         assert len(entries) == 1, "expected exactly one commitment-escalation schedule entry"

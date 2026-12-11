@@ -632,13 +632,13 @@ class TestModulesAPI:
     async def test_get_module_states_unreachable_returns_gracefully(self, app):
         mock_mcp = MagicMock(spec=MCPClientManager)
         mock_mcp.get_client.side_effect = ButlerUnreachableError(
-            "general", cause=ConnectionRefusedError("down")
+            "jarvis", cause=ConnectionRefusedError("down")
         )
-        config = ButlerConnectionInfo("general", 41200)
+        config = ButlerConnectionInfo("jarvis", 41100)
         app.dependency_overrides[get_butler_configs] = lambda: [config]
         app.dependency_overrides[get_mcp_manager] = lambda: mock_mcp
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
-            resp = await client.get("/api/butlers/general/modules")
+            resp = await client.get("/api/butlers/jarvis/modules")
         assert resp.status_code in (200, 503)

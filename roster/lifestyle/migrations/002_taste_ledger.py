@@ -193,22 +193,30 @@ def upgrade() -> None:
     for name, description in _stable_person_predicates + _volatile_person_predicates:
         desc_escaped = description.replace("'", "''")
         op.execute(
+            "DO $$ BEGIN "
+            "IF to_regclass('predicate_registry') IS NOT NULL THEN "
             f"INSERT INTO predicate_registry"
             f" (name, expected_subject_type, expected_object_type, is_edge, is_temporal,"
             f"  description, scope, status)"
             f" VALUES"
             f" ('{name}', 'person', NULL, false, false, '{desc_escaped}', 'global', 'active')"
-            f" ON CONFLICT (name) DO NOTHING"
+            f" ON CONFLICT (name) DO NOTHING; "
+            "END IF; "
+            "END $$;"
         )
     for name, description in _spotify_predicates:
         desc_escaped = description.replace("'", "''")
         op.execute(
+            "DO $$ BEGIN "
+            "IF to_regclass('predicate_registry') IS NOT NULL THEN "
             f"INSERT INTO predicate_registry"
             f" (name, expected_subject_type, expected_object_type, is_edge, is_temporal,"
             f"  description, scope, status)"
             f" VALUES"
             f" ('{name}', NULL, NULL, false, false, '{desc_escaped}', 'global', 'active')"
-            f" ON CONFLICT (name) DO NOTHING"
+            f" ON CONFLICT (name) DO NOTHING; "
+            "END IF; "
+            "END $$;"
         )
 
 

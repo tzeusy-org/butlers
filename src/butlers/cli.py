@@ -701,20 +701,22 @@ def migrate(only: tuple[str, ...], butlers_dir: Path, dry_run: bool) -> None:
     prepare-chronicler-memory command first when the Chronicler config is present.
     """
     configs = _discover_configs(butlers_dir)
-    if not configs:
+    plugin_configs = _discover_plugin_configs(butlers_dir)
+    if not configs and not plugin_configs:
         click.echo(f"No butler configs found in {butlers_dir}/")
         sys.exit(1)
 
     if only:
         configs = {name: path for name, path in configs.items() if name in only}
-        missing = set(only) - set(configs.keys())
+        plugin_configs = {name: path for name, path in plugin_configs.items() if name in only}
+        missing = set(only) - (set(configs.keys()) | set(plugin_configs.keys()))
         if missing:
             click.echo(f"Butler(s) not found: {', '.join(sorted(missing))}")
             sys.exit(1)
 
     if dry_run:
         click.echo("Dry run — no migrations will be executed.")
-    asyncio.run(_migrate_all(configs, dry_run=dry_run))
+    asyncio.run(_migrate_all(configs, dry_run=dry_run, plugin_configs=plugin_configs))
 
 
 @db.command("apply-grants")
@@ -1063,12 +1065,34 @@ async def _prepare_chronicler_memory(butlers_dir: Path, *, dry_run: bool) -> Non
     configs = _discover_configs(butlers_dir)
     config_dir = configs.get("chronicler")
     if config_dir is None:
-        raise click.ClickException(f"No Chronicler config found in {butlers_dir}/")
+        plugin_configs = _discover_plugin_configs(butlers_dir)
+        plugin_dir = plugin_configs.get("chronicler")
+        if plugin_dir is None:
+            raise click.ClickException(f"No Chronicler config found in {butlers_dir}/")
+        from butlers.plugins.spec import load_plugin_config
 
-    config = load_config(config_dir)
-    memory_config = config.modules.get("memory") or {}
+        plugin_cfg = load_plugin_config(plugin_dir)
+        memory_cfg = plugin_cfg.modules.get("memory") or {}
+        if not memory_cfg.get("memory_schema"):
+            click.echo(
+                "Chronicler is configured as a domain plugin using unified memory; "
+                "no private chronicler_mem preparation needed."
+            )
+            return
+        config_name = plugin_cfg.name
+        config_db_schema = plugin_cfg.schema
+        config_db_name = "butlers"
+        config_modules = plugin_cfg.modules
+    else:
+        config = load_config(config_dir)
+        config_name = config.name
+        config_db_schema = config.db_schema
+        config_db_name = config.db_name or "butlers"
+        config_modules = config.modules
+
+    memory_config = config_modules.get("memory") or {}
     memory_schema = memory_config.get("memory_schema")
-    if config.name != "chronicler" or config.db_schema != "chronicler":
+    if config_name != "chronicler" or config_db_schema != "chronicler":
         raise click.ClickException(
             "Chronicler preparation requires the Chronicler domain schema to be chronicler."
         )
@@ -1080,8 +1104,8 @@ async def _prepare_chronicler_memory(butlers_dir: Path, *, dry_run: bool) -> Non
     from butlers.migrations import get_module_migration_chains
     from butlers.modules.registry import default_registry
 
-    modules = default_registry().load_from_config(config.modules)
-    module_chains = get_module_migration_chains(modules, config.name)
+    modules = default_registry().load_from_config(config_modules)
+    module_chains = get_module_migration_chains(modules, config_name)
     memory_chain = module_chains.get("memory")
     if memory_chain != "memory":
         raise click.ClickException(
@@ -1098,7 +1122,7 @@ async def _prepare_chronicler_memory(butlers_dir: Path, *, dry_run: bool) -> Non
 
     db_url = _migration_db_url(
         db_params_from_env(),
-        db_name=config.db_name or "butlers",
+        db_name=config_db_name,
         schema=memory_schema,
     )
     from butlers.migrations import chain_has_applied_revision
@@ -1119,12 +1143,17 @@ async def _prepare_chronicler_memory(butlers_dir: Path, *, dry_run: bool) -> Non
     click.echo("Chronicler private memory schema is ready.")
 
 
-async def _migrate_all(configs: dict[str, Path], *, dry_run: bool = False) -> None:
-    """Run Alembic migrations for each butler config in dependency order.
+async def _migrate_all(
+    configs: dict[str, Path],
+    *,
+    dry_run: bool = False,
+    plugin_configs: dict[str, Path] | None = None,
+) -> None:
+    """Run Alembic migrations for each butler and domain plugin config.
 
-    Mirrors exactly what each daemon does on startup:
-      1. core chain (schema-scoped)
-      2. butler-specific chain (if it exists)
+    Mirrors what each daemon (and its in-process domain plugins) expects:
+      1. core chain (schema-scoped, once per unique (db_name, schema))
+      2. butler/domain-specific chain (if it exists)
       3. enabled module chains (if they have migrations)
     """
     from butlers.db import db_params_from_env
@@ -1134,14 +1163,18 @@ async def _migrate_all(configs: dict[str, Path], *, dry_run: bool = False) -> No
         run_migrations,
     )
     from butlers.modules.registry import default_registry
+    from butlers.plugins.spec import load_plugin_config
 
     registry = default_registry()
     params = db_params_from_env()
     failed: list[str] = []
+    core_migrated_schemas: set[tuple[str, str | None]] = set()
+    host_modules: set[str] = set()
 
     for name, config_dir in sorted(configs.items()):
         try:
             config = load_config(config_dir)
+            host_modules.update(config.modules.keys())
             db_name = config.db_name or "butlers"
             schema = config.db_schema
 
@@ -1156,10 +1189,12 @@ async def _migrate_all(configs: dict[str, Path], *, dry_run: bool = False) -> No
                     chains.append(name)
                 chains += module_chains.values()
                 click.echo(f"  {name} (schema={schema}): would run chains: {', '.join(chains)}")
+                core_migrated_schemas.add((db_name, schema))
                 continue
 
             click.echo(f"  {name}: core (schema={schema})...", nl=False)
             await run_migrations(db_url, chain="core", schema=schema)
+            core_migrated_schemas.add((db_name, schema))
             click.echo(" done")
 
             if has_butler_chain(name):
@@ -1176,6 +1211,72 @@ async def _migrate_all(configs: dict[str, Path], *, dry_run: bool = False) -> No
 
         except Exception as exc:
             click.echo(f"  {name}: FAILED — {exc}")
+            failed.append(name)
+
+    if plugin_configs and not host_modules:
+        # When invoked with ``--only <plugin>``, still discover host Super-Butler
+        # modules from sibling ``butler.toml`` manifests to satisfy cross-module
+        # dependencies (e.g. ``home_assistant`` -> ``contacts``).
+        sample_parent = next(iter(plugin_configs.values())).parent
+        for sibling_dir in _discover_configs(sample_parent).values():
+            try:
+                host_modules.update(load_config(sibling_dir).modules.keys())
+            except ConfigError:
+                pass
+
+    for name, plugin_dir in sorted((plugin_configs or {}).items()):
+        if name in configs:
+            continue
+        try:
+            plugin_cfg = load_plugin_config(plugin_dir)
+            if not plugin_cfg.enabled:
+                continue
+            db_name = "butlers"
+            schema = plugin_cfg.schema or name
+            db_url = _migration_db_url(params, db_name=db_name, schema=schema)
+
+            dep_satisfied = {
+                **{dep: {} for dep in host_modules if dep not in plugin_cfg.modules},
+                **plugin_cfg.modules,
+            }
+            ordered = registry.load_from_config(dep_satisfied)
+            modules = [m for m in ordered if m.name in plugin_cfg.modules]
+            module_chains = get_module_migration_chains(modules, name)
+            needs_core = (db_name, schema) not in core_migrated_schemas
+
+            if dry_run:
+                chains = ["core"] if needs_core else []
+                if has_butler_chain(name):
+                    chains.append(name)
+                chains += module_chains.values()
+                if chains:
+                    chain_list = ", ".join(chains)
+                    click.echo(
+                        f"  {name} [plugin] (schema={schema}): would run chains: {chain_list}"
+                    )
+                core_migrated_schemas.add((db_name, schema))
+                continue
+
+            if needs_core:
+                click.echo(f"  {name} [plugin]: core (schema={schema})...", nl=False)
+                await run_migrations(db_url, chain="core", schema=schema)
+                core_migrated_schemas.add((db_name, schema))
+                click.echo(" done")
+
+            if has_butler_chain(name):
+                click.echo(f"  {name} [plugin]: domain chain...", nl=False)
+                await run_migrations(db_url, chain=name, schema=schema)
+                click.echo(" done")
+
+            for module_name, chain in module_chains.items():
+                module_cfg = plugin_cfg.modules.get(module_name) or {}
+                module_migration_schema = module_cfg.get("memory_schema") or schema
+                click.echo(f"  {name}/{chain} [plugin]: module chain...", nl=False)
+                await run_migrations(db_url, chain=chain, schema=module_migration_schema)
+                click.echo(" done")
+
+        except Exception as exc:
+            click.echo(f"  {name} [plugin]: FAILED — {exc}")
             failed.append(name)
 
     if failed:
@@ -1217,6 +1318,28 @@ def _discover_configs(butlers_dir: Path) -> dict[str, Path]:
                 configs[config.name] = entry
             except ConfigError:
                 logger.warning("Invalid config in %s, skipping", entry)
+
+    return configs
+
+
+def _discover_plugin_configs(butlers_dir: Path) -> dict[str, Path]:
+    """Discover all plugin.toml manifests in a directory.
+
+    Returns a dict mapping plugin name to directory path.
+    """
+    from butlers.plugins.spec import load_plugin_config
+
+    configs: dict[str, Path] = {}
+    if not butlers_dir.is_dir():
+        return configs
+
+    for entry in sorted(butlers_dir.iterdir()):
+        if entry.is_dir() and (entry / "plugin.toml").exists():
+            try:
+                config = load_plugin_config(entry)
+                configs[config.name] = entry
+            except ConfigError:
+                logger.warning("Invalid plugin manifest in %s, skipping", entry)
 
     return configs
 

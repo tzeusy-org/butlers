@@ -1675,7 +1675,8 @@ class ButlerDaemon:
 
             return register
 
-        has_plugins = bool(getattr(self.config, "plugins", ()))
+        raw_plugins = getattr(self.config, "plugins", ())
+        has_plugins = isinstance(raw_plugins, (list, tuple, set, frozenset)) and bool(raw_plugins)
         ctx = ToolContext(
             daemon=self,
             pool=self.db.pool,
@@ -1944,14 +1945,16 @@ class ButlerDaemon:
             if mod_status is not None and mod_status.status != "active":
                 continue
 
+            raw_plugins = getattr(self.config, "plugins", ())
+            has_plugins = isinstance(raw_plugins, (list, tuple, set, frozenset)) and bool(
+                raw_plugins
+            )
             wrapped_mcp = _SpanWrappingMCP(
                 self.mcp,
                 self.config.name,
                 module_name=mod.name,
                 module_runtime_states=self._module_runtime_states,
-                is_messenger=(
-                    self.config.name == "messenger" or bool(getattr(self.config, "plugins", ()))
-                ),
+                is_messenger=self.config.name == "messenger" or has_plugins,
             )
             try:
                 validated_config = self._module_configs.get(mod.name)

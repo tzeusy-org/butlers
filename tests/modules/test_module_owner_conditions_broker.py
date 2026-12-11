@@ -167,7 +167,7 @@ class TestSwitchboardButlerTomlOwnerConditions:
     def switchboard_config(self):
         from butlers.config import load_config
 
-        roster_dir = Path(__file__).resolve().parent.parent.parent / "roster" / "switchboard"
+        roster_dir = Path(__file__).resolve().parent.parent.parent / "roster" / "jarvis"
         return load_config(roster_dir)
 
     def test_owner_conditions_broker_module_declared(self, switchboard_config):

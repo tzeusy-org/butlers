@@ -95,10 +95,10 @@ async def test_analytics_get_snapshot_mcp_returns_terminal_not_found() -> None:
 def test_weekly_progress_digest_prompt_limits_snapshot_retry() -> None:
     """The scheduled prompt should encode the same no-retry fallback contract."""
     repo_root = Path(__file__).resolve().parents[1]
-    with (repo_root / "roster/education/butler.toml").open("rb") as f:
+    with (repo_root / "roster/education/plugin.toml").open("rb") as f:
         config = tomllib.load(f)
 
-    schedules = config["butler"]["schedule"]
+    schedules = config["plugin"]["schedule"]
     digest = next(
         schedule for schedule in schedules if schedule["name"] == "weekly-progress-digest"
     )

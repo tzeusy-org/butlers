@@ -171,24 +171,25 @@ class TestSwitchboardButlerToml:
     def switchboard_config(self):
         from butlers.config import load_config
 
-        roster_dir = Path(__file__).resolve().parent.parent.parent / "roster" / "switchboard"
+        roster_dir = Path(__file__).resolve().parent.parent.parent / "roster" / "jarvis"
         return load_config(roster_dir)
 
     def test_insight_broker_module_declared(self, switchboard_config):
-        """[modules.insight_broker] is present in butler.toml."""
+        """[modules.insight_broker] is present in jarvis butler.toml."""
         assert "insight_broker" in switchboard_config.modules
 
-    def test_insight_delivery_cycle_schedule_fully_wired(self, switchboard_config):
+    def test_insight_delivery_cycle_schedule_fully_wired(self):
         """insight-delivery-cycle is a windowed hold-until-active job dispatch
         (bu-ep4ks.9 slice 5) with cron '15,45 6-11 * * *'."""
         from butlers.config import ScheduleDispatchMode
+        from butlers.plugins.spec import load_plugin_config
 
-        schedule_names = [s.name for s in switchboard_config.schedules]
+        plugin_dir = Path(__file__).resolve().parent.parent.parent / "roster" / "switchboard"
+        plugin_cfg = load_plugin_config(plugin_dir)
+        schedule_names = [s.name for s in plugin_cfg.schedules]
         assert "insight-delivery-cycle" in schedule_names
 
-        schedule = next(
-            s for s in switchboard_config.schedules if s.name == "insight-delivery-cycle"
-        )
+        schedule = next(s for s in plugin_cfg.schedules if s.name == "insight-delivery-cycle")
         assert schedule.cron == "15,45 6-11 * * *"
         assert schedule.dispatch_mode == ScheduleDispatchMode.JOB
         assert schedule.job_name == "insight_delivery_cycle"

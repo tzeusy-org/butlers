@@ -466,10 +466,31 @@ def _prime_domain_event_delivery_series(daemon: Any) -> None:
             schedules_reconciliation_sweep,
         )
 
+        all_schedules = list(daemon.config.schedules)
+        plugin_names: list[str] = []
+        declared_plugins = getattr(daemon.config, "plugins", ()) or ()
+        if declared_plugins:
+            from butlers.plugins.spec import discover_plugins
+
+            allow_all = "*" in declared_plugins
+            allowed = set(declared_plugins)
+            for plugin in discover_plugins():
+                if not plugin.enabled:
+                    continue
+                if allow_all or plugin.name in allowed:
+                    plugin_names.append(plugin.name)
+                    all_schedules.extend(plugin.config.schedules)
+
+        runs_sweep = schedules_reconciliation_sweep(all_schedules)
         prime_failed_permanent_delivery_series(
             daemon.config.name,
-            runs_reconciliation_sweep=schedules_reconciliation_sweep(daemon.config.schedules),
+            runs_reconciliation_sweep=runs_sweep,
         )
+        for plugin_name in plugin_names:
+            prime_failed_permanent_delivery_series(
+                plugin_name,
+                runs_reconciliation_sweep=False,
+            )
     except Exception:
         logger.warning(
             "prime_failed_permanent_delivery_series failed for butler=%s "

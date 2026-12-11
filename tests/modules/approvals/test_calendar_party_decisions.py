@@ -71,15 +71,7 @@ def test_every_existing_calendar_owner_has_approval_capability_without_new_rules
         assert approval.enabled or "calendar" in approval.domain_producers, path.parent.name
         if path.parent.name in {"general", "finance", "lifestyle", "travel", "health"}:
             assert not approval.gated_tools
-    assert found == {
-        "general",
-        "finance",
-        "lifestyle",
-        "travel",
-        "health",
-        "messenger",
-        "relationship",
-    }
+    assert found == {"jarvis"}
 
 
 @pytest.mark.parametrize("value", ["calendar", ["spotify"], ["calendar", "calendar"], [True], None])

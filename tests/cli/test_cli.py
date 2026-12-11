@@ -1,7 +1,6 @@
 """Tests for the CLI commands."""
 
 import logging
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -319,6 +318,14 @@ class TestUpCommand:
     def test_up_requires_service_auth_for_health_tls(
         self, runner, tmp_path, monkeypatch, service_auth
     ):
+        roster_dir = tmp_path / "roster"
+        health_dir = roster_dir / "health"
+        health_dir.mkdir(parents=True)
+        (health_dir / "butler.toml").write_text(
+            '[butler]\nname = "health"\nport = 41103\n', encoding="utf-8"
+        )
+        tls_dir = tmp_path / "tls"
+        tls_dir.mkdir()
         start = AsyncMock()
         monkeypatch.setattr("butlers.cli._start_all", start)
         monkeypatch.setenv("BUTLERS_SERVICE_PLANE_AUTH", service_auth)
@@ -326,10 +333,12 @@ class TestUpCommand:
             cli,
             [
                 "up",
+                "--dir",
+                str(roster_dir),
                 "--only",
                 "health",
                 "--health-tls-dir",
-                str(tmp_path),
+                str(tls_dir),
                 "--health-tls-bind",
                 "192.0.2.80",
             ],
@@ -337,12 +346,37 @@ class TestUpCommand:
         if service_auth == "1":
             assert result.exit_code == 0, result.exception
             start.assert_awaited_once_with(
-                {"health": Path("roster/health")}, health_tls=(tmp_path, "192.0.2.80")
+                {"health": health_dir}, health_tls=(tls_dir, "192.0.2.80")
             )
         else:
             assert result.exit_code != 0
             assert "requires BUTLERS_SERVICE_PLANE_AUTH=1" in result.output
             start.assert_not_awaited()
+
+    def test_db_migrate_dry_run_includes_super_butler_and_all_plugins(self, runner):
+        result = runner.invoke(cli, ["db", "migrate", "--dry-run", "--dir", "roster"])
+        assert result.exit_code == 0, result.output
+        assert "jarvis (schema=switchboard)" in result.output
+        for plugin_name in (
+            "chronicler",
+            "education",
+            "finance",
+            "general",
+            "health",
+            "home",
+            "lifestyle",
+            "relationship",
+            "switchboard",
+            "travel",
+        ):
+            assert f"{plugin_name} [plugin]" in result.output
+
+    def test_prepare_chronicler_memory_succeeds_for_plugin_roster(self, runner):
+        result = runner.invoke(
+            cli, ["db", "prepare-chronicler-memory", "--dry-run", "--dir", "roster"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "unified memory" in result.output
 
     def test_up_error_cases(self, runner, tmp_path, butler_config_dir):
         """up fails with no configs and with nonexistent --only target."""

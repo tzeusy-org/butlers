@@ -62,19 +62,8 @@ pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# Butlers whose butler.toml enables [modules.memory] (per roster grep).
-_MEMORY_ENABLED_BUTLERS = (
-    "general",
-    "health",
-    "lifestyle",
-    "home",
-    "switchboard",
-    "education",
-    "relationship",
-    "travel",
-    "finance",
-    "chronicler",  # bu-93y4rt: day-close memory write-back loop
-)
+# Butlers whose butler.toml enables [modules.memory] (Super-Butler jarvis owns unified memory).
+_MEMORY_ENABLED_BUTLERS = ("jarvis",)
 
 _EXPECTED_MEMORY_JOB_NAMES = {
     "memory_consolidation",

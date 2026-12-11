@@ -108,7 +108,9 @@ def expected_route_target(
             allowed = set(config.modules) | set(plugin.config.modules) | {"trigger"}
             if required_capability and required_capability not in allowed:
                 return None
-            return target
+            from dataclasses import replace
+
+            return replace(target, name=name)
     return None
 
 
@@ -918,10 +920,14 @@ async def seed_missing_roster_butlers(pool: asyncpg.Pool, butlers_dir: Path) -> 
     commits; sw_035's insert trigger creates its unknown control-plane row.
     """
     from butlers.config import load_config
+    from butlers.plugins.spec import discover_plugins
 
     inserted = 0
-    for config_dir in await asyncio.to_thread(_roster_config_dirs, Path(butlers_dir)):
-        config = load_config(config_dir)
+    butler_configs = [
+        load_config(config_dir)
+        for config_dir in await asyncio.to_thread(_roster_config_dirs, Path(butlers_dir))
+    ]
+    for config in butler_configs:
         modules = sorted(config.modules)
         capabilities = sorted(set(modules) | {"trigger"})
         status = await pool.execute(
@@ -944,6 +950,39 @@ async def seed_missing_roster_butlers(pool: asyncpg.Pool, butlers_dir: Path) -> 
             config.type.value,
         )
         inserted += int(status.endswith(" 1"))
+
+    # Also seed enabled domain plugins (roster/*/plugin.toml) pointing at their
+    # hosting Super-Butler's endpoint so role-bound boot registration and control
+    # plane lookups observe every active domain identity.
+    seeded_names = {config.name for config in butler_configs}
+    host_config = next((cfg for cfg in butler_configs if getattr(cfg, "plugins", ())), None)
+    if host_config is not None:
+        plugins = await asyncio.to_thread(discover_plugins, Path(butlers_dir))
+        for plugin in plugins:
+            if not plugin.enabled or plugin.name in seeded_names:
+                continue
+            modules = sorted(set(host_config.modules) | set(plugin.config.modules))
+            capabilities = sorted(set(modules) | {"trigger"})
+            status = await pool.execute(
+                """
+                INSERT INTO switchboard.butler_registry (
+                    name, endpoint_url, description, modules, capabilities,
+                    liveness_ttl_seconds, route_contract_min, route_contract_max,
+                    agent_type
+                ) VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, $9)
+                ON CONFLICT (name) DO NOTHING
+                """,
+                plugin.name,
+                runtime_mcp_url(host_config.port),
+                plugin.description,
+                modules,
+                capabilities,
+                host_config.runtime_seed.liveness_ttl_seconds,
+                host_config.runtime_seed.route_contract_min,
+                host_config.runtime_seed.route_contract_max,
+                "butler",
+            )
+            inserted += int(status.endswith(" 1"))
     return inserted
 
 

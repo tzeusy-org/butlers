@@ -1499,7 +1499,23 @@ def _get_butler_typed_specialist_butlers() -> frozenset[str]:
         )
         return frozenset(SPECIALIST_BUTLERS)
 
-    butler_typed_names = {c.name for c in all_configs if c.type == ButlerType.BUTLER}
+    butler_typed_names: set[str] = set()
+    needs_wildcard_plugins = False
+    for c in all_configs:
+        if c.type != ButlerType.BUTLER:
+            continue
+        butler_typed_names.add(c.name)
+        plugins = getattr(c, "plugins", ())
+        if isinstance(plugins, (tuple, list, set, frozenset)):
+            for p in plugins:
+                if p == "*":
+                    needs_wildcard_plugins = True
+                elif isinstance(p, str):
+                    butler_typed_names.add(p)
+    if needs_wildcard_plugins:
+        from butlers.plugins.spec import discover_plugins
+
+        butler_typed_names.update(p.name for p in discover_plugins() if p.enabled)
     # Intersect with SPECIALIST_BUTLERS to only include known specialist domain butlers
     # (excludes infrastructure butlers like switchboard, messenger, general).
     return frozenset(SPECIALIST_BUTLERS) & butler_typed_names

@@ -70,13 +70,20 @@ def _declared_routes() -> set[tuple[str, str]]:
 
 
 def test_sweep_probe_matches_roster_schedule_and_job_registry() -> None:
-    """The job_name probe finds exactly the daemons whose registry runs the sweep."""
+    """The job_name probe finds exactly the daemon or plugin whose registry runs the sweep."""
+    from butlers.plugins.spec import discover_plugins
+
     configs = list_butlers()
+    plugins = discover_plugins()
     registry = get_deterministic_schedule_job_registry()
     probed = {
         config.name
         for config in configs
         if _domain_events.schedules_reconciliation_sweep(config.schedules)
+    } | {
+        plugin.name
+        for plugin in plugins
+        if _domain_events.schedules_reconciliation_sweep(plugin.config.schedules)
     }
     registered = {
         name
@@ -84,7 +91,9 @@ def test_sweep_probe_matches_roster_schedule_and_job_registry() -> None:
         if _domain_events.RECONCILIATION_SWEEP_JOB_NAME in handlers
     }
     # A renamed constant, roster schedule, or registry key empties or splits these sets.
-    assert probed, "no roster daemon schedules the reconciliation sweep under the probed name"
+    assert probed, (
+        "no roster daemon or plugin schedules the reconciliation sweep under the probed name"
+    )
     assert probed == registered
     assert probed == {_domain_events._SWEEP_EMITTER_BUTLER}
 
@@ -96,31 +105,27 @@ async def test_startup_primes_publisher_and_sweep_routes_at_zero(reader) -> None
     database before migrations: no table exists, so the owner, catalogue and
     contract steps before 8d4 no-op.
     """
+    from butlers.plugins.spec import discover_plugins
+
     configs = {config.name: config for config in list_butlers()}
     routes = _declared_routes()
-    sweep_daemon = next(
-        config
-        for config in configs.values()
-        if _domain_events.schedules_reconciliation_sweep(config.schedules)
-    )
-    publisher = next(source for source, _ in sorted(routes) if source != sweep_daemon.name)
+    jarvis = configs["jarvis"]
 
-    for name in (publisher, sweep_daemon.name):
-        await lifecycle._startup_shared_bootstrap(
-            SimpleNamespace(config=configs[name]),
-            lifecycle.StartupState(pool=fake_pool(fetchval=False)),
-        )
+    await lifecycle._startup_shared_bootstrap(
+        SimpleNamespace(config=jarvis),
+        lifecycle.StartupState(pool=fake_pool(fetchval=False)),
+    )
 
     def expected(emitter: str, emitted_routes: set[tuple[str, str]]) -> set[tuple]:
         return {(emitter, s, d, r) for s, d in emitted_routes for r in _REASONS}
 
-    own = {route for route in routes if route[0] == publisher}
-    sweep_own = {route for route in routes if route[0] == sweep_daemon.name}
+    enabled_plugins = {p.name for p in discover_plugins() if p.enabled}
+    expected_series = expected(_domain_events._SWEEP_EMITTER_BUTLER, routes)
+    for publisher in enabled_plugins:
+        own = {route for route in routes if route[0] == publisher}
+        expected_series |= expected(publisher, own)
+
     observed = _series(reader)
-    assert own, f"{publisher} declares no routes to prime"
-    assert set(observed) == (
-        expected(publisher, own)
-        | expected(sweep_daemon.name, sweep_own)
-        | expected(_domain_events._SWEEP_EMITTER_BUTLER, routes)
-    )
+    assert expected_series
+    assert set(observed) == expected_series
     assert set(observed.values()) == {0}

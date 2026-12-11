@@ -178,8 +178,8 @@ async def test_the_switchboard_client_is_bound_for_the_send_and_released(wired):
 
 
 def test_the_prompt_reads_the_latest_marker_and_no_schedule_remains_on_the_butler():
-    config = tomllib.loads((ROOT / "roster/general/butler.toml").read_text())
-    schedules = {s["name"]: s for s in config["butler"]["schedule"]}
+    config = tomllib.loads((ROOT / "roster/general/plugin.toml").read_text())
+    schedules = {s["name"]: s for s in config["plugin"]["schedule"]}
     assert "day_sheet_push" not in schedules  # it runs in the API process
     prompt = schedules["eod-tomorrow-prep"]["prompt"]
     assert "day_sheet/pushed/latest" in prompt

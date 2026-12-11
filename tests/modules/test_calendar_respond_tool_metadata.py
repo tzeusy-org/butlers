@@ -21,7 +21,7 @@ pytestmark = pytest.mark.unit
 _ROSTER = Path(__file__).resolve().parents[2] / "roster"
 
 
-@pytest.mark.parametrize("butler_name", ["messenger", "relationship"])
+@pytest.mark.parametrize("butler_name", ["jarvis"])
 def test_roster_response_config_metadata_passes_catalog_validation(butler_name: str) -> None:
     calendar_config = load_config(_ROSTER / butler_name).modules["calendar"]
     assert calendar_config.get("response_enabled") is True
@@ -33,6 +33,4 @@ def test_roster_response_config_metadata_passes_catalog_validation(butler_name: 
     validate_tool_metadata("calendar_respond", "calendar", metadata)
     assert metadata.arg_sensitivities["_write"] is True
     assert metadata.group_name == "response"
-    assert calendar_config["groups"] == (
-        ["response"] if butler_name == "messenger" else ["core", "response"]
-    )
+    assert calendar_config["groups"] == ["core", "butler_events", "response"]
