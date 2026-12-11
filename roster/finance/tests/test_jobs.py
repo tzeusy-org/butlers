@@ -2910,7 +2910,7 @@ async def test_registered_routed_fields_scan_and_durable_broker_pipeline(
     from fastmcp.client.transports import StreamableHttpTransport
     from starlette.applications import Starlette
 
-    from butlers.config import load_config
+    from butlers.config import ButlerConfig, ButlerType
     from butlers.core import fact_authority
     from butlers.core import finance_warning_control as control
     from butlers.core import tool_call_capture as capture
@@ -3014,7 +3014,13 @@ async def test_registered_routed_fields_scan_and_durable_broker_pipeline(
             "VALUES('Synthetic pipeline owner','person',ARRAY['owner']) RETURNING id"
         )
         finance = ButlerDaemon(root / "roster/finance", db=SimpleNamespace(pool=finance_pool))
-        finance.config = load_config(finance.config_dir)
+        finance.config = ButlerConfig(
+            name="finance",
+            port=41105,
+            db_name="butlers",
+            db_schema="finance",
+            modules={"finance": {}},
+        )
         finance.mcp = FastMCP("registered-finance-pipeline")
         finance._modules = [default_registry()._modules["finance"]()]
         finance._module_configs = finance._validate_module_configs()
@@ -3040,7 +3046,14 @@ async def test_registered_routed_fields_scan_and_durable_broker_pipeline(
         source = ButlerDaemon(
             root / "roster/switchboard", db=SimpleNamespace(pool=switchboard_pool)
         )
-        source.config = load_config(source.config_dir)
+        source.config = ButlerConfig(
+            name="switchboard",
+            port=41100,
+            type=ButlerType.STAFFER,
+            db_name="butlers",
+            db_schema="switchboard",
+            modules={"switchboard": {}},
+        )
         source._tool_catalog = catalogs["switchboard"]
         source._catalog_publication = publishers["switchboard"]
         expected = expected_route_target("finance")

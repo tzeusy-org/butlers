@@ -1,0 +1,68 @@
+# DomainPlugin manifest for Health (loaded in-process by Jarvis).
+[plugin]
+name = "health"
+display_name = "Health"
+description = "Health tracking assistant for measurements, medications, diet, food preferences, nutrition, meals, and symptoms"
+schema = "health"
+enabled = true
+keywords = ["allergy", "appointment", "blood pressure", "doctor", "dose", "exercise", "gym", "meal", "medication", "sleep", "symptom", "weight", "workout"]
+
+[modules.health]
+
+[modules.google_health]
+
+[[plugin.schedule]]
+name = "weekly-health-summary"
+cron = "0 9 * * 0"
+prompt = """
+Generate a comprehensive weekly health summary including:
+- Weight trend over the past week (if weight measurements exist)
+- Medication adherence rates for each active medication over the past week
+- Symptom frequency and patterns over the past week
+- Any notable changes or patterns identified from the data
+Use the health_summary and trend_report tools to compile this data.
+Deliver the summary via notify(channel="telegram", intent="send", message=<summary>).
+"""
+
+[[plugin.schedule]]
+name = "daily_briefing_contribution"
+cron = "55 6 * * *"
+dispatch_mode = "job"
+job_name = "daily_briefing_contribution"
+
+[[plugin.schedule]]
+name = "calendar_overlay_contribution"
+cron = "50 6 * * *"
+dispatch_mode = "job"
+job_name = "calendar_overlay_contribution"
+
+[[plugin.schedule]]
+name = "insight_scan"
+cron = "0 7 * * 1"
+timezone = "Etc/UTC"
+dispatch_mode = "job"
+job_name = "insight_scan"
+
+[[plugin.schedule]]
+name = "baseline_watch"
+cron = "30 6 * * *"
+dispatch_mode = "job"
+job_name = "baseline_watch"
+
+[[plugin.schedule]]
+name = "health_visit_brief"
+cron = "0 8 * * *"
+dispatch_mode = "job"
+job_name = "health_visit_brief"
+
+[[plugin.schedule]]
+name = "atmosphere-advisory"
+cron = "15 7 * * *"
+dispatch_mode = "job"
+job_name = "atmosphere_advisory"
+
+[[plugin.schedule]]
+name = "context_producer_sleep_window"
+cron = "*/15 * * * *"
+dispatch_mode = "job"
+job_name = "context_producer_sleep_window"

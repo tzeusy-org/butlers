@@ -20,11 +20,11 @@ def test_finance_insight_scan_schedule_has_registered_handler() -> None:
         _resolve_deterministic_schedule_job_name,
     )
 
-    toml_path = Path(__file__).resolve().parents[2] / "roster" / "finance" / "butler.toml"
+    toml_path = Path(__file__).resolve().parents[2] / "roster" / "finance" / "plugin.toml"
     with toml_path.open("rb") as fh:
         config = tomllib.load(fh)
 
-    schedules = config.get("butler", {}).get("schedule", [])
+    schedules = config.get("plugin", {}).get("schedule", [])
     insight_scan = next(entry for entry in schedules if entry["name"] == "insight-scan")
     job_name = insight_scan["job_name"]
 
@@ -88,11 +88,11 @@ def test_finance_bu_rvz2o_schedules_have_registered_handlers(
         _resolve_deterministic_schedule_job_name,
     )
 
-    toml_path = Path(__file__).resolve().parents[2] / "roster" / "finance" / "butler.toml"
+    toml_path = Path(__file__).resolve().parents[2] / "roster" / "finance" / "plugin.toml"
     with toml_path.open("rb") as fh:
         config = tomllib.load(fh)
 
-    schedules = config.get("butler", {}).get("schedule", [])
+    schedules = config.get("plugin", {}).get("schedule", [])
     entry = next(e for e in schedules if e["name"] == schedule_name)
     job_name = entry["job_name"]
 
@@ -115,11 +115,11 @@ def test_finance_simplefin_schedule_has_registered_handler() -> None:
         _resolve_deterministic_schedule_job_name,
     )
 
-    toml_path = Path(__file__).resolve().parents[2] / "roster" / "finance" / "butler.toml"
+    toml_path = Path(__file__).resolve().parents[2] / "roster" / "finance" / "plugin.toml"
     with toml_path.open("rb") as fh:
         config = tomllib.load(fh)
 
-    schedules = config.get("butler", {}).get("schedule", [])
+    schedules = config.get("plugin", {}).get("schedule", [])
     simplefin = next(entry for entry in schedules if entry["name"] == "simplefin-sync")
     job_name = simplefin["job_name"]
 

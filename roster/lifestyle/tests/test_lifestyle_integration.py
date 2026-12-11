@@ -64,76 +64,69 @@ def _resolve_includes(path: Path) -> str:
 
 @pytest.mark.unit
 class TestLifestyleButlerStartup:
-    """AC1: lifestyle butler.toml is discoverable and correctly configured."""
+    """AC1: lifestyle plugin.toml and Super-Butler jarvis are discoverable and configured."""
 
     def test_lifestyle_butler_toml_loads_without_error(self) -> None:
-        """load_config() succeeds for roster/lifestyle/butler.toml."""
-        from butlers.config import load_config
+        """load_plugin_config() succeeds for roster/lifestyle/plugin.toml."""
+        from butlers.plugins import load_plugin_config
 
         assert _LIFESTYLE_ROSTER_DIR.is_dir(), (
             f"roster/lifestyle/ directory not found at {_LIFESTYLE_ROSTER_DIR}"
         )
 
-        cfg = load_config(_LIFESTYLE_ROSTER_DIR)
+        cfg = load_plugin_config(_LIFESTYLE_ROSTER_DIR)
         assert cfg.name == "lifestyle"
 
     def test_lifestyle_butler_has_expected_port(self) -> None:
-        """Lifestyle butler is configured on port 41109."""
+        """Unified Super-Butler jarvis hosts lifestyle on port 41100."""
         from butlers.config import load_config
 
-        cfg = load_config(_LIFESTYLE_ROSTER_DIR)
-        assert cfg.port == 41109
+        cfg = load_config(_REPO_ROOT / "roster" / "jarvis")
+        assert cfg.port == 41100
 
     def test_lifestyle_butler_has_memory_module(self) -> None:
-        """butler.toml declares the memory module."""
+        """Super-Butler jarvis declares the shared memory module."""
         from butlers.config import load_config
 
-        cfg = load_config(_LIFESTYLE_ROSTER_DIR)
-        assert "memory" in cfg.modules, (
-            "memory module is missing from [modules] section in roster/lifestyle/butler.toml"
-        )
+        cfg = load_config(_REPO_ROOT / "roster" / "jarvis")
+        assert "memory" in cfg.modules
 
     def test_lifestyle_butler_has_calendar_module(self) -> None:
-        """butler.toml declares the calendar module."""
+        """Super-Butler jarvis declares the shared calendar module."""
         from butlers.config import load_config
 
-        cfg = load_config(_LIFESTYLE_ROSTER_DIR)
-        assert "calendar" in cfg.modules, (
-            "calendar module is missing from [modules] section in roster/lifestyle/butler.toml"
-        )
+        cfg = load_config(_REPO_ROOT / "roster" / "jarvis")
+        assert "calendar" in cfg.modules
 
     def test_lifestyle_butler_has_contacts_module(self) -> None:
-        """butler.toml declares the contacts module."""
+        """Super-Butler jarvis declares the shared contacts module."""
         from butlers.config import load_config
 
-        cfg = load_config(_LIFESTYLE_ROSTER_DIR)
-        assert "contacts" in cfg.modules, (
-            "contacts module is missing from [modules] section in roster/lifestyle/butler.toml"
-        )
+        cfg = load_config(_REPO_ROOT / "roster" / "jarvis")
+        assert "contacts" in cfg.modules
 
     def test_lifestyle_butler_has_expected_db_schema(self) -> None:
-        """Lifestyle butler uses 'lifestyle' as its database schema."""
-        from butlers.config import load_config
+        """Lifestyle plugin uses 'lifestyle' as its database schema."""
+        from butlers.plugins import load_plugin_config
 
-        cfg = load_config(_LIFESTYLE_ROSTER_DIR)
-        assert cfg.db_schema == "lifestyle"
+        cfg = load_plugin_config(_LIFESTYLE_ROSTER_DIR)
+        assert cfg.schema == "lifestyle"
 
     def test_lifestyle_butler_has_max_concurrent_sessions(self) -> None:
-        """Lifestyle butler is configured for at least 3 concurrent sessions."""
+        """Super-Butler jarvis is configured for at least 3 concurrent sessions."""
         from butlers.config import load_config
 
-        cfg = load_config(_LIFESTYLE_ROSTER_DIR)
+        cfg = load_config(_REPO_ROOT / "roster" / "jarvis")
         assert cfg.runtime_seed is not None
         assert cfg.runtime_seed.max_concurrent_sessions >= 3
 
     def test_lifestyle_butler_in_list_butlers(self) -> None:
-        """list_butlers() discovers the lifestyle butler from the real roster."""
-        from butlers.config import list_butlers
+        """discover_plugins() discovers the lifestyle plugin from the real roster."""
+        from butlers.plugins import discover_plugins
 
-        all_configs = list_butlers(_REPO_ROOT / "roster")
-        butler_names = [cfg.name for cfg in all_configs]
-        assert "lifestyle" in butler_names, (
-            f"Lifestyle butler not found in list_butlers(). Discovered: {butler_names}"
+        plugin_names = [p.name for p in discover_plugins(_REPO_ROOT / "roster")]
+        assert "lifestyle" in plugin_names, (
+            f"Lifestyle plugin not found in discover_plugins(). Discovered: {plugin_names}"
         )
 
 
@@ -709,9 +702,9 @@ class TestLifestyleMemoryMaintenanceSchedule:
     """
 
     def _get_lifestyle_config(self):
-        from butlers.config import load_config
+        from butlers.plugins import load_plugin_config
 
-        return load_config(_LIFESTYLE_ROSTER_DIR)
+        return load_plugin_config(_LIFESTYLE_ROSTER_DIR)
 
     def _default_schedule(self, name: str) -> dict:
         from butlers.modules.memory import _DEFAULT_MAINTENANCE_SCHEDULES
@@ -721,9 +714,11 @@ class TestLifestyleMemoryMaintenanceSchedule:
         return schedule
 
     def test_lifestyle_enables_memory_module(self) -> None:
-        """lifestyle enables [modules.memory], so it gets the module defaults."""
-        cfg = self._get_lifestyle_config()
-        assert "memory" in cfg.modules, "lifestyle no longer enables [modules.memory]"
+        """Super-Butler jarvis enables [modules.memory] for lifestyle and all plugins."""
+        from butlers.config import load_config
+
+        cfg = load_config(_REPO_ROOT / "roster" / "jarvis")
+        assert "memory" in cfg.modules, "jarvis no longer enables [modules.memory]"
 
     def test_memory_consolidation_job_registered(self) -> None:
         """memory_consolidation is a module-default schedule dispatchable for lifestyle."""

@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytest
 
+from butlers.db_authority.roles import butler_schemas
 from butlers.testing.source_guard import outermost_matches
 
 pytestmark = pytest.mark.contract
@@ -262,7 +263,7 @@ def test_chronicler_relations_list_matches_migrations() -> None:
 # Repository-wide ratchet. The three D17 owners above remain its stricter
 # Chronicler case: public/unknown bare relations are forbidden there as well.
 _ROOT = Path(__file__).resolve().parents[2]
-_BUTLER_SCHEMAS = frozenset(p.parent.name for p in (_ROOT / "roster").glob("*/butler.toml"))
+_BUTLER_SCHEMAS = frozenset(butler_schemas())
 _SQL_HEADS = (
     r"SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|WITH|GRANT|REVOKE|TRUNCATE|"
     r"DO|COMMENT|SET|EXPLAIN|COPY|MERGE|PREPARE|DECLARE|CALL|EXECUTE|REFRESH|VALUES|TABLE|BEGIN|START"

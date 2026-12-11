@@ -1,0 +1,14 @@
+[plugin]
+name = "messenger"
+description = "Outbound delivery execution domain for Telegram, Email, WhatsApp, and calendar meeting-prep"
+schema = "messenger"
+enabled = true
+
+# Deterministic, zero-LLM calendar meeting-prep message-context contribution.
+# Precomputes recent email threads per attendee into messenger.state under
+# calendar/prep/<event_id>; the prep-rail read endpoint merges it by entity_id.
+[[plugin.schedule]]
+name = "calendar_prep_contribution"
+cron = "54 6 * * *"
+dispatch_mode = "job"
+job_name = "calendar_prep_contribution"

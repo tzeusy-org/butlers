@@ -1102,38 +1102,46 @@ async def test_switchboard_client_lifecycle(butler_dir: Path, monkeypatch) -> No
         await daemon2._connect_switchboard()
     assert daemon2.switchboard_client is None
 
-    # Actual roster configs feed notify, fact admission/recovery and the
-    # spawner's source endpoint. Exercise heartbeat reconnect with those same
-    # loaded configs, rather than only testing the URL helper in isolation.
+    # Super-Butler jarvis hosts switchboard/ingress in-process, so switchboard_url stays None.
+    # A standalone non-plugin butler still honors SWITCHBOARD_MCP_URL for heartbeat reconnect.
     from butlers.config import load_config
 
     monkeypatch.setenv("SWITCHBOARD_MCP_URL", "http://butlers-control:41100/sse")
-    domain_configs = await asyncio.to_thread(_domain_config_directories)
-    assert domain_configs
-    for directory in domain_configs:
-        domain = ButlerDaemon(directory)
-        domain.config = await asyncio.to_thread(load_config, directory)
-        expected = "http://butlers-control:41100/mcp"
-        assert domain.config.switchboard_url == expected
-        connected = asyncio.Event()
-        reconnected_client = AsyncMock()
-        reconnected_client.__aenter__.side_effect = lambda connected=connected: connected.set()
-        with (
-            patch(
-                "butlers.switchboard_wiring.MCPClient", return_value=reconnected_client
-            ) as constructor,
-            patch("butlers.switchboard_wiring._SWITCHBOARD_HEARTBEAT_INTERVAL_S", 0),
-        ):
-            heartbeat = asyncio.create_task(domain._switchboard_heartbeat_loop())
-            try:
-                await asyncio.wait_for(connected.wait(), timeout=_HANG_GUARD_S)
-            finally:
-                heartbeat.cancel()
-                await heartbeat
-            constructor.assert_called_once_with(expected, name=f"butler-{domain.config.name}")
-            assert domain.switchboard_client is reconnected_client
-            await domain._disconnect_switchboard()
-            assert domain.switchboard_client is None
+    jarvis_dir = Path(__file__).parent.parent.parent / "roster" / "jarvis"
+    jarvis_cfg = await asyncio.to_thread(load_config, jarvis_dir)
+    assert jarvis_cfg.switchboard_url is None
+
+    standalone_dir = butler_dir.parent / "standalone-domain"
+    standalone_dir.mkdir(exist_ok=True)
+    (standalone_dir / "butler.toml").write_text(
+        '[butler]\nname = "standalone"\nport = 41199\n'
+        '[butler.switchboard]\nurl = "http://localhost:41100/mcp"\n'
+        '[butler.db]\nname = "butlers"\nschema = "standalone"\n',
+        encoding="utf-8",
+    )
+    domain = ButlerDaemon(standalone_dir)
+    domain.config = await asyncio.to_thread(load_config, standalone_dir)
+    expected = "http://butlers-control:41100/mcp"
+    assert domain.config.switchboard_url == expected
+    connected = asyncio.Event()
+    reconnected_client = AsyncMock()
+    reconnected_client.__aenter__.side_effect = lambda connected=connected: connected.set()
+    with (
+        patch(
+            "butlers.switchboard_wiring.MCPClient", return_value=reconnected_client
+        ) as constructor,
+        patch("butlers.switchboard_wiring._SWITCHBOARD_HEARTBEAT_INTERVAL_S", 0),
+    ):
+        heartbeat = asyncio.create_task(domain._switchboard_heartbeat_loop())
+        try:
+            await asyncio.wait_for(connected.wait(), timeout=_HANG_GUARD_S)
+        finally:
+            heartbeat.cancel()
+            await heartbeat
+        constructor.assert_called_once_with(expected, name=f"butler-{domain.config.name}")
+        assert domain.switchboard_client is reconnected_client
+        await domain._disconnect_switchboard()
+        assert domain.switchboard_client is None
 
 
 async def test_switchboard_heartbeat_uses_ping_for_liveness_probe(butler_dir: Path) -> None:

@@ -31,7 +31,7 @@ from pathlib import Path
 
 import pytest
 
-from butlers.config import load_config
+from butlers.plugins import load_plugin_config
 
 pytestmark = pytest.mark.unit
 
@@ -54,10 +54,10 @@ _MIGRATION_SRC = (
 def test_no_polling_drain_schedule():
     """The 5-minute polling schedule must stay gone — it spawned a session every
     tick even when nothing was pending (the token burn we removed)."""
-    cfg = load_config(_EDUCATION_CONFIG_DIR)
+    cfg = load_plugin_config(_EDUCATION_CONFIG_DIR)
     matches = [s for s in cfg.schedules if s.name == _DRAIN_SCHEDULE_NAME]
     assert not matches, (
-        f"{_DRAIN_SCHEDULE_NAME!r} schedule is back in roster/education/butler.toml — "
+        f"{_DRAIN_SCHEDULE_NAME!r} schedule is back in roster/education/plugin.toml — "
         "curriculum requests are now event-driven (triggered on submit); a polling "
         "drain re-introduces the per-tick token burn."
     )

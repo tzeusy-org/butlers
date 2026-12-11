@@ -1120,12 +1120,12 @@ def test_day_close_prompt_prohibits_attendance_assertions() -> None:
     import tomllib
     from pathlib import Path
 
-    toml_path = Path(__file__).parents[2] / "roster" / "chronicler" / "butler.toml"
+    toml_path = Path(__file__).parents[2] / "roster" / "chronicler" / "plugin.toml"
     with toml_path.open("rb") as fh:
         cfg = tomllib.load(fh)
 
     day_close = next(
-        (s for s in cfg["butler"]["schedule"] if s["name"] == "chronicler_day_close"),
+        (s for s in cfg["plugin"]["schedule"] if s["name"] == "chronicler_day_close"),
         None,
     )
     assert day_close is not None, "chronicler_day_close schedule entry not found"

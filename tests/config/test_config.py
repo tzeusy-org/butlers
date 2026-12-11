@@ -277,9 +277,8 @@ def test_runtime_seed_config(tmp_path: Path):
         load_config(_write_toml(tmp_path, timeout_toml))
 
     repo_root = Path(__file__).resolve().parents[2]
-    for butler in ("switchboard", "general", "relationship", "health", "messenger"):
-        cfg_b = load_config(repo_root / "roster" / butler)
-        assert cfg_b.runtime_seed.max_concurrent_sessions >= 3
+    cfg_jarvis = load_config(repo_root / "roster" / "jarvis")
+    assert cfg_jarvis.runtime_seed.max_concurrent_sessions >= 3
 
 
 @pytest.mark.parametrize(
@@ -362,43 +361,21 @@ def test_roster_runtime_identity_is_internally_consistent():
         assert all(isinstance(s, ScheduleSpec) for s in cfg.schedules)
 
 
-def test_finance_and_relationship_seed_delegation_group():
-    """bu-27dxl.5.3: Finance and Relationship seed 'delegation' additively.
-
-    The delegation core group is activated for these two butlers by seeding
-    it alongside their existing runtime_seed.core_groups, not by replacing
-    the list.
-    """
+def test_jarvis_super_butler_enables_all_core_groups():
+    """Unified Super-Butler jarvis exposes all core groups (core_groups=None)."""
     repo_root = Path(__file__).resolve().parents[2]
-    for butler in ("finance", "relationship"):
-        cfg = load_config(repo_root / "roster" / butler)
-        core_groups = cfg.runtime_seed.core_groups
-        assert core_groups is not None
-        assert "delegation" in core_groups
-        assert "fleet_cases" in core_groups
-        assert "cost_claims" in core_groups
-        for existing_group in ("infra", "state", "scheduling", "notifications"):
-            assert existing_group in core_groups, (
-                f"{butler}: expected pre-existing group {existing_group!r} preserved, "
-                f"found {core_groups!r}"
-            )
+    cfg = load_config(repo_root / "roster" / "jarvis")
+    # core_groups=None enables every core tool group (infra, state, scheduling,
+    # notifications, delegation, fleet_cases, cost_claims, etc.).
+    assert cfg.runtime_seed.core_groups is None
+    assert cfg.plugins == ["*"]
 
 
-def test_cross_butler_and_switchboard_fleet_case_registration_is_declared():
-    """Roster authority admits delegation and the Switchboard fleet-case writer."""
+def test_jarvis_buffer_matches_concurrency():
+    """Jarvis buffer worker count matches max_concurrent_sessions."""
     repo_root = Path(__file__).resolve().parents[2]
-    finance = load_config(repo_root / "roster" / "finance")
-    relationship = load_config(repo_root / "roster" / "relationship")
-    switchboard = load_config(repo_root / "roster" / "switchboard")
-
-    for config in (finance, relationship):
-        assert config.runtime_seed.core_groups is not None
-        assert "delegation" in config.runtime_seed.core_groups
-        assert "fleet_cases" in config.runtime_seed.core_groups
-        assert "cost_claims" in config.runtime_seed.core_groups
-
-    assert switchboard.runtime_seed.core_groups is not None
-    assert "fleet_cases" in switchboard.runtime_seed.core_groups
+    cfg = load_config(repo_root / "roster" / "jarvis")
+    assert cfg.buffer.worker_count == cfg.runtime_seed.max_concurrent_sessions
 
 
 def test_missing_runtime_seed_section_defaults(tmp_path: Path):
@@ -433,8 +410,8 @@ def test_buffer_and_logging_config(tmp_path: Path):
         load_config(_write_toml(tmp_path, log_toml))
 
     repo_root = Path(__file__).resolve().parents[2]
-    cfg_sw = load_config(repo_root / "roster" / "switchboard")
-    assert cfg_sw.buffer.worker_count == cfg_sw.runtime_seed.max_concurrent_sessions
+    cfg_jarvis = load_config(repo_root / "roster" / "jarvis")
+    assert cfg_jarvis.buffer.worker_count == cfg_jarvis.runtime_seed.max_concurrent_sessions
 
 
 # ---------------------------------------------------------------------------

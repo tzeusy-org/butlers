@@ -1420,7 +1420,7 @@ class MemoryModule(Module):
         # owning daemon even if a future memory tool-group prune removes the
         # broader admin surface; the approval executor validates this exact
         # native signature at startup and invokes it only after the gate.
-        if butler_name == "relationship":
+        if butler_name in {"relationship", "jarvis"}:
 
             @mcp.tool()
             async def memory_reclassify(

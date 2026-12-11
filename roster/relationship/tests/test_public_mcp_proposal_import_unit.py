@@ -84,9 +84,9 @@ def test_the_importer_imports_no_model_route() -> None:
 def test_the_job_is_scheduled_as_a_five_minute_job() -> None:
     import tomllib
 
-    config = tomllib.loads((_SOURCE.parents[1] / "butler.toml").read_text(encoding="utf-8"))
+    config = tomllib.loads((_SOURCE.parents[1] / "plugin.toml").read_text(encoding="utf-8"))
     (schedule,) = [
-        s for s in config["butler"]["schedule"] if s.get("job_name") == "public_mcp_proposal_import"
+        s for s in config["plugin"]["schedule"] if s.get("job_name") == "public_mcp_proposal_import"
     ]
     assert schedule["cron"] == "*/5 * * * *"
     assert schedule["dispatch_mode"] == "job"

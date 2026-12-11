@@ -46,22 +46,46 @@ _D4_FIELDS = (
 )
 
 
-async def _roster_catalog(name: str, *, expiry_hours: int | None = None):
-    daemon = ButlerDaemon(
-        _ROOT / "roster" / name,
-        db=SimpleNamespace(
-            pool=AsyncMock(),
-            schema=name,
-            db_name="butlers",
-            host="localhost",
-            port=5432,
-            user="catalog-fixture",
-            password=None,
-            ssl=None,
-            min_pool_size=1,
-            max_pool_size=1,
-        ),
+def _load_butler_or_synthetic_config(name: str):
+    from butlers.config import ButlerConfig, ButlerType
+
+    butler_dir = _ROOT / "roster" / name
+    if (butler_dir / "butler.toml").exists():
+        return load_config(butler_dir)
+    btype = (
+        ButlerType.STAFFER
+        if name in {"switchboard", "messenger", "concierge"}
+        else ButlerType.BUTLER
     )
+    return ButlerConfig(
+        name=name,
+        port=41100,
+        type=btype,
+        db_name="butlers",
+        db_schema=name,
+    )
+
+
+async def _roster_catalog(name: str, *, expiry_hours: int | None = None):
+    from butlers.plugins import (
+        PluginDatabaseManager,
+        PluginRegistry,
+        register_plugin_discovery_tools,
+    )
+
+    db = SimpleNamespace(
+        pool=AsyncMock(),
+        schema=name,
+        db_name="butlers",
+        host="localhost",
+        port=5432,
+        user="catalog-fixture",
+        password=None,
+        ssl=None,
+        min_pool_size=1,
+        max_pool_size=1,
+    )
+    daemon = ButlerDaemon(_ROOT / "roster" / name, db=db)
     daemon.config = load_config(_ROOT / "roster" / name)
     if expiry_hours is not None:
         daemon.config.modules["approvals"]["default_expiry_hours"] = expiry_hours
@@ -70,10 +94,36 @@ async def _roster_catalog(name: str, *, expiry_hours: int | None = None):
     registry = default_registry()
     daemon._modules = [registry._modules[module]() for module in daemon.config.modules]
     daemon._module_configs = daemon._validate_module_configs()
+    plugin_reg = None
+    plugin_db_mgr = None
+    if daemon.config.plugins:
+        plugin_reg = PluginRegistry(roster_dir=_ROOT / "roster", module_registry=registry)
+        plugin_reg.load_plugins(
+            daemon.config.plugins,
+            already_loaded_modules=set(daemon.config.modules.keys()),
+        )
+        plugin_db_mgr = PluginDatabaseManager(db)
+        plugin_db_mgr.db_for = lambda schema: SimpleNamespace(  # type: ignore[method-assign]
+            pool=AsyncMock(), schema=schema or name, db_name="butlers"
+        )
+        daemon._plugin_registry = plugin_reg
+        daemon._plugin_db_manager = plugin_db_mgr
     before_tasks = asyncio.all_tasks()
     try:
         daemon._register_core_tools()
         await daemon._register_module_tools()
+        if plugin_reg is not None and plugin_db_mgr is not None:
+            by_plugin = await plugin_reg.register_all_tools(
+                daemon.mcp, plugin_db_mgr, daemon.config.name
+            )
+            for tools in by_plugin.values():
+                for tool_info in tools:
+                    daemon._tool_module_map[tool_info.name] = tool_info.module
+                    daemon._registered_tool_names.add(tool_info.name)
+            register_plugin_discovery_tools(daemon.mcp, plugin_reg)
+            for discovery_tool in ("plugin_list", "plugin_describe", "plugin_tools_search"):
+                daemon._tool_module_map[discovery_tool] = "core"
+                daemon._registered_tool_names.add(discovery_tool)
         await daemon._apply_approval_gates()
         catalog = await daemon._finalize_tool_catalog()
         assert not daemon._tool_registration_failures
@@ -88,9 +138,9 @@ async def _roster_catalog(name: str, *, expiry_hours: int | None = None):
 
 
 async def test_enabled_calendar_has_complete_post_approval_authorization(monkeypatch) -> None:
-    """Both actual response owners retain their real gated conditional surface."""
+    """Unified Super-Butler jarvis retains the real gated calendar response surface."""
     monkeypatch.setattr("butlers.db.Database.connect", AsyncMock())
-    for name in ("messenger", "relationship"):
+    for name in ("jarvis",):
         catalog = await _roster_catalog(name)
         response = catalog["calendar_respond"]
         assert {"calendar_respond", "calendar_response_fence_status"} <= set(catalog)
@@ -135,7 +185,7 @@ async def test_enabled_calendar_has_complete_post_approval_authorization(monkeyp
 
 async def _complete_core_catalog(name):
     daemon = ButlerDaemon(_ROOT / "roster" / name, db=SimpleNamespace(pool=AsyncMock()))
-    daemon.config = load_config(_ROOT / "roster" / name)
+    daemon.config = _load_butler_or_synthetic_config(name)
     daemon.config.runtime_seed = daemon.config.runtime_seed.model_copy(update={"core_groups": None})
     daemon.config.modules = {}
     daemon.mcp = FastMCP(f"authorization-core-{name}")
@@ -171,7 +221,7 @@ async def _provider_catalogs_inner(_CONFIG_OVERRIDES):
             _ROOT / "roster" / "general",
             db=SimpleNamespace(pool=AsyncMock(), schema=owner, db_name="inventory"),
         )
-        daemon.config = load_config(_ROOT / "roster" / "general")
+        daemon.config = _load_butler_or_synthetic_config("general")
         daemon.config.name = owner
         daemon.config.modules = {}
         daemon.mcp = FastMCP(f"authorization-provider-{name}")
@@ -305,23 +355,56 @@ async def test_all_rosters_have_complete_post_approval_authorization_catalogs(
     # Keep real owner/private-memory establishment, with no driver network I/O.
     new_runtime_database, close_runtime_databases = _catalog_runtime_databases(monkeypatch)
     catalogs = {}
+    from butlers.plugins import (
+        PluginDatabaseManager,
+        PluginRegistry,
+        register_plugin_discovery_tools,
+    )
+
     for directory in sorted(roster.iterdir()):
         if not (directory / "butler.toml").exists():
             continue
+        runtime_db = new_runtime_database(directory.name)
         daemon = ButlerDaemon(
             directory,
-            db=new_runtime_database(directory.name),
+            db=runtime_db,
         )
         daemon.config = load_config(directory)
         daemon.mcp = FastMCP(f"authorization-{directory.name}")
         daemon.spawner = MagicMock()
         daemon._modules = [registry._modules[name]() for name in daemon.config.modules]
         daemon._module_configs = daemon._validate_module_configs()
+        plugin_reg = None
+        plugin_db_mgr = None
+        if daemon.config.plugins:
+            plugin_reg = PluginRegistry(roster_dir=roster, module_registry=registry)
+            plugin_reg.load_plugins(
+                daemon.config.plugins,
+                already_loaded_modules=set(daemon.config.modules.keys()),
+            )
+            plugin_db_mgr = PluginDatabaseManager(runtime_db)
+            plugin_db_mgr.db_for = (  # type: ignore[method-assign]
+                lambda schema, _dir_name=directory.name: new_runtime_database(schema or _dir_name)
+            )
+            daemon._plugin_registry = plugin_reg
+            daemon._plugin_db_manager = plugin_db_mgr
         before_tasks = asyncio.all_tasks()
         try:
             await daemon.db.connect()
             daemon._register_core_tools()
             await daemon._register_module_tools()
+            if plugin_reg is not None and plugin_db_mgr is not None:
+                by_plugin = await plugin_reg.register_all_tools(
+                    daemon.mcp, plugin_db_mgr, daemon.config.name
+                )
+                for tools in by_plugin.values():
+                    for tool_info in tools:
+                        daemon._tool_module_map[tool_info.name] = tool_info.module
+                        daemon._registered_tool_names.add(tool_info.name)
+                register_plugin_discovery_tools(daemon.mcp, plugin_reg)
+                for discovery_tool in ("plugin_list", "plugin_describe", "plugin_tools_search"):
+                    daemon._tool_module_map[discovery_tool] = "core"
+                    daemon._registered_tool_names.add(discovery_tool)
             await daemon._apply_approval_gates()
             catalog = await daemon._finalize_tool_catalog()
             validate_authorization_catalog(catalog, store_writers=STORE_WRITERS)
@@ -341,7 +424,7 @@ async def test_all_rosters_have_complete_post_approval_authorization_catalogs(
                 await asyncio.gather(*registration_tasks, return_exceptions=True)
             await close_runtime_databases()
     assert set(catalogs) == {p.name for p in roster.glob("*/butler.toml") for p in [p.parent]}
-    for owner in ("messenger", "relationship"):
+    for owner in ("jarvis",):
         response = catalogs[owner]["calendar_respond"]
         assert response.effect_class == "communicate"
         assert response.idempotency == "key_required"
@@ -619,7 +702,7 @@ from unittest.mock import AsyncMock, patch
 from tests.contracts.test_tool_authorization_catalog import _roster_catalog
 async def main():
     with patch('butlers.db.Database.connect', AsyncMock()):
-        catalog = await _roster_catalog('messenger', expiry_hours=int(sys.argv[1]))
+        catalog = await _roster_catalog('jarvis', expiry_hours=int(sys.argv[1]))
     print(json.dumps({'generation': catalog.generation_digest,
         'definitions': {d.canonical_name: [d.input_schema_digest, d.description_digest]
                         for d in catalog.descriptors},
@@ -673,7 +756,7 @@ async def test_module_declarations_cannot_override_actual_owner_or_policy(monkey
 
     monkeypatch.setattr(CalendarModule, "tool_metadata", incorrect_owner)
     with pytest.raises(ToolCatalogError, match="calendar_respond.*owner_domain"):
-        await _roster_catalog("messenger")
+        await _roster_catalog("jarvis")
 
     def incorrect_policy(module):
         metadata = original(module)
@@ -685,7 +768,7 @@ async def test_module_declarations_cannot_override_actual_owner_or_policy(monkey
 
     monkeypatch.setattr(CalendarModule, "tool_metadata", incorrect_policy)
     with pytest.raises(ToolCatalogError, match="calendar_respond.*approval_policy"):
-        await _roster_catalog("messenger")
+        await _roster_catalog("jarvis")
 
 
 def test_every_calendar_id_param_declares_the_calendar_alias_resolver() -> None:
@@ -780,9 +863,9 @@ def test_inventory_marks_every_resource_param_selection_bound_or_not() -> None:
 
 
 async def test_finance_fixed_warning_read_is_registered_sensitive_and_never_owner_authority():
-    catalog = await _roster_catalog("finance")
+    catalog = await _roster_catalog("jarvis")
     descriptor = catalog["subscription_warning_still_relevant"]
-    assert descriptor.owner_domain == "finance"
+    assert descriptor.owner_domain == "jarvis"
     assert descriptor.effect_class == "read" and descriptor.owner_authority is False
     assert descriptor.output_sensitivity == "sensitive"
     assert descriptor.read_stores == ("subscriptions",) and descriptor.write_stores == ()
@@ -794,8 +877,8 @@ async def test_declared_approval_modes_survive_real_roster_publication(monkeypat
     from butlers.core.catalog_publication import decode_publication, publication
 
     monkeypatch.setattr("butlers.db.Database.connect", AsyncMock())
-    catalog = await _roster_catalog("messenger")
-    restored = decode_publication(publication(catalog, "messenger"), "messenger")
+    catalog = await _roster_catalog("jarvis")
+    restored = decode_publication(publication(catalog, "jarvis"), "jarvis")
     assert restored.generation_digest == catalog.generation_digest
     for snapshot in (catalog, restored):
         response = snapshot["calendar_respond"]
@@ -829,8 +912,8 @@ async def test_alias_resolvers_survive_real_roster_publication(monkeypatch) -> N
     from butlers.core.catalog_publication import decode_publication, publication
 
     monkeypatch.setattr("butlers.db.Database.connect", AsyncMock())
-    catalog = await _roster_catalog("general")
-    restored = decode_publication(publication(catalog, "general"), "general")
+    catalog = await _roster_catalog("jarvis")
+    restored = decode_publication(publication(catalog, "jarvis"), "jarvis")
     for snapshot in (catalog, restored):
         events = snapshot["calendar_list_events"]
         assert dict(events.alias_resolvers) == {"calendar_id": "calendar"}
@@ -879,4 +962,4 @@ async def test_finalizer_refuses_invalid_or_gate_overriding_declaration(
     monkeypatch.setattr("butlers.db.Database.connect", AsyncMock())
     monkeypatch.setattr(CalendarModule, "tool_metadata", invalid_declaration)
     with pytest.raises(ToolCatalogError, match="approval_policy.*calendar_respond"):
-        await _roster_catalog("messenger")
+        await _roster_catalog("jarvis")

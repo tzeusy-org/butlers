@@ -335,7 +335,8 @@ async def test_every_roster_butler_starts_and_registers_exactly_its_declared_mod
 
     roster_root = _THIS_FILE.parents[2] / "roster"
     rosters = sorted(roster_root.glob("*/butler.toml"))
-    assert len(rosters) == 12
+    assert len(rosters) == 1
+    assert rosters[0].parent.name == "jarvis"
     for toml_path in rosters:
         config = load_config(toml_path.parent)
         assert "self_healing" not in config.modules
@@ -358,6 +359,9 @@ async def test_every_roster_butler_starts_and_registers_exactly_its_declared_mod
             state = lifecycle.StartupState()
             await lifecycle._startup_modules(daemon, state)
             await lifecycle._startup_module_config(daemon, state)
+            # Clear plugins so this test isolates core module startup/registration.
+            daemon._plugin_registry = None
+            daemon._plugin_db_manager = None
             await lifecycle._startup_module_startup(daemon, state)
             await daemon._register_module_tools()
         expected = [m.name for m in discovered if m.name in config.modules]

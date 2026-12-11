@@ -148,7 +148,7 @@ _WRITES = {"entity_update", "relationship_record_coverage", "entity_set_posture"
 
 
 def _roster_modules():
-    return tomllib.loads((Path(__file__).parents[1] / "butler.toml").read_text())["modules"]
+    return tomllib.loads((Path(__file__).parents[1] / "plugin.toml").read_text())["modules"]
 
 
 @pytest.mark.parametrize("groups,expected", [(["entity"], _READS), (["entity_write"], _WRITES)])
@@ -182,6 +182,9 @@ async def test_actual_roster_preserves_memory_entity_creation_owner():
     from butlers.modules.memory import MemoryModule, MemoryModuleConfig
 
     modules = _roster_modules()
+    jarvis_modules = tomllib.loads(
+        (Path(__file__).parents[2] / "jarvis" / "butler.toml").read_text()
+    )["modules"]
     mcp = FastMCP("test-relationship-and-memory")
     await RelationshipModule().register_tools(
         mcp,
@@ -191,9 +194,9 @@ async def test_actual_roster_preserves_memory_entity_creation_owner():
     )
     await MemoryModule().register_tools(
         mcp,
-        MemoryModuleConfig.model_validate(modules["memory"]),
+        MemoryModuleConfig.model_validate(jarvis_modules["memory"]),
         db=None,
-        butler_name="relationship",
+        butler_name="jarvis",
     )
     names = {tool.name for tool in await mcp.list_tools()}
     assert "memory_entity_create" in names

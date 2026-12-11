@@ -83,6 +83,32 @@ def expected_route_target(
         if required_capability and required_capability not in allowed:
             return None
         return target
+
+    # Unified Super-Butler mode: resolve enabled domain plugin names to the
+    # hosting Super-Butler (e.g. ``jarvis``) while preserving capability checks.
+    from butlers.plugins import discover_plugins
+
+    plugins_by_name = {plugin.name: plugin for plugin in discover_plugins() if plugin.enabled}
+    plugin = plugins_by_name.get(name)
+    if plugin is not None:
+        for config, target in zip(configs, targets, strict=True):
+            configured_plugins = getattr(config, "plugins", ()) or ()
+            if not configured_plugins:
+                continue
+            if "*" not in configured_plugins and name not in configured_plugins:
+                continue
+            if f"!{name}" in configured_plugins:
+                continue
+            if not (
+                config.runtime_seed.route_contract_min
+                <= route_contract_version
+                <= config.runtime_seed.route_contract_max
+            ):
+                return None
+            allowed = set(config.modules) | set(plugin.config.modules) | {"trigger"}
+            if required_capability and required_capability not in allowed:
+                return None
+            return target
     return None
 
 

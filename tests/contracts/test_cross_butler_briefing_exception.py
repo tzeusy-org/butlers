@@ -22,8 +22,8 @@ from pathlib import Path
 
 import pytest
 
-from butlers.config import ButlerType, load_config
 from butlers.jobs.briefing import SPECIALIST_BUTLERS
+from butlers.plugins import load_plugin_config
 
 pytestmark = pytest.mark.contract
 
@@ -79,14 +79,10 @@ class TestSpecialistSetIsSingleSourcedAcrossArtefacts:
         )
 
     def test_each_specialist_roster_has_briefing_schedule(self):
-        """Every specialist butler.toml must schedule the contribution job."""
+        """Every specialist plugin.toml must schedule the contribution job."""
         missing: list[str] = []
         for butler in SPECIALIST_BUTLERS:
-            cfg = load_config(_ROSTER_DIR / butler)
-            assert cfg.type == ButlerType.BUTLER, (
-                f"{butler!r} must be a butler-typed agent "
-                f"(staffers cannot participate in briefing contribution)"
-            )
+            cfg = load_plugin_config(_ROSTER_DIR / butler)
             if not any(
                 s.job_name == "daily_briefing_contribution" and s.dispatch_mode.value == "job"
                 for s in cfg.schedules
@@ -130,7 +126,7 @@ class TestBriefingScheduleConsistency:
         expected_aggregation_cron = "58 6 * * *"
 
         for butler in SPECIALIST_BUTLERS:
-            cfg = load_config(_ROSTER_DIR / butler)
+            cfg = load_plugin_config(_ROSTER_DIR / butler)
             match = next(
                 (s for s in cfg.schedules if s.job_name == "daily_briefing_contribution"),
                 None,
@@ -141,7 +137,7 @@ class TestBriefingScheduleConsistency:
                 f"expected {expected_contribution_cron!r}"
             )
 
-        general_cfg = load_config(_ROSTER_DIR / "general")
+        general_cfg = load_plugin_config(_ROSTER_DIR / "general")
         agg = next(
             (s for s in general_cfg.schedules if s.job_name == "collect_briefing_contributions"),
             None,

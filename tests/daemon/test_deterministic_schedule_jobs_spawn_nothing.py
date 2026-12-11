@@ -37,8 +37,8 @@ class _SpawnerSentinel:
 
 
 def _schedule_row(butler: str, name: str) -> dict[str, Any]:
-    config = tomllib.loads((_ROSTER / butler / "butler.toml").read_text())
-    rows = {row["name"]: row for row in config["butler"]["schedule"]}
+    config = tomllib.loads((_ROSTER / butler / "plugin.toml").read_text())
+    rows = {row["name"]: row for row in config["plugin"]["schedule"]}
     return rows[name]
 
 

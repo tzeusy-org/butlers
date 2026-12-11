@@ -279,7 +279,9 @@ class ProjectionMixin:
         if "/" in normalized or "\\" in normalized:
             return False
         roster_root = Path(__file__).resolve().parents[4] / "roster"
-        return (roster_root / normalized / "butler.toml").is_file()
+        return (roster_root / normalized / "butler.toml").is_file() or (
+            roster_root / normalized / "plugin.toml"
+        ).is_file()
 
     async def _ensure_calendar_source(
         self,

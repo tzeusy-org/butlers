@@ -46,7 +46,6 @@ from butlers.chronicler.models import (
     Routine,
     SourceAdapterState,
 )
-from butlers.config import load_config
 
 pytestmark = pytest.mark.unit
 
@@ -657,7 +656,9 @@ def test_source_cron_minutes_covers_every_flag_dependent_source() -> None:
 
 
 def test_source_cron_minutes_matches_butler_toml_cadence() -> None:
-    config = load_config(_CHRONICLER_ROSTER_DIR)
+    from butlers.plugins import load_plugin_config
+
+    config = load_plugin_config(_CHRONICLER_ROSTER_DIR)
     cron_by_job_name = {s.job_name: s.cron for s in config.schedules if s.job_name}
 
     missing_jobs = set(_FLAG_DEPENDENT_JOB_TO_SOURCE) - set(cron_by_job_name)

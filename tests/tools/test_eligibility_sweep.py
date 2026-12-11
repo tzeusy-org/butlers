@@ -31,11 +31,11 @@ def test_butler_toml_has_eligibility_sweep_schedule():
     import tomllib
     from pathlib import Path
 
-    toml_path = Path(__file__).resolve().parents[2] / "roster" / "switchboard" / "butler.toml"
+    toml_path = Path(__file__).resolve().parents[2] / "roster" / "switchboard" / "plugin.toml"
     with toml_path.open("rb") as fh:
         config = tomllib.load(fh)
 
-    schedules = config.get("butler", {}).get("schedule", [])
+    schedules = config.get("plugin", {}).get("schedule", [])
     sweep = next((s for s in schedules if s["name"] == "eligibility_sweep"), None)
     assert sweep is not None
     assert sweep["cron"] == "*/5 * * * *"

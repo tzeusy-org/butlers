@@ -1,0 +1,131 @@
+# DomainPlugin manifest for Relationships & Contacts (loaded in-process by Jarvis).
+[plugin]
+name = "relationship"
+display_name = "Relationships & Contacts"
+description = "Personal CRM. Manages contacts, relationships, important dates, interactions, gifts, and reminders."
+schema = "relationship"
+enabled = true
+keywords = ["anniversary", "birthday", "catch up", "check-in", "contact", "family", "friend", "gift", "loan", "meet"]
+
+[modules.relationship]
+groups = ["contacts", "contacts_ingress", "contacts_extended", "interactions", "relationships", "social", "notes", "tracking", "management", "entity"]
+
+[[plugin.schedule]]
+name = "upcoming-dates-check"
+cron = "0 8 * * *"
+dispatch_mode = "job"
+job_name = "upcoming_dates_check"
+
+[[plugin.schedule]]
+name = "relationship-maintenance"
+cron = "0 9 * * 1"
+dispatch_mode = "job"
+job_name = "relationship_maintenance"
+
+[[plugin.schedule]]
+name = "daily_briefing_contribution"
+cron = "55 6 * * *"
+dispatch_mode = "job"
+job_name = "daily_briefing_contribution"
+
+[[plugin.schedule]]
+name = "calendar_overlay_contribution"
+cron = "50 6 * * *"
+dispatch_mode = "job"
+job_name = "calendar_overlay_contribution"
+
+[[plugin.schedule]]
+name = "encounter-ledger"
+cron = "5 * * * *"
+dispatch_mode = "job"
+job_name = "encounter_ledger"
+
+[[plugin.schedule]]
+name = "calendar_prep_contribution"
+cron = "52 6 * * *"
+dispatch_mode = "job"
+job_name = "calendar_prep_contribution"
+
+[[plugin.schedule]]
+name = "meeting-debrief"
+cron = "0 18 * * *"
+dispatch_mode = "job"
+job_name = "meeting_debrief"
+
+[[plugin.schedule]]
+name = "insight-scan"
+cron = "0 7 * * *"
+dispatch_mode = "job"
+job_name = "insight_scan"
+
+[[plugin.schedule]]
+name = "interaction-sync"
+cron = "30 6 * * *"
+dispatch_mode = "job"
+job_name = "interaction_sync"
+
+[[plugin.schedule]]
+name = "automated-evidence-sync"
+cron = "15 * * * *"
+dispatch_mode = "job"
+job_name = "automated_evidence_sync"
+
+[[plugin.schedule]]
+name = "loan-cost-claim-backfill"
+cron = "35 4 * * *"
+dispatch_mode = "job"
+job_name = "loan_cost_claim_backfill"
+
+[[plugin.schedule]]
+name = "memory-curation"
+cron = "0 3 * * 0"
+dispatch_mode = "job"
+job_name = "memory_curation"
+
+[[plugin.schedule]]
+name = "pending-actions-curation"
+cron = "0 4 * * *"
+dispatch_mode = "job"
+job_name = "pending_actions_curation"
+
+[[plugin.schedule]]
+name = "fact-retraction-curation"
+cron = "0 5 * * 1"
+dispatch_mode = "job"
+job_name = "fact_retraction_curation"
+
+[[plugin.schedule]]
+name = "prepared-action-orphan-sweep"
+cron = "30 3 * * *"
+dispatch_mode = "job"
+job_name = "prepared_action_orphan_sweep"
+
+[[plugin.schedule]]
+name = "entity-dedup-curation"
+cron = "0 6 * * 2"
+dispatch_mode = "job"
+job_name = "entity_dedup_curation"
+
+[[plugin.schedule]]
+name = "episodic-predicate-curation"
+cron = "0 5 * * 3"
+dispatch_mode = "job"
+job_name = "episodic_predicate_curation"
+
+[[plugin.schedule]]
+name = "email-identity-enrichment"
+cron = "30 6 * * *"
+dispatch_mode = "job"
+job_name = "email_identity_enrichment"
+
+[[plugin.schedule]]
+name = "relationship_geocode_owner_addresses"
+cron = "17 * * * *"
+dispatch_mode = "job"
+job_name = "relationship_geocode_owner_addresses"
+
+[[plugin.schedule]]
+name = "public_mcp_proposal_import"
+cron = "*/5 * * * *"
+dispatch_mode = "job"
+job_name = "public_mcp_proposal_import"

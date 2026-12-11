@@ -17,6 +17,7 @@ import pytest
 
 from butlers.config import ScheduleSpec, load_config
 from butlers.core.scheduler.timing import _effective_schedule_timezone, _next_run
+from butlers.plugins import load_plugin_config
 
 pytestmark = pytest.mark.unit
 
@@ -27,7 +28,10 @@ REFERENCE = datetime(2026, 10, 19, 5, 0, tzinfo=UTC)
 
 
 def _schedules(butler: str) -> dict[str, ScheduleSpec]:
-    return {s.name: s for s in load_config(ROSTER / butler).schedules}
+    entry = ROSTER / butler
+    if (entry / "butler.toml").exists():
+        return {s.name: s for s in load_config(entry).schedules}
+    return {s.name: s for s in load_plugin_config(entry).schedules}
 
 
 def _fires_at(schedule: ScheduleSpec, *, zone: str = OWNER_ZONE) -> datetime:
@@ -93,11 +97,12 @@ def test_every_schedule_commented_with_a_utc_time_is_pinned() -> None:
     """A comment naming 'HH:MM UTC' above a schedule must be matched by an explicit pin."""
     stated = re.compile(r"\d{1,2}:\d{2}(?:-\d{1,2}:\d{2})?\s+UTC")
     unpinned: list[str] = []
-    for toml in sorted(ROSTER.glob("*/butler.toml")):
+    manifests = sorted(ROSTER.glob("*/butler.toml")) + sorted(ROSTER.glob("*/plugin.toml"))
+    for toml in manifests:
         lines = toml.read_text().split("\n")
         schedules = _schedules(toml.parent.name)
         for index, line in enumerate(lines):
-            if line.strip() != "[[butler.schedule]]":
+            if line.strip() not in {"[[butler.schedule]]", "[[plugin.schedule]]"}:
                 continue
             block_start = index
             while block_start > 0 and lines[block_start - 1].lstrip().startswith("#"):
@@ -111,9 +116,10 @@ def test_every_schedule_commented_with_a_utc_time_is_pinned() -> None:
 
 
 def test_no_roster_comment_claims_the_scheduler_interprets_cron_in_utc() -> None:
+    manifests = sorted(ROSTER.glob("*/butler.toml")) + sorted(ROSTER.glob("*/plugin.toml"))
     offenders = [
         str(p.relative_to(ROSTER))
-        for p in sorted(ROSTER.glob("*/butler.toml"))
+        for p in manifests
         if "scheduler interprets cron in UTC" in p.read_text()
     ]
     assert offenders == []

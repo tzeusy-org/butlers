@@ -251,8 +251,8 @@ async def test_registered_envelope_only_bundle_matches_prompt_contract(monkeypat
     assert result["events"] == []
     assert result["citations"] == []
     assert len(result["sensitive_envelopes"]) == 1
-    config = tomllib.loads((Path(__file__).parents[1] / "butler.toml").read_text())
-    schedule = next(s for s in config["butler"]["schedule"] if s["name"] == "chronicler_day_close")
+    config = tomllib.loads((Path(__file__).parents[1] / "plugin.toml").read_text())
+    schedule = next(s for s in config["plugin"]["schedule"] if s["name"] == "chronicler_day_close")
     assert "no episodes, no events, and no sensitive_envelopes" in schedule["prompt"]
     assert "CANARY" not in json.dumps(result)
 

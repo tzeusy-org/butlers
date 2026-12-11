@@ -159,18 +159,23 @@ def test_discover_chains(tmp_path) -> None:
     for expected in ["approvals", "contacts", "memory"]:
         assert expected in _discover_module_chains()
 
-    # Real Health declarations include HA's mandatory approval dependency;
-    # its public module name resolves to the owning roster/home directory.
+    # Real Home/Health plugin declarations combine with Jarvis's shared modules
+    # (contacts, approvals, memory); HA resolves to the owning roster/home dir.
     from butlers.config import load_config
     from butlers.modules.registry import default_registry
+    from butlers.plugins import load_plugin_config
 
     root = Path(__file__).resolve().parents[2]
     registry = default_registry()
+    jarvis_cfg = load_config(root / "roster" / "jarvis")
+    assert {"contacts", "approvals", "memory"}.issubset(jarvis_cfg.modules)
     for name in ("home", "health"):
-        config = load_config(root / "roster" / name)
-        modules = registry.load_from_config(config.modules)
+        plugin_cfg = load_plugin_config(root / "roster" / name)
+        combined = {**jarvis_cfg.modules, **plugin_cfg.modules}
+        if name == "health":
+            combined["home_assistant"] = {"read_only": True}
+        modules = registry.load_from_config(combined)
         chains = get_module_migration_chains(modules, name)
-        assert {"contacts", "approvals"}.issubset(config.modules)
         if name == "home":
             assert "home_assistant" not in chains  # own butler chain already runs
         else:

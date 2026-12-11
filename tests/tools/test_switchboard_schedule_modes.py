@@ -13,11 +13,11 @@ def test_switchboard_deterministic_schedules_use_job_mode() -> None:
     """Deterministic switchboard schedules should use dispatch_mode='job'."""
     import tomllib
 
-    toml_path = Path(__file__).resolve().parents[2] / "roster" / "switchboard" / "butler.toml"
+    toml_path = Path(__file__).resolve().parents[2] / "roster" / "switchboard" / "plugin.toml"
     with toml_path.open("rb") as fh:
         config = tomllib.load(fh)
 
-    schedules = config.get("butler", {}).get("schedule", [])
+    schedules = config.get("plugin", {}).get("schedule", [])
     by_name = {entry["name"]: entry for entry in schedules}
     expected_jobs = {
         "eligibility_sweep": "eligibility_sweep",

@@ -24,6 +24,7 @@ _CORE_EXPORTS = (
     ("butlers.api.routers.butler_logs", "router"),
     ("butlers.api.routers.butlers", "router"),
     ("butlers.api.routers.butler_management", "router"),
+    ("butlers.api.routers.plugins", "router"),
     ("butlers.api.routers.notifications", "router"),
     ("butlers.api.routers.notifications", "butler_notifications_router"),
     ("butlers.api.routers.issues", "router"),

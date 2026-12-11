@@ -341,14 +341,14 @@ class TestScenario1ValidCredentials:
         assert module._user_profile["id"] == _USER_ID
 
     async def test_butler_toml_includes_spotify_module(self) -> None:
-        """roster/lifestyle/butler.toml declares [modules.spotify]."""
+        """roster/lifestyle/plugin.toml declares [modules.spotify]."""
 
-        from butlers.config import load_config
+        from butlers.plugins import load_plugin_config
 
         roster_dir = _THIS_FILE.parents[3] / "roster" / "lifestyle"
-        cfg = load_config(roster_dir)
+        cfg = load_plugin_config(roster_dir)
         assert "spotify" in cfg.modules, (
-            "spotify module is missing from [modules] section in roster/lifestyle/butler.toml"
+            "spotify module is missing from [modules] section in roster/lifestyle/plugin.toml"
         )
 
 

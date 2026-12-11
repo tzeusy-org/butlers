@@ -1,0 +1,79 @@
+# DomainPlugin manifest for Ingress & Operations (loaded in-process by Jarvis).
+[plugin]
+name = "switchboard"
+display_name = "Ingress & Operations"
+description = "Routes incoming messages to specialist butlers"
+schema = "switchboard"
+enabled = true
+keywords = ["connector", "ingest", "insight", "routing", "rule", "security"]
+
+[[plugin.schedule]]
+name = "eligibility_sweep"
+cron = "*/5 * * * *"
+dispatch_mode = "job"
+job_name = "eligibility_sweep"
+
+[[plugin.schedule]]
+name = "insight-delivery-cycle"
+cron = "15,45 6-11 * * *"
+timezone = "Etc/UTC"
+dispatch_mode = "job"
+job_name = "insight_delivery_cycle"
+
+[[plugin.schedule]]
+name = "insight-urgent-subcycle"
+cron = "30 * * * *"
+dispatch_mode = "job"
+job_name = "insight_urgent_subcycle"
+
+[[plugin.schedule]]
+name = "insight-outcome-sweep"
+cron = "52 5 * * *"
+timezone = "Etc/UTC"
+dispatch_mode = "job"
+job_name = "insight_outcome_sweep"
+
+[[plugin.schedule]]
+name = "commitment-escalation"
+cron = "40 5 * * *"
+timezone = "Etc/UTC"
+dispatch_mode = "job"
+job_name = "commitment_escalation"
+
+[[plugin.schedule]]
+name = "spend-rule-savings"
+cron = "15 4 * * *"
+timezone = "Etc/UTC"
+dispatch_mode = "job"
+job_name = "spend_rule_savings"
+
+[[plugin.schedule]]
+name = "rule-promotion-trigger"
+cron = "50 * * * *"
+dispatch_mode = "job"
+job_name = "rule_promotion_trigger"
+
+[[plugin.schedule]]
+name = "dropped-known-watch"
+cron = "*/15 * * * *"
+dispatch_mode = "job"
+job_name = "dropped_known_watch"
+
+[[plugin.schedule]]
+name = "domain-event-reconciliation-sweep"
+cron = "3,13,23,33,43,53 * * * *"
+dispatch_mode = "job"
+job_name = "domain_event_reconciliation_sweep"
+
+[[plugin.schedule]]
+name = "fleet-case-lapse-sweep"
+cron = "10 4 * * *"
+timezone = "Etc/UTC"
+dispatch_mode = "job"
+job_name = "fleet_case_lapse_sweep"
+
+[[plugin.schedule]]
+name = "security-question-cycle"
+cron = "1-59/2 * * * *"
+dispatch_mode = "job"
+job_name = "security_question_cycle"
