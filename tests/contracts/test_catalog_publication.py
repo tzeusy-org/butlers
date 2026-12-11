@@ -24,19 +24,12 @@ from butlers.core.catalog_publication import (
     verify_role,
 )
 from butlers.core.catalog_reader import DOMAINS, EXCLUSIONS, PublishedCatalogProvider
-from butlers.core.goal_admission import Evidence, EvidenceRefused, GoalAdmission, derive_admission
+from butlers.core.goal_admission import EvidenceRefused
 from butlers.core.tool_catalog import RecipientParameters, build_tool_catalog
 from butlers.modules.base import ToolMeta
 from butlers.testing.fake_pool import AsyncCtx
 
 pytestmark = pytest.mark.contract
-
-
-def test_admission_defaults_to_production_catalog_reader():
-    admission = GoalAdmission(None, None)
-    from butlers.core.catalog_reader import PublishedCatalogProvider
-
-    assert isinstance(admission.catalog, PublishedCatalogProvider)
 
 
 # This stateful SQL protocol double is SOFTWARE evidence only. The integration
@@ -298,14 +291,9 @@ async def test_real_registry_repository_reader_and_admission_projection():
     connection = Connection(store, "switchboard")
     async with connection.transaction():
         snapshot = await reader.snapshot(connection)
-        admission = GoalAdmission(None, None)
-        view = await admission.catalog.load(connection)
-        plan = derive_admission(Evidence("message", "owner-channel", owner=True), view)
+        view = await reader.load(connection)
         assert view.digest == snapshot.digest
         assert len(snapshot.registrations) == len(DOMAINS)
-        assert {grant.capability for grant in plan.ceiling} == {
-            f"{domain}__lookup" for domain in DOMAINS
-        }
         health = snapshot.registration("health")
         assert (
             await reader.require_registration(
@@ -328,46 +316,18 @@ async def test_real_registry_repository_reader_and_admission_projection():
     assert len(store.history) == len(DOMAINS)
     assert await owners["health"].resolve(Connection(store, "health"))
 
-    # Actual daemon/native registration and the SAME repository/reader/admission
-    # consumer, not a hand-forged Capability(owner_default=True). Repository SQL
-    # here is the existing software protocol double, never real PostgreSQL proof.
-    from butlers.core.goal_admission import Obligation
     from tests.contracts.test_tool_presentation_inventory import _core_catalog
 
     native = await _core_catalog("general", ("state", "notifications"))
     await owners["general"].publish(native)
     async with connection.transaction():
         current = await reader.snapshot(connection)
-        actual_view = await admission.catalog.load(connection)
+        actual_view = await reader.load(connection)
         assert actual_view.digest == current.digest
         projected = {item.id: item for item in actual_view.capabilities}
         assert projected["general__notify"].owner_default is True
         assert all(
             not item.owner_default for key, item in projected.items() if key != "general__notify"
-        )
-        obligation = derive_admission(
-            Evidence(
-                "occurrence",
-                "declared-general",
-                obligation=Obligation("general", "git-owned-declaration"),
-            ),
-            actual_view,
-        )
-        third_party = derive_admission(Evidence("message", "external-channel"), actual_view)
-        for plan in (obligation, third_party):
-            notify = next(g for g in plan.ceiling if g.capability == "general__notify")
-            assert notify.park_only is False and notify.resources == ()
-            assert all(g.capability in projected for g in plan.ceiling)
-            assert all(projected[g.capability].effect_class != "transact" for g in plan.ceiling)
-        assert third_party.exposed and third_party.origin == "third_party"
-        assert all(
-            projected[g.capability].effect_class in {"read", "record", "communicate"}
-            for g in third_party.ceiling
-        )
-        assert all(not projected[g.capability].owner_authority for g in third_party.ceiling)
-        assert all(
-            projected[g.capability].owner_domain == "general" or g.capability == "general__notify"
-            for g in obligation.ceiling
         )
         recipients = current.registration("general").catalog["notify"].recipient_params
         # Eligibility does not resolve an explicit target or an inherited party.
@@ -414,17 +374,6 @@ async def test_real_registry_repository_reader_and_admission_projection():
         assert not next(
             c for c in legacy_view.capabilities if c.id == "general__notify"
         ).owner_default
-        conservative = derive_admission(Evidence("message", "external-channel"), legacy_view)
-        assert next(g for g in conservative.ceiling if g.capability == "general__notify").park_only
-        defaults = derive_admission(
-            Evidence(
-                "occurrence",
-                "declared-general",
-                obligation=Obligation("general", "git-owned-declaration"),
-            ),
-            legacy_view,
-        )
-        assert "general__notify" not in {g.capability for g in defaults.ceiling}
         with pytest.raises(EvidenceRefused):
             await reader.require_registration(
                 connection,

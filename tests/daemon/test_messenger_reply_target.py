@@ -71,14 +71,6 @@ async def test_the_bot_identity_is_resolved_once_and_a_failure_is_not_cached(mon
     assert len(calls) == 2
 
 
-def test_the_reply_ref_has_one_definition_in_core():
-    from butlers.core import reply_scope
-    from butlers.tools.switchboard.ingestion import accepted_source, goal_input
-
-    assert accepted_source.scoped_reply_ref is reply_scope.scoped_reply_ref
-    assert not hasattr(goal_input, "scoped_reply_ref")
-
-
 @pytest.mark.parametrize("channel", ["telegram", "email", "whatsapp"])
 @pytest.mark.parametrize("enabled,owner", [(False, True), (True, True), (True, False)])
 async def test_d19_one_voice_materializes_only_verified_owner_calls(

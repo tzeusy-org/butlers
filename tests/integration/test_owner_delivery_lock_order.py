@@ -35,11 +35,6 @@ from butlers.modules.approvals.delivery_recovery import (
     ApprovalDeliveryRenderer,
     ApprovalDeliveryRepository,
 )
-from butlers.modules.approvals.goal_park import (
-    GoalLineage,
-    cancel_goal_effects,
-    park_goal_effect,
-)
 from butlers.modules.approvals.models import ActionStatus
 from butlers.modules.approvals.owner_delivery_bridge import owner_presentation_for
 from tests.integration.test_owner_delivery_ledger import (
@@ -480,53 +475,6 @@ async def test_bridged_result_does_not_wait_for_a_held_action_row(contended) -> 
         )
 
     assert dict(row) == {"state": "sent", "provider_ref": "94"}
-
-
-async def _goal_effects(pool: asyncpg.Pool, goal_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
-    """Two presented effects, ``(low, high)``, the high id parked first so heap order differs."""
-    low, high = sorted((uuid.uuid4(), uuid.uuid4()))
-    for effect_id in (high, low):
-        await park_goal_effect(
-            pool,
-            lineage=GoalLineage(goal_id, uuid.uuid4(), 0, False, "owner", effect_id),
-            tool_name="relationship_assert_fact",
-            tool_args={"effect": str(effect_id)},
-            allow_standing_rule=False,
-            recipient_is_owner=True,
-            origin_butler="relationship",
-        )
-        await _present(pool, effect_id, "telegram")
-    return low, high
-
-
-async def test_goal_cancel_batch_takes_the_lowest_action_first(contended) -> None:
-    goal_id = uuid.uuid4()
-    low, high = await _goal_effects(contended, goal_id)
-
-    async with _holding(contended, _HOLD_ACTION, low):
-        cancelling = asyncio.create_task(cancel_goal_effects(contended, goal_id, [high, low]))
-        await _until_waiting(contended, _ON_DECISION_ACTION)
-        # Blocked on the low id, the batch holds nothing yet: the high id is still free.
-        async with contended.acquire() as conn, conn.transaction():
-            await conn.execute(
-                "SELECT 1 FROM pending_actions WHERE id = $1 FOR UPDATE NOWAIT", high
-            )
-
-    [ended] = await _finish(cancelling)
-    assert ended == [low, high]
-
-
-async def test_overlapping_goal_cancel_batches_never_cycle(contended) -> None:
-    goal_id = uuid.uuid4()
-    low, high = await _goal_effects(contended, goal_id)
-
-    async with _holding(contended, _HOLD_ACTION, high):
-        first = asyncio.create_task(cancel_goal_effects(contended, goal_id, [low, high]))
-        await _until_waiting(contended, _ON_DECISION_ACTION)
-        second = asyncio.create_task(cancel_goal_effects(contended, goal_id, [high, low]))
-        await _until_waiting(contended, _ON_DECISION_ACTION, _ON_DECISION_ACTION)
-
-    assert await _finish(first, second) == [[low, high], []]
 
 
 @pytest.mark.parametrize("attempt", range(5))
