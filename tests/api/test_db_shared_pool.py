@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, patch
 
+import asyncpg
 import pytest
 
 from butlers.api.db import DatabaseManager, _SchemaScopedPool
@@ -42,6 +43,10 @@ class _FakeBasePool:
     def __init__(self, conn: _FakeConn) -> None:
         self.conn = conn
         self.close = AsyncMock()
+        self._closing = False
+
+    def is_closing(self) -> bool:
+        return self._closing
 
     @asynccontextmanager
     async def acquire(self, *, timeout: float | None = None):  # noqa: ASYNC109
@@ -49,7 +54,7 @@ class _FakeBasePool:
         yield self.conn
 
 
-async def test_one_db_schemas_share_one_physical_pool_and_cache_search_path() -> None:
+async def test_one_db_schemas_share_one_physical_pool_and_set_search_path_every_checkout() -> None:
     conn = _FakeConn(pid=4242)
     base_pool = _FakeBasePool(conn)
 
@@ -68,30 +73,31 @@ async def test_one_db_schemas_share_one_physical_pool_and_cache_search_path() ->
         assert isinstance(mgr.pool("finance"), _SchemaScopedPool)
         assert isinstance(mgr.credential_shared_pool(), _SchemaScopedPool)
 
-        # First finance query sets search_path; consecutive finance query skips SET.
+        # Every checkout sets search_path because asyncpg.Pool.release() executes
+        # RESET ALL when returning connections to the physical pool.
         await mgr.pool("finance").fetch("SELECT 1")
         await mgr.pool("finance").fetchrow("SELECT 2")
-        assert conn.executed == ['SET search_path TO "finance", "public"']
-
-        # Switching to health sets search_path once; consecutive health query skips SET.
         await mgr.pool("health").fetchval("SELECT 3")
-        await mgr.pool("health").fetch("SELECT 4")
-        assert conn.executed == [
-            'SET search_path TO "finance", "public"',
-            'SET search_path TO "health", "public"',
-        ]
-
-        # Direct acquire() invalidates the cached search_path on exit.
         async with mgr.pool("health").acquire() as acquired:
             assert acquired is conn
-        # Next health query re-applies search_path safely.
-        await mgr.pool("health").fetch("SELECT 5")
+
         assert conn.executed == [
+            'SET search_path TO "finance", "public"',
             'SET search_path TO "finance", "public"',
             'SET search_path TO "health", "public"',
             'SET search_path TO "health", "public"',
         ]
 
-        # close() closes the single physical pool exactly once.
+        # Closing one logical schema handle raises InterfaceError for that handle
+        # without disrupting sibling schema handles on the shared physical pool.
+        await mgr.pool("finance").close()
+        assert mgr.pool("finance").is_closing() is True
+        assert mgr.pool("health").is_closing() is False
+        with pytest.raises(asyncpg.InterfaceError, match="pool is closed"):
+            await mgr.pool("finance").fetch("SELECT 1")
+        assert await mgr.pool("health").fetchval("SELECT 4") == 1
+        base_pool.close.assert_not_awaited()
+
+        # DatabaseManager.close() closes the single physical pool exactly once.
         await mgr.close()
         base_pool.close.assert_awaited_once()

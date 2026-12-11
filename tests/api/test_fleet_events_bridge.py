@@ -221,7 +221,11 @@ async def test_listener_daemon_publisher_and_api_pools_resolve_the_same_database
         assert publisher_db.db_name == expected_database
         assert await _connect_listener() is sentinel
         assert captured_listener_kwargs["database"] == publisher_db.db_name
-        assert pool_targets == [expected_database, expected_database, expected_database]
+        # One pool for the daemon publisher + one shared physical API pool reused
+        # across both the switchboard schema handle and the shared-public handle.
+        assert pool_targets == [expected_database, expected_database]
+        assert api_manager.pool("switchboard")._search_path == "switchboard,public"
+        assert api_manager.credential_shared_pool()._search_path == "public"
     finally:
         await publisher_db.close()
         if api_manager is not None:
@@ -323,12 +327,12 @@ async def test_api_startup_uses_resolved_targets_for_one_db_schema_topology(
             ]
         )
 
-        assert [kwargs["database"] for kwargs in pool_kwargs] == [
-            "canonical_target",
-            "canonical_target",
-            "canonical_target",
-        ]
-        assert pool_kwargs[-1]["server_settings"] == {"search_path": "public"}
+        # One-DB schema topology opens a single shared physical pool and exposes
+        # per-schema handles (plus public for shared credentials) over it.
+        assert [kwargs["database"] for kwargs in pool_kwargs] == ["canonical_target"]
+        assert api_manager.pool("switchboard")._search_path == "switchboard,public"
+        assert api_manager.pool("general")._search_path == "general,public"
+        assert api_manager.credential_shared_pool()._search_path == "public"
     finally:
         if api_manager is not None:
             await api_manager.close()
