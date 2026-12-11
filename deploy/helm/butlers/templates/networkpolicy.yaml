@@ -53,28 +53,22 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/component
         operator: NotIn
-        values: [dashboard-api, frontend, connector-owntracks, butlers-control, butlers-up{{ if .Values.sessionHost.enabled }}, session-host{{ end }}{{ if include "butlers.egressProfilesEnabled" . }}, egress-gateway{{ end }}]
+        values: [dashboard-api, frontend, connector-owntracks, butlers-up]
   policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector: {}
 ---
-{{- $daemonPorts := untilStep (int (ternary 41101 41100 .Values.butlersControl.enabled)) 41113 1 }}
 {{- $connectors := list }}
-{{- $healthWaiters := list }}
 {{- range $name, $c := .Values.connectors }}
 {{- if ne (toString $c.enabled) "false" }}
 {{- $connectors = append $connectors (printf "connector-%s" $name) }}
-{{- if $c.waitForHealthRoutes }}
-{{- $healthWaiters = append $healthWaiters (printf "connector-%s" $name) }}
 {{- end }}
 {{- end }}
-{{- end }}
-# Daemons serve MCP with no caller authentication, so reachability is the only
-# in-cluster boundary (bu-dhloi1.187): `trigger` on any port starts a session.
-# Only pods that hold an MCP client of the daemons are admitted, each on the
-# ports it uses. This does not cover kubectl port-forward, node processes or
-# the daemons' own LLM sessions (loopback): see docs/operations/kubernetes-deployment.md.
+# Jarvis Super-Butler serves MCP on port 41100 with no caller authentication, so
+# reachability is the in-cluster boundary (bu-dhloi1.187). Only pods that hold an
+# MCP client of Jarvis (dashboard-api, butlers-up itself, and enabled connectors)
+# are admitted on port 41100.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -87,7 +81,7 @@ spec:
       app.kubernetes.io/component: butlers-up
   policyTypes: [Ingress]
   ingress:
-    # Every daemon: the dashboard API, Switchboard, and the cohosted daemons.
+    # Jarvis MCP endpoint: dashboard API and self.
     - from:
         - podSelector:
             matchLabels:
@@ -95,17 +89,10 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: butlers-up
-        {{- if .Values.butlersControl.enabled }}
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/component: butlers-control
-        {{- end }}
       ports:
-        {{- range $p := $daemonPorts }}
-        - {protocol: TCP, port: {{ $p }}}
-        {{- end }}
-    {{- if and $connectors (not .Values.butlersControl.enabled) }}
-    # Connectors ingest through the cohosted Switchboard only.
+        - {protocol: TCP, port: 41100}
+    {{- if $connectors }}
+    # Connectors ingest through Jarvis on port 41100.
     - from:
         - podSelector:
             matchExpressions:
@@ -114,17 +101,6 @@ spec:
                 values: [{{ join ", " $connectors }}]
       ports:
         - {protocol: TCP, port: 41100}
-    {{- end }}
-    {{- if $healthWaiters }}
-    # Their init container waits on Health's identity route before polling.
-    - from:
-        - podSelector:
-            matchExpressions:
-              - key: app.kubernetes.io/component
-                operator: In
-                values: [{{ join ", " $healthWaiters }}]
-      ports:
-        - {protocol: TCP, port: 41103}
     {{- end }}
 ---
 # NodePorts listen on every node address (LAN, tailnet), unlike the old
@@ -180,7 +156,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/component
         operator: NotIn
-        values: [dashboard-api, frontend, connector-owntracks, butlers-control, butlers-up]
+        values: [dashboard-api, frontend, connector-owntracks, butlers-up]
   policyTypes: [Ingress]
   ingress:
     - ports:
@@ -189,37 +165,4 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ $source | quote }}
-{{- end }}
-
-{{- if .Values.butlersControl.enabled }}
----
-# Service traffic stays namespace-local. Session reachability is a distinct
-# identity boundary: only the operator health pod and future session host.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ .Release.Name }}-control-ingress
-  labels:
-    {{- include "butlers.labels" . | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      {{- include "butlers.selector" (dict "root" . "component" "butlers-control") | nindent 6 }}
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector: {}
-      ports:
-        - {protocol: TCP, port: 41100}
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/instance: {{ .Release.Name }}
-              app.kubernetes.io/component: session-host
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/instance: {{ .Release.Name }}
-              app.kubernetes.io/component: control-session-health
-      ports:
-        - {protocol: TCP, port: 41199}
 {{- end }}

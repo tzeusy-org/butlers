@@ -33,31 +33,17 @@ _NARROWER_COMPONENTS = {
     "dashboard-api",
     "frontend",
     "connector-owntracks",
-    "butlers-control",
     "butlers-up",
 }
 _HOST_COMPONENTS = {"dashboard-api", "frontend", "connector-owntracks"}
-# Daemons serve MCP without caller authentication (bu-dhloi1.187), so only these
-# callers may reach butlers-up: every port for the dashboard API, Switchboard and
-# the cohosted daemons, and connector pods for the ports they name.
-_DAEMON_CALLERS = {"dashboard-api", "butlers-up", "butlers-control"}
-_HEALTH_PORT = 41103
-_CONTROL_RULES = [
-    {"from": [{"podSelector": {}}], "ports": [{"protocol": "TCP", "port": 41100}]},
-    {
-        "from": [
-            {"podSelector": {"matchLabels": {"app.kubernetes.io/instance": "butlers",
-                                             "app.kubernetes.io/component": component}}}
-            for component in ("session-host", "control-session-health")
-        ],
-        "ports": [{"protocol": "TCP", "port": 41199}],
-    },
-]  # fmt: skip
+# Jarvis Super-Butler serves MCP on port 41100 without caller authentication
+# (bu-dhloi1.187), so only these callers may reach butlers-up on 41100:
+# dashboard-api, butlers-up itself, and enabled connectors.
+_DAEMON_CALLERS = {"dashboard-api", "butlers-up"}
+_JARVIS_PORT = 41100
 _RENDERS = [
     ("dev", ()),
     ("prod", ()),
-    ("dev", ("butlersControl.enabled=true",)),
-    ("dev", ("butlersControl.enabled=true", "sessionHost.enabled=true")),
 ]
 
 
@@ -199,8 +185,6 @@ def _peer_offence(rule: dict, peer: dict, labels: dict[str, str]) -> str | None:
     if unknown or not peer:
         raise ValueError(f"unknown peer shape: {peer}")
     component = labels.get("app.kubernetes.io/component")
-    if component == "butlers-control" and rule not in _CONTROL_RULES:
-        return "not a reviewed butlers-control rule"
     if component == "butlers-up" and set(peer) == {"podSelector"}:
         return _daemon_peer_offence(rule, peer["podSelector"])
     if "ipBlock" in peer:
@@ -230,7 +214,7 @@ def _daemon_peer_offence(rule: dict, selector: dict) -> str | None:
         "app.kubernetes.io/component"
     }:
         caller = selector["matchLabels"]["app.kubernetes.io/component"]
-        if caller in _DAEMON_CALLERS and all(41100 <= n <= 41112 for n in numbers):
+        if caller in _DAEMON_CALLERS and numbers == [_JARVIS_PORT]:
             return None
         return f"{caller} is not a reviewed daemon caller"
     if set(selector) == {"matchExpressions"} and len(selector["matchExpressions"]) == 1:
@@ -241,7 +225,7 @@ def _daemon_peer_offence(rule: dict, selector: dict) -> str | None:
             and expression.get("values")
             and all(str(value).startswith("connector-") for value in expression["values"])
         )
-        if connectors_only and numbers in ([41100], [_HEALTH_PORT]):
+        if connectors_only and numbers == [_JARVIS_PORT]:
             return None
     return "not a reviewed daemon caller selector"
 
@@ -315,22 +299,23 @@ def test_reviewed_flows_keep_working():
     node = Source("<host>", ip=_NODE_SOURCE)
     monitor = Source(_MONITORING_NAMESPACE, {"app": "scraper"})
 
-    # The dashboard API and butlers reach each other's MCP endpoints in the namespace.
-    assert admitted("butlers-up", dashboard, 41101)
-    assert admitted("butlers-up", daemon, 41101)
-    assert admitted("butlers-up", connector, 41100)
+    # The dashboard API, Jarvis, and connectors reach port 41100 in the namespace.
+    assert admitted("butlers-up", dashboard, _JARVIS_PORT)
+    assert admitted("butlers-up", daemon, _JARVIS_PORT)
+    assert admitted("butlers-up", connector, _JARVIS_PORT)
+    assert not admitted("butlers-up", dashboard, 41101)
     assert admitted("dashboard-api", daemon, 41200)
     # Host ingress is unchanged: the node and namespace pods reach what the host serves.
     assert admitted("dashboard-api", node, 41200)
     assert admitted("frontend", node, 8080)
     assert admitted("connector-owntracks", node, 40086)
-    assert not admitted("butlers-up", node, 41101)
+    assert not admitted("butlers-up", node, _JARVIS_PORT)
     # The host also reaches host-served pods on another node, seen as its flannel.1 address.
     flannel = Source("<host>", ip=_FLANNEL_SOURCE)
     assert admitted("dashboard-api", flannel, 41200)
     assert admitted("frontend", flannel, 8080)
     assert admitted("connector-owntracks", flannel, 40086)
-    assert not admitted("butlers-up", flannel, 41101)
+    assert not admitted("butlers-up", flannel, _JARVIS_PORT)
     assert not admitted("connector-gmail", flannel, _METRICS_PORT)
     # The configured scraper reaches declared metrics ports, on both kinds of connector.
     assert admitted("connector-gmail", monitor, _METRICS_PORT)
@@ -344,7 +329,7 @@ def _component(name: str) -> dict[str, str]:
 
 @pytest.mark.parametrize("env", ["dev", "prod"])
 def test_only_named_callers_reach_daemon_mcp_ports_cohosted_switchboard(env):
-    """bu-dhloi1.187: any namespace pod could call `trigger` on any butler."""
+    """bu-dhloi1.187: only named MCP callers reach Jarvis on port 41100."""
     docs = _docs(env)
     ns = _NAMESPACE[env]
     daemons = _pod_named(docs, "butlers-up")
@@ -352,37 +337,18 @@ def test_only_named_callers_reach_daemon_mcp_ports_cohosted_switchboard(env):
     def admitted(component: str, port: int) -> bool:
         return bool(_admitting(docs, daemons, Source(ns, _component(component)), port, ns))
 
-    # Switchboard (41100) is cohosted: dashboard and connectors reach it.
+    # Jarvis (41100) is reached by dashboard-api, itself, and enabled connectors.
     for caller in ("dashboard-api", "butlers-up"):
-        assert all(admitted(caller, port) for port in range(41100, 41113)), caller
-    assert admitted("connector-gmail", 41100)
-    assert admitted("connector-owntracks", 41100)
-    # A connector reaches no domain butler, so no domain `trigger`.
+        assert admitted(caller, _JARVIS_PORT), caller
+        assert not any(admitted(caller, port) for port in range(41101, 41113)), caller
+    assert admitted("connector-gmail", _JARVIS_PORT)
+    assert admitted("connector-owntracks", _JARVIS_PORT)
+    assert admitted("connector-google-health", _JARVIS_PORT)
     assert not admitted("connector-gmail", 41101)
-    assert not admitted("connector-gmail", _HEALTH_PORT)
-    assert admitted("connector-google-health", _HEALTH_PORT)
-    assert not admitted("connector-google-health", 41101)
+    assert not admitted("connector-google-health", 41103)
     # Pods with no MCP client reach no daemon port at all.
     for other in ("frontend", "backup", "log-cleanup", "unlabelled-debug-pod"):
         assert not any(admitted(other, port) for port in range(41100, 41113)), other
-
-
-def test_only_named_callers_reach_daemon_mcp_ports_separate_switchboard():
-    docs = _docs("dev", "butlersControl.enabled=true", "sessionHost.enabled=true")
-    ns = _NAMESPACE["dev"]
-    daemons = _pod_named(docs, "butlers-up")
-
-    def admitted(component: str, port: int) -> bool:
-        return bool(_admitting(docs, daemons, Source(ns, _component(component)), port, ns))
-
-    for caller in ("dashboard-api", "butlers-up", "butlers-control"):
-        assert all(admitted(caller, port) for port in range(41101, 41113)), caller
-    # Connectors talk to Switchboard on butlers-control, never to butlers-up MCP.
-    assert not admitted("connector-gmail", 41100)
-    assert not admitted("connector-gmail", 41101)
-    assert admitted("connector-google-health", _HEALTH_PORT)
-    # Sessions reach the control plane only (RFC 0038 D3), never a daemon.
-    assert not any(admitted("session-host", port) for port in range(41100, 41113))
 
 
 def test_a_namespace_wide_allow_on_the_daemons_fails():
@@ -391,42 +357,16 @@ def test_a_namespace_wide_allow_on_the_daemons_fails():
         "widening: {'podSelector': {}} -> butlers-up (butlers-up) all ports: "
         "daemon rule without explicit single ports"
     ]
-    rule_ports = [{"protocol": "TCP", "port": 41101}]
+    rule_ports = [{"protocol": "TCP", "port": _JARVIS_PORT}]
     frontend = {"podSelector": {"matchLabels": {"app.kubernetes.io/component": "frontend"}}}
     found = _offenders([*_docs("dev"), _widening(frontend, rule_ports)], "dev")
     assert len(found) == 1 and "frontend is not a reviewed daemon caller" in found[0]
 
 
-def test_control_session_reachability_is_unchanged():
-    docs = _docs("dev", "butlersControl.enabled=true")
-    ns = _NAMESPACE["dev"]
-    control = _pod_named(docs, "butlers-control")
-    session_host = Source(ns, {"app.kubernetes.io/instance": "butlers",
-                               "app.kubernetes.io/component": "session-host"})  # fmt: skip
-    other = Source(ns, {"app.kubernetes.io/instance": "butlers",
-                        "app.kubernetes.io/component": "dashboard-api"})  # fmt: skip
-
-    assert _admitting(docs, control, session_host, 41199, ns) == ["butlers-control-ingress"]
-    assert _admitting(docs, control, other, 41199, ns) == []
-    assert _admitting(docs, control, other, 41100, ns) == ["butlers-control-ingress"]
-
-
-def test_session_host_admits_no_ingress_from_anything():
-    docs = _docs("dev", "butlersControl.enabled=true", "sessionHost.enabled=true")
-    ns = _NAMESPACE["dev"]
-    pod = _pod_named(docs, "session-host")
-    for component in ("dashboard-api", "butlers-up", "butlers-control", "session-host"):
-        source = Source(ns, {"app.kubernetes.io/instance": "butlers",
-                             "app.kubernetes.io/component": component})  # fmt: skip
-        assert _admitting(docs, pod, source, 41100, ns) == [], component
-    assert _admitting(docs, pod, Source("<host>", ip=_NODE_SOURCE), 41100, ns) == []
-
-
 def test_no_new_allow_policy_selects_a_pod_with_a_narrower_reviewed_policy():
-    docs = _docs("dev", "butlersControl.enabled=true")
+    docs = _docs("dev")
     reviewed = {
         "butlers-host-ingress",
-        "butlers-control-ingress",
         "butlers-daemon-ingress",
         "butlers-default-deny-ingress",
     }
@@ -583,12 +523,6 @@ def test_a_rule_widening_an_existing_policy_fails_too():
     host["spec"]["ingress"][0]["from"].append({"ipBlock": {"cidr": "0.0.0.0/0"}})
     found = _offenders(docs, "dev")
     assert any(f.startswith("butlers-host-ingress: ") and "dashboard-api" in f for f in found)
-
-
-def test_a_namespace_only_allow_covering_the_control_session_port_fails():
-    docs = _docs("dev", "butlersControl.enabled=true")
-    found = _offenders([*docs, _widening({"podSelector": {}}, selector={})], "dev")
-    assert any(f.startswith("widening: ") and "butlers-control" in f for f in found)
 
 
 @pytest.mark.parametrize(

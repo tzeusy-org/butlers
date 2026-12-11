@@ -46,29 +46,11 @@ def _budget(pod: dict) -> int:
 
 
 @pytest.mark.parametrize("env", ["dev", "prod"])
-@pytest.mark.parametrize("settings", [(), ("butlersControl.enabled=true",)])
-def test_a_daemon_pod_has_grace_beyond_its_shutdown_budget(env, settings) -> None:
-    deployments = _deployments(env, *settings)
+def test_a_daemon_pod_has_grace_beyond_its_shutdown_budget(env) -> None:
+    deployments = _deployments(env)
     up = deployments["butlers-up"]["spec"]["template"]
     grace = up["spec"]["terminationGracePeriodSeconds"]
     assert grace >= _budget(up) + 20, "butlers-up: margin for pool close and exit"
-
-    if settings:
-        # One daemon, bounded by its own 30s default timeout.
-        control = deployments["butlers-control"]["spec"]["template"]
-        assert control["spec"]["terminationGracePeriodSeconds"] >= 30 + 20
-
-
-def test_the_control_pod_grace_follows_the_daemon_timeout_value() -> None:
-    deployments = _deployments(
-        "dev",
-        "butlersControl.enabled=true",
-        "shutdown.daemonTimeoutSeconds=50",
-        "shutdown.graceMarginSeconds=25",
-    )
-    control = deployments["butlers-control"]["spec"]["template"]
-
-    assert control["spec"]["terminationGracePeriodSeconds"] == 75
 
 
 def test_the_budget_and_margin_come_from_values() -> None:

@@ -17,15 +17,10 @@ spec:
       labels:
         {{- include "butlers.selector" (dict "root" . "component" "butlers-up") | nindent 8 }}
     spec:
-      {{- $egress := dict "root" . "component" "butlers-up" }}
-      {{- with (include "butlers.egressRelayPod" $egress) }}{{ . | nindent 6 }}{{- end }}
-      {{- if and .Values.servicePlaneAuth.enabled .Values.butlersControl.enabled }}
-      serviceAccountName: butlers-up
-      {{- end }}
       terminationGracePeriodSeconds: {{ add .Values.shutdown.budgetSeconds .Values.shutdown.graceMarginSeconds }}
       securityContext:
         sysctls:
-          - {name: net.ipv4.ip_local_reserved_ports, value: "41100-41112"}
+          - {name: net.ipv4.ip_local_reserved_ports, value: "41100"}
       initContainers:
         {{- include "butlers.waitFor" (dict "root" . "name" "dashboard-api" "url" "http://dashboard-api:41200/health") | nindent 8 }}
         {{- include "butlers.oauthGate" . | nindent 8 }}
@@ -34,27 +29,17 @@ spec:
           image: {{ include "butlers.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           # Execute the sealed installed environment; never resolve dependencies at startup.
-          command: ["/app/scripts/dev_entrypoint.sh", "butlers/up", "butlers", "up"{{ if .Values.butlersControl.enabled }}, "--exclude", "switchboard"{{ end }}{{ if .Values.servicePlaneAuth.healthTLS.enabled }}, "--health-tls-dir", "/var/run/butlers-health-tls", "--health-tls-bind", "$(BUTLERS_UP_POD_IP)"{{ end }}]
+          command: ["/app/scripts/dev_entrypoint.sh", "butlers/up", "butlers", "up"]
           ports:
-            - {name: daemon, containerPort: {{ if .Values.butlersControl.enabled }}41101{{ else }}41100{{ end }}}
+            - {name: daemon, containerPort: 41100}
           env:
             {{- include "butlers.postgresEnv" . | nindent 12 }}
             - {name: HOME, value: /root}
-            {{- if .Values.servicePlaneAuth.healthTLS.enabled }}
-            - name: BUTLERS_UP_POD_IP
-              valueFrom:
-                fieldRef: {fieldPath: status.podIP}
-            {{- end }}
-            {{- if .Values.butlersControl.enabled }}
-            {{- include "butlers.switchboardClientEnv" . | nindent 12 }}
-            {{- end }}
             - {name: BUTLERS_SWITCHBOARD_URL, value: "http://dashboard-api:41200"}
             - {name: DASHBOARD_URL, value: "https://{{ $u.host }}/{{ $u.dashboardPrefix }}"}
             - {name: WHATSAPP_BRIDGE_SOCKET, value: /tmp/wa-bridge/bridge.sock}
-            - {name: BUTLERS_MAX_GLOBAL_SESSIONS, value: "{{ include "butlers.domainSessionCapacity" . }}"}
+            - {name: BUTLERS_MAX_GLOBAL_SESSIONS, value: "{{ .Values.butlersUp.maxGlobalSessions }}"}
             - {name: BUTLERS_SHUTDOWN_BUDGET_S, value: "{{ .Values.shutdown.budgetSeconds }}"}
-            {{- include "butlers.servicePlaneEnv" . | nindent 12 }}
-            {{- with (include "butlers.egressProxyEnv" $egress | trim) }}{{ . | nindent 12 }}{{- end }}
           readinessProbe:
             httpGet: {path: /health, port: daemon}
             periodSeconds: 5
@@ -69,36 +54,16 @@ spec:
           resources:
             {{- toYaml .Values.butlersUp.resources | nindent 12 }}
           volumeMounts:
-            {{- with (include "butlers.switchboardCAMount" .) }}{{ . | nindent 12 }}{{- end }}
-            {{- if .Values.servicePlaneAuth.healthTLS.enabled }}
-            - {name: health-serving-tls, mountPath: /var/run/butlers-health-tls, readOnly: true}
-            {{- end }}
             - {name: logs, mountPath: /app/logs}
             - {name: wa-bridge, mountPath: /tmp/wa-bridge}
             {{- range list "claude" "codex" "opencode" "gemini" }}
             - {name: runtime-home, mountPath: /root/.{{ . }}, subPath: {{ . }}}
             {{- end }}
             {{- include "butlers.verifiersMount" . | nindent 12 }}
-            {{- with (include "butlers.servicePlaneAccountMount" $egress) }}{{ . | nindent 12 }}{{- end }}
-            {{- if and .Values.servicePlaneAuth.enabled .Values.butlersControl.enabled }}
-            - {name: workload-token, mountPath: /var/run/secrets/butlers/workload, readOnly: true}
-            {{- end }}
             # Public MCP proposal importer (RFC 0039 D9/D13): the mcp_proposals_reader
             # password, read from a file by the Relationship job, never an env var.
             - {name: mcp-proposals-reader, mountPath: /etc/butlers/mcp-proposals-reader, readOnly: true}
-        {{- with (include "butlers.egressRelayContainer" $egress | trim) }}{{ . | nindent 8 }}{{- end }}
       volumes:
-        {{- with (include "butlers.switchboardCAVolume" .) }}{{ . | nindent 8 }}{{- end }}
-        {{- if .Values.servicePlaneAuth.healthTLS.enabled }}
-        - name: health-serving-tls
-          secret:
-            secretName: {{ required "Health TLS requires servingSecretName" .Values.servicePlaneAuth.healthTLS.servingSecretName | quote }}
-            items:
-              - {key: tls.crt, path: tls.crt}
-              - {key: tls.key, path: tls.key}
-        {{- end }}
-        {{- with (include "butlers.egressRelayVolume" $egress) }}{{ . | nindent 8 }}{{- end }}
-        {{- with (include "butlers.servicePlaneAccountVolume" $egress) }}{{ . | nindent 8 }}{{- end }}
         {{- include "butlers.logsVolume" . | nindent 8 }}
         - name: wa-bridge
           persistentVolumeClaim: {claimName: {{ .Release.Name }}-wa-bridge}
@@ -113,19 +78,9 @@ spec:
             defaultMode: 0400
             items:
               - {key: password, path: password}
-        {{- if and .Values.servicePlaneAuth.enabled .Values.butlersControl.enabled }}
-        # Domain daemons present this to the control plane's named relays (one audience, pod-bound).
-        - name: workload-token
-          projected:
-            sources:
-              - serviceAccountToken:
-                  audience: butlers.service-relay.v1
-                  path: butlers.service-relay.v1
-                  expirationSeconds: {{ .Values.servicePlaneAuth.tokenExpirationSeconds }}
-        {{- end }}
 ---
-# Every butler daemon listens on 41100-41112 inside the pod; dashboard-api
-# (BUTLERS_HOST=butlers-up) and connectors address them by this name.
+# Jarvis Super-Butler listens on 41100 inside the pod; dashboard-api
+# (BUTLERS_HOST=butlers-up) and connectors address it by this Service.
 apiVersion: v1
 kind: Service
 metadata:
@@ -136,7 +91,4 @@ spec:
   selector:
     {{- include "butlers.selector" (dict "root" . "component" "butlers-up") | nindent 4 }}
   ports:
-    {{- $first := ternary 41101 41100 .Values.butlersControl.enabled }}
-    {{- range $p := untilStep (int $first) 41113 1 }}
-    - {name: p{{ $p }}, port: {{ $p }}, targetPort: {{ $p }}}
-    {{- end }}
+    - {name: p41100, port: 41100, targetPort: 41100}

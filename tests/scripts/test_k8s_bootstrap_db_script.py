@@ -140,41 +140,77 @@ def test_deploy_target_bootstraps_the_deployed_tag_before_helm(fake_repo: Path) 
     helm = shutil.which("helm")
     if helm is None:
         pytest.skip("helm unavailable; make ordering completed")
-    models = {}
-    for mode in ("cohost", "split"):
-        rendered = subprocess.run(
-            [
-                helm,
-                "template",
-                "butlers",
-                str(_REPO_ROOT / "deploy/helm/butlers"),
-                "-f",
-                str(_REPO_ROOT / "deploy/helm/butlers/values.dev.yaml"),
-                "--set",
-                "trackerEgress.enabled=false",
-                "--set",
-                "egressPolicy.enabled=false",
-                "--set",
-                "database.host=db.invalid",
-                "--set",
-                "image.tag=fixture",
-                "--set",
-                "frontendImage.tag=fixture",
-                "--set",
-                "butlersControl.enabled=" + ("true" if mode == "split" else "false"),
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        import yaml
+    rendered = subprocess.run(
+        [
+            helm,
+            "template",
+            "butlers",
+            str(_REPO_ROOT / "deploy/helm/butlers"),
+            "-f",
+            str(_REPO_ROOT / "deploy/helm/butlers/values.dev.yaml"),
+            "--set",
+            "trackerEgress.enabled=false",
+            "--set",
+            "egressPolicy.enabled=false",
+            "--set",
+            "database.host=db.invalid",
+            "--set",
+            "image.tag=fixture",
+            "--set",
+            "frontendImage.tag=fixture",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    import yaml
 
-        models[mode] = {
-            doc["metadata"]["name"]: doc
-            for doc in yaml.safe_load_all(rendered.stdout)
-            if doc and doc["kind"] == "Deployment"
-        }
-        (fake_repo / (mode + ".yaml")).write_text(rendered.stdout)
+    cohost_deployments = {
+        doc["metadata"]["name"]: doc
+        for doc in yaml.safe_load_all(rendered.stdout)
+        if doc and doc["kind"] == "Deployment"
+    }
+    (fake_repo / "cohost.yaml").write_text(rendered.stdout)
+
+    # Synthesize a legacy split fixture to verify the preflight still refuses an
+    # active leftover `butlers-control` deployment during transition to Jarvis.
+    legacy_domains_model = copy.deepcopy(cohost_deployments["butlers-up"])
+    legacy_domains_model["spec"]["template"]["spec"]["containers"][0]["command"] = [
+        "/app/scripts/dev_entrypoint.sh",
+        "butlers/up",
+        "butlers",
+        "up",
+        "--exclude",
+        "switchboard",
+    ]
+    legacy_control_model = copy.deepcopy(cohost_deployments["butlers-up"])
+    legacy_control_model["metadata"]["name"] = "butlers-control"
+    legacy_control_model["spec"]["selector"]["matchLabels"]["app.kubernetes.io/component"] = (
+        "butlers-control"
+    )
+    legacy_control_model["spec"]["template"]["metadata"]["labels"][
+        "app.kubernetes.io/component"
+    ] = "butlers-control"
+    legacy_control_model["spec"]["template"]["spec"]["containers"][0]["name"] = "butlers-control"
+    legacy_control_model["spec"]["template"]["spec"]["containers"][0]["command"] = [
+        "/app/scripts/dev_entrypoint.sh",
+        "butlers/control",
+        "butlers",
+        "control",
+        "--profile",
+        "KEY_ABSENT_STAGE",
+        "--config",
+        "roster/switchboard",
+        "--session-host",
+        "0.0.0.0",
+    ]
+    models = {
+        "cohost": cohost_deployments,
+        "split": {"butlers-up": legacy_domains_model, "butlers-control": legacy_control_model},
+    }
+    (fake_repo / "split.yaml").write_text(
+        yaml.safe_dump_all([legacy_domains_model, legacy_control_model])
+    )
 
     def deployment(mode, role="butlers-up", *, replicas=1):
         value = copy.deepcopy(models[mode][role])
