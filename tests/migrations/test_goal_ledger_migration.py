@@ -52,7 +52,6 @@ BOOTSTRAP_RUNTIME_ROLES = frozenset(
                 "home",
                 "lifestyle",
                 "messenger",
-                "qa",
                 "relationship",
                 "switchboard",
                 "travel",

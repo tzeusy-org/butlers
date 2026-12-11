@@ -94,7 +94,6 @@ _FLEET_SCHEMAS: tuple[str, ...] = (
     "home",
     "lifestyle",
     "messenger",
-    "qa",
     "relationship",
     "switchboard",
     "travel",

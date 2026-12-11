@@ -43,12 +43,9 @@ from butlers.api.routers.dashboard_briefing import (
     _fetch_board_state,
     _fetch_dashboard_state,
     _fetch_notifications_state,
-    _fetch_qa_state,
     _is_missing_relation_error,
     _map_board_rows,
     _owner_local_now,
-    _qa_attention_item,
-    _qa_attention_items,
     get_cache,
     get_dashboard_briefing,
 )
@@ -634,551 +631,6 @@ class TestIsMissingRelationError:
 
 
 # ---------------------------------------------------------------------------
-# _fetch_qa_state
-# ---------------------------------------------------------------------------
-
-
-class TestFetchQaState:
-    async def test_no_shared_pool_is_legitimately_absent(self):
-        db = MagicMock()
-        db.credential_shared_pool.side_effect = KeyError("no shared pool")
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert qa_state is None
-        assert degraded is False
-
-    async def test_missing_table_is_legitimately_absent(self):
-        db = MagicMock()
-        pool = AsyncMock()
-        pool.fetchrow = AsyncMock(side_effect=RuntimeError('relation "qa_patrols" does not exist'))
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert qa_state is None
-        assert degraded is False
-
-    async def test_generic_failure_is_degraded(self):
-        db = MagicMock()
-        pool = AsyncMock()
-        pool.fetchrow = AsyncMock(side_effect=RuntimeError("connection dropped"))
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert qa_state is None
-        assert degraded is True
-
-    async def test_error_patrol_without_detail_reads_as_failure_and_active_case_count(self):
-        db = MagicMock()
-        pool = AsyncMock()
-
-        pool.fetchrow = AsyncMock(return_value=Record({"status": "error", "error_detail": None}))
-        pool.fetch = AsyncMock(return_value=[])
-        pool.fetchval = AsyncMock(return_value=2)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is False
-        assert qa_state == {
-            "circuit_breaker_tripped": False,
-            "circuit_breaker_consecutive_failures": 0,
-            "circuit_breaker_dominant_cause": None,
-            "last_patrol_failed": True,
-            "publication_paused": {
-                "enabled": False,
-                "state": "paused",
-                "held_proposals": 0,
-                "blocker": "bu-mc01y5.7",
-                "since": None,
-            },
-            "active_cases_now": 2,
-        }
-        assert (
-            "started_at >= NOW() - INTERVAL '24 hours'" in pool.fetchrow.await_args_list[0].args[0]
-        )
-        assert "started_at <= NOW()" in pool.fetchrow.await_args_list[0].args[0]
-
-    @pytest.mark.parametrize("status", ["future_status", "failed"])
-    async def test_unknown_persisted_patrol_status_is_not_quiet(self, status: str):
-        db = MagicMock()
-        pool = AsyncMock()
-        pool.fetchrow = AsyncMock(return_value=Record({"status": status, "error_detail": None}))
-        pool.fetch = AsyncMock(return_value=[])
-        pool.fetchval = AsyncMock(return_value=0)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is False
-        assert qa_state is not None
-        assert qa_state["last_patrol_failed"] is False
-        assert qa_state["last_patrol_status_unknown"] is True
-
-    @pytest.mark.parametrize(
-        "status",
-        ["running", "clean", "findings_dispatched", "suppressed", "skipped_overlap"],
-    )
-    async def test_canonical_non_error_patrol_never_infers_failure_from_error_detail(
-        self, status: str
-    ):
-        db = MagicMock()
-        pool = AsyncMock()
-        pool.fetchrow = AsyncMock(
-            return_value=Record({"status": status, "error_detail": "legacy detail"})
-        )
-        pool.fetch = AsyncMock(return_value=[])
-        pool.fetchval = AsyncMock(return_value=0)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is False
-        assert qa_state is not None
-        assert qa_state["last_patrol_failed"] is False
-
-    async def test_circuit_breaker_tripped_feeds_qa_state(self):
-        """bu-y2xqi: a tripped breaker with no failed patrol / novel signal
-        must still surface -- this is the exact drift the bead pins."""
-        db = MagicMock()
-        pool = AsyncMock()
-
-        pool.fetchrow = AsyncMock(return_value=Record({"status": "clean", "error_detail": None}))
-        pool.fetch = AsyncMock(return_value=[Record({"status": "failed"}) for _ in range(5)])
-        pool.fetchval = AsyncMock(return_value=0)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is False
-        assert qa_state == {
-            "circuit_breaker_tripped": True,
-            "circuit_breaker_consecutive_failures": 5,
-            "circuit_breaker_dominant_cause": "execution_failure",
-            "last_patrol_failed": False,
-            "publication_paused": {
-                "enabled": False,
-                "state": "paused",
-                "held_proposals": 0,
-                "blocker": "bu-mc01y5.7",
-                "since": None,
-            },
-            "active_cases_now": 0,
-        }
-
-    async def test_circuit_breaker_untripped_feeds_qa_state(self):
-        db = MagicMock()
-        pool = AsyncMock()
-
-        pool.fetchrow = AsyncMock(return_value=Record({"status": "clean", "error_detail": None}))
-        pool.fetch = AsyncMock(return_value=[Record({"status": "failed"}) for _ in range(2)])
-        pool.fetchval = AsyncMock(return_value=0)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is False
-        assert qa_state["circuit_breaker_tripped"] is False
-        assert qa_state["circuit_breaker_consecutive_failures"] == 2
-
-    async def test_circuit_breaker_query_failure_degrades_without_discarding_patrol_signal(self):
-        """A breaker-query failure (distinct table from qa_patrols) must not
-        blank out the patrol-derived signal already successfully fetched."""
-        db = MagicMock()
-        pool = AsyncMock()
-
-        pool.fetchrow = AsyncMock(return_value=Record({"status": "error", "error_detail": None}))
-        pool.fetch = AsyncMock(side_effect=RuntimeError("connection dropped"))
-        pool.fetchval = AsyncMock(return_value=0)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is True
-        assert qa_state == {
-            "circuit_breaker_tripped": False,
-            "circuit_breaker_consecutive_failures": 0,
-            "circuit_breaker_dominant_cause": None,
-            "last_patrol_failed": True,
-            "publication_paused": {
-                "enabled": False,
-                "state": "paused",
-                "held_proposals": 0,
-                "blocker": "bu-mc01y5.7",
-                "since": None,
-            },
-            "active_cases_now": 0,
-        }
-
-    async def test_circuit_breaker_missing_table_is_legitimately_absent(self):
-        """healing_attempts un-provisioned is legitimately absent, not degraded."""
-        db = MagicMock()
-        pool = AsyncMock()
-
-        pool.fetchrow = AsyncMock(return_value=Record({"status": "clean", "error_detail": None}))
-        pool.fetch = AsyncMock(
-            side_effect=RuntimeError('relation "healing_attempts" does not exist')
-        )
-        pool.fetchval = AsyncMock(return_value=0)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is False
-        assert qa_state["circuit_breaker_tripped"] is False
-
-    async def test_active_case_query_failure_keeps_a_successful_patrol_signal(self):
-        """A partial QA source outage must not turn an error patrol into a quiet state."""
-        db = MagicMock()
-        pool = AsyncMock()
-        pool.fetchrow = AsyncMock(return_value=Record({"status": "error", "error_detail": None}))
-        pool.fetchval = AsyncMock(side_effect=RuntimeError("healing attempts unavailable"))
-        pool.fetch = AsyncMock(return_value=[])
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is True
-        assert qa_state == {
-            "circuit_breaker_tripped": False,
-            "circuit_breaker_consecutive_failures": 0,
-            "circuit_breaker_dominant_cause": None,
-            "last_patrol_failed": True,
-            "publication_paused": {
-                "enabled": False,
-                "state": "paused",
-                "held_proposals": 0,
-                "blocker": "bu-mc01y5.7",
-                "since": None,
-            },
-            "active_cases_now": 0,
-        }
-        # The breaker query remains independently attempted after the
-        # active-case query fails, rather than returning before it can add a
-        # stronger signal.
-        pool.fetch.assert_awaited_once()
-
-    async def test_active_publication_paused_condition_populates_qa_state(self):
-        """bu-ejow5p.6: active qa_publication_capability condition surfaces in qa_state."""
-        db = MagicMock()
-        pool = AsyncMock()
-        since = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
-        pool.fetchrow = AsyncMock(
-            side_effect=[
-                Record({"status": "clean", "error_detail": None}),
-                Record(
-                    {
-                        "source": "qa_publication_capability",
-                        "first_detected_at": since,
-                        "metadata": {"held_proposals": 6, "blocker": "bu-mc01y5.7"},
-                    }
-                ),
-            ]
-        )
-        pool.fetch = AsyncMock(return_value=[])
-        pool.fetchval = AsyncMock(return_value=0)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is False
-        assert qa_state is not None
-        assert qa_state["publication_paused"] == {
-            "enabled": False,
-            "state": "paused",
-            "held_proposals": 6,
-            "blocker": "bu-mc01y5.7",
-            "since": since.isoformat(),
-        }
-
-    async def test_publication_condition_ledger_failure_marks_qa_degraded(self):
-        """bu-ejow5p.6: an unreadable infra_conditions ledger yields degraded_sources=['qa']."""
-        db = MagicMock()
-        pool = AsyncMock()
-        pool.fetchrow = AsyncMock(
-            side_effect=[
-                Record({"status": "clean", "error_detail": None}),
-                RuntimeError("infra_conditions read failed"),
-            ]
-        )
-        pool.fetch = AsyncMock(return_value=[])
-        pool.fetchval = AsyncMock(return_value=0)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is True
-        assert qa_state is not None
-        assert "publication_paused" not in qa_state
-
-    async def test_publication_disabled_with_zero_held_proposals_falls_back_to_wiring(self):
-        """bu-ejow5p.6: when no active condition row exists yet (held_proposals=0), briefing
-        probes publisher wiring so it agrees with /api/qa/summary and Overview."""
-        db = MagicMock()
-        pool = AsyncMock()
-        pool.fetchrow = AsyncMock(
-            side_effect=[
-                Record({"status": "clean", "error_detail": None}),
-                None,
-            ]
-        )
-        pool.fetch = AsyncMock(return_value=[])
-        pool.fetchval = AsyncMock(return_value=0)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is False
-        assert qa_state is not None
-        assert qa_state["publication_paused"] == {
-            "enabled": False,
-            "state": "paused",
-            "held_proposals": 0,
-            "blocker": "bu-mc01y5.7",
-            "since": None,
-        }
-        items = _qa_attention_items(qa_state)
-        assert len(items) == 1
-        assert items[0]["severity"] == "medium"
-        assert "bu-mc01y5.7" in items[0]["description"]
-
-    async def test_publication_wiring_probe_failure_marks_qa_degraded(self, monkeypatch):
-        """bu-ejow5p.6: a failed publisher-wiring fallback probe degrades the 'qa' source."""
-        from butlers.core.qa import publisher_wiring
-
-        def _broken() -> bool:
-            raise RuntimeError("publisher wiring unreadable")
-
-        monkeypatch.setattr(publisher_wiring, "production_publisher_wired", _broken)
-        db = MagicMock()
-        pool = AsyncMock()
-        pool.fetchrow = AsyncMock(
-            side_effect=[
-                Record({"status": "clean", "error_detail": None}),
-                None,
-            ]
-        )
-        pool.fetch = AsyncMock(return_value=[])
-        pool.fetchval = AsyncMock(return_value=0)
-        db.credential_shared_pool.return_value = pool
-
-        qa_state, degraded = await _fetch_qa_state(db)
-
-        assert degraded is True
-        assert qa_state is not None
-        assert "publication_paused" not in qa_state
-
-
-# ---------------------------------------------------------------------------
-# _qa_attention_item: mirrors model.ts::summarizeQaState's priority order
-# ---------------------------------------------------------------------------
-
-
-class TestQaAttentionItem:
-    def test_none_state_returns_none(self):
-        assert _qa_attention_item(None) is None
-
-    def test_all_quiet_returns_none(self):
-        state = {
-            "last_patrol_failed": False,
-            "novel_findings": 0,
-            "dispatched_investigations": 0,
-            "active_cases_now": 0,
-        }
-        assert _qa_attention_item(state) is None
-
-    def test_failed_patrol_wins_over_everything(self):
-        state = {
-            "last_patrol_failed": True,
-            "novel_findings": 5,
-            "dispatched_investigations": 5,
-        }
-        item = _qa_attention_item(state)
-        assert item["severity"] == "high"
-        assert item["description"] == "QA patrol failed"
-
-    def test_unknown_patrol_status_surfaces_as_attention(self):
-        state = {
-            "last_patrol_failed": False,
-            "last_patrol_status_unknown": True,
-            "novel_findings": 0,
-            "dispatched_investigations": 0,
-            "active_cases_now": 0,
-        }
-
-        item = _qa_attention_item(state)
-
-        assert item == {
-            "severity": "high",
-            "type": "qa",
-            "butler": "qa",
-            "description": "QA patrol status unknown",
-            "link": "/qa",
-            "source": "qa",
-        }
-
-    def test_completed_dispatches_are_activity_not_attention(self):
-        state = {
-            "last_patrol_failed": False,
-            "novel_findings": 3,
-            "dispatched_investigations": 2,
-            "active_cases_now": 0,
-        }
-        assert _qa_attention_item(state) is None
-
-    def test_novel_findings_without_active_case_are_not_attention(self):
-        state = {
-            "last_patrol_failed": False,
-            "novel_findings": 1,
-            "dispatched_investigations": 0,
-            "active_cases_now": 0,
-        }
-        assert _qa_attention_item(state) is None
-
-    def test_active_cases_surface_as_attention(self):
-        state = {
-            "last_patrol_failed": False,
-            "novel_findings": 0,
-            "dispatched_investigations": 0,
-            "active_cases_now": 2,
-        }
-        item = _qa_attention_item(state)
-        assert item["severity"] == "medium"
-        assert item["description"] == "2 active QA investigations"
-        assert item["occurrences"] == 2
-
-    def test_circuit_breaker_tripped_wins_over_everything(self):
-        """bu-y2xqi: mirrors model.ts::summarizeQaState checking
-        circuit_breaker.tripped BEFORE last_patrol_failed."""
-        state = {
-            "circuit_breaker_tripped": True,
-            "circuit_breaker_consecutive_failures": 5,
-            "last_patrol_failed": True,
-            "novel_findings": 5,
-            "dispatched_investigations": 5,
-            "active_cases_now": 2,
-        }
-        item = _qa_attention_item(state)
-        assert item["severity"] == "high"
-        assert "circuit breaker tripped" in item["description"]
-        assert "5 consecutive failures" in item["description"]
-        assert item["occurrences"] == 5
-
-    def test_circuit_breaker_names_its_cause_when_known(self):
-        state = {
-            "circuit_breaker_tripped": True,
-            "circuit_breaker_consecutive_failures": 5,
-            "circuit_breaker_dominant_cause": "publisher_unconfigured",
-        }
-        item = _qa_attention_item(state)
-        assert item["description"] == (
-            "QA circuit breaker open: no publisher configured (5 consecutive failures)"
-        )
-
-    def test_circuit_breaker_without_a_cause_keeps_the_tripped_wording(self):
-        state = {"circuit_breaker_tripped": True, "circuit_breaker_consecutive_failures": 5}
-        assert "circuit breaker tripped" in _qa_attention_item(state)["description"]
-
-    def test_circuit_breaker_tripped_singular_failure_count(self):
-        state = {
-            "circuit_breaker_tripped": True,
-            "circuit_breaker_consecutive_failures": 1,
-            "last_patrol_failed": False,
-            "novel_findings": 0,
-            "dispatched_investigations": 0,
-            "active_cases_now": 0,
-        }
-        item = _qa_attention_item(state)
-        assert "1 consecutive failure)" in item["description"]
-
-    def test_circuit_breaker_untripped_falls_through_to_failed_patrol(self):
-        state = {
-            "circuit_breaker_tripped": False,
-            "circuit_breaker_consecutive_failures": 0,
-            "last_patrol_failed": True,
-            "novel_findings": 0,
-            "dispatched_investigations": 0,
-            "active_cases_now": 0,
-        }
-        item = _qa_attention_item(state)
-        assert item["description"] == "QA patrol failed"
-
-    def test_missing_circuit_breaker_key_is_treated_as_untripped(self):
-        """Backward-compat: a qa_state dict without the new keys (e.g. an
-        older cached shape) must not raise and must fall through normally."""
-        state = {
-            "last_patrol_failed": False,
-            "novel_findings": 0,
-            "dispatched_investigations": 0,
-            "active_cases_now": 0,
-        }
-        assert _qa_attention_item(state) is None
-
-    def test_paused_publication_yields_one_amber_item_with_held_count_and_blocker(self):
-        state = {
-            "circuit_breaker_tripped": False,
-            "last_patrol_failed": False,
-            "active_cases_now": 0,
-            "publication_paused": {
-                "enabled": False,
-                "state": "paused",
-                "held_proposals": 6,
-                "blocker": "bu-mc01y5.7",
-            },
-        }
-        items = _qa_attention_items(state)
-        assert len(items) == 1
-        item = items[0]
-        assert item["severity"] == "medium"
-        assert "6 fixes drafted and held" in item["description"]
-        assert "bu-mc01y5.7" in item["description"]
-        assert "executions healthy" in item["description"]
-        assert item["link"] == "/qa?state=unpublished&since=all"
-        assert item["occurrences"] == 6
-
-    def test_genuine_breaker_trip_ranks_above_paused_publication_and_both_show(self):
-        state = {
-            "circuit_breaker_tripped": True,
-            "circuit_breaker_consecutive_failures": 5,
-            "circuit_breaker_dominant_cause": "execution_failure",
-            "last_patrol_failed": False,
-            "publication_paused": {
-                "enabled": False,
-                "state": "paused",
-                "held_proposals": 4,
-                "blocker": "bu-mc01y5.7",
-            },
-        }
-        items = _qa_attention_items(state)
-        assert len(items) == 2
-        assert items[0]["severity"] == "high"
-        assert "circuit breaker open" in items[0]["description"]
-        assert items[1]["severity"] == "medium"
-        assert "4 fixes drafted and held" in items[1]["description"]
-        assert "bu-mc01y5.7" in items[1]["description"]
-
-    def test_publication_only_trip_while_paused_remaps_to_single_amber_gate(self):
-        state = {
-            "circuit_breaker_tripped": True,
-            "circuit_breaker_consecutive_failures": 5,
-            "circuit_breaker_dominant_cause": "publisher_unconfigured",
-            "last_patrol_failed": False,
-            "publication_paused": {
-                "enabled": False,
-                "state": "paused",
-                "held_proposals": 5,
-                "blocker": "bu-mc01y5.7",
-            },
-        }
-        items = _qa_attention_items(state)
-        assert len(items) == 1
-        assert items[0]["severity"] == "medium"
-        assert "5 fixes drafted and held" in items[0]["description"]
-
-
-# ---------------------------------------------------------------------------
 # _fetch_audit_issues (unchanged shared CTE, now returns a degraded flag)
 # ---------------------------------------------------------------------------
 
@@ -1283,9 +735,8 @@ def _patch_all_sources(
     board=([], [], False),
     approvals=(0, False),
     notifications=(0, False),
-    qa=(None, False),
 ):
-    """Patch all four new-source fetchers at once; audit still hits the pool."""
+    """Patch all three non-audit fetchers at once; audit still hits the pool."""
     return (
         patch(
             "butlers.api.routers.dashboard_briefing._fetch_board_state",
@@ -1299,10 +750,6 @@ def _patch_all_sources(
             "butlers.api.routers.dashboard_briefing._fetch_notifications_state",
             new=AsyncMock(return_value=notifications),
         ),
-        patch(
-            "butlers.api.routers.dashboard_briefing._fetch_qa_state",
-            new=AsyncMock(return_value=qa),
-        ),
     )
 
 
@@ -1312,7 +759,7 @@ class TestFetchDashboardState:
         pool = _make_owner_pool()
 
         patches = _patch_all_sources()
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
@@ -1328,7 +775,7 @@ class TestFetchDashboardState:
         pool = _make_owner_pool()
 
         patches = _patch_all_sources(notifications=(3, False))
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
@@ -1350,32 +797,13 @@ class TestFetchDashboardState:
         pool = _make_owner_pool()
 
         patches = _patch_all_sources(approvals=(2, False))
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
 
         assert len(state["attention_items"]) == 1
         assert state["attention_items"][0]["type"] == "approval"
-
-    async def test_qa_state_feeds_an_attention_item(self):
-        now = datetime(2026, 5, 13, 15, 59, tzinfo=UTC)
-        pool = _make_owner_pool()
-        qa_state = {
-            "last_patrol_failed": True,
-            "novel_findings": 0,
-            "dispatched_investigations": 0,
-        }
-
-        patches = _patch_all_sources(qa=(qa_state, False))
-        with patches[0], patches[1], patches[2], patches[3]:
-            state = await _fetch_dashboard_state(
-                pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
-            )
-
-        assert len(state["attention_items"]) == 1
-        assert state["attention_items"][0]["type"] == "qa"
-        assert state["attention_items"][0]["severity"] == "high"
 
     async def test_board_attention_and_statuses_are_threaded_through(self):
         now = datetime(2026, 5, 13, 15, 59, tzinfo=UTC)
@@ -1384,7 +812,7 @@ class TestFetchDashboardState:
         board_statuses = [{"name": "calendar", "status": "down"}]
 
         patches = _patch_all_sources(board=(board_attention, board_statuses, False))
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
@@ -1398,7 +826,6 @@ class TestFetchDashboardState:
             ({"board": ([], [], True)}, "board"),
             ({"approvals": (0, True)}, "approvals"),
             ({"notifications": (0, True)}, "notifications"),
-            ({"qa": (None, True)}, "qa"),
         ],
     )
     async def test_each_source_failure_is_named_in_degraded_sources(self, kwargs, expected_source):
@@ -1406,7 +833,7 @@ class TestFetchDashboardState:
         pool = _make_owner_pool()
 
         patches = _patch_all_sources(**kwargs)
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
@@ -1420,7 +847,7 @@ class TestFetchDashboardState:
         pool.fetchrow = AsyncMock(return_value=None)
 
         patches = _patch_all_sources()
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
@@ -1434,7 +861,7 @@ class TestFetchDashboardState:
         pool = _make_owner_pool()
 
         patches = _patch_all_sources(board=([], [], True))
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
@@ -1442,15 +869,15 @@ class TestFetchDashboardState:
         assert classify(state) == "degraded"
         assert classify(state) != "quiet"
 
-    async def test_all_five_fetches_run_concurrently(self):
-        """The five state fetches are dispatched via asyncio.gather, not serially."""
+    async def test_all_four_fetches_run_concurrently(self):
+        """The four state fetches are dispatched via asyncio.gather, not serially."""
         now = datetime(2026, 5, 13, 15, 59, tzinfo=UTC)
         started: list[str] = []
         all_started = asyncio.Event()
 
         async def _gate(name, result):
             started.append(name)
-            if len(started) >= 5:
+            if len(started) >= 4:
                 all_started.set()
             await asyncio.wait_for(all_started.wait(), timeout=1.0)
             return result
@@ -1472,9 +899,6 @@ class TestFetchDashboardState:
         async def _notifications(*a, **k):
             return await _gate("notifications", (0, False))
 
-        async def _qa(*a, **k):
-            return await _gate("qa", (None, False))
-
         with (
             patch(
                 "butlers.api.routers.dashboard_briefing._fetch_board_state",
@@ -1488,17 +912,13 @@ class TestFetchDashboardState:
                 "butlers.api.routers.dashboard_briefing._fetch_notifications_state",
                 new=AsyncMock(side_effect=_notifications),
             ),
-            patch(
-                "butlers.api.routers.dashboard_briefing._fetch_qa_state",
-                new=AsyncMock(side_effect=_qa),
-            ),
         ):
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
 
-        assert all_started.is_set(), "Not all five fetches started concurrently"
-        assert set(started) == {"audit", "board", "approvals", "notifications", "qa"}
+        assert all_started.is_set(), "Not all four fetches started concurrently"
+        assert set(started) == {"audit", "board", "approvals", "notifications"}
         assert state["attention_items"] == []
 
 
@@ -1532,7 +952,7 @@ class TestAuditDerivedAttentionItems:
         )
 
         patches = _patch_all_sources()
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
@@ -1571,7 +991,6 @@ class TestAuditDerivedAttentionItems:
             patches[0],
             patches[1],
             patches[2],
-            patches[3],
             patch(
                 "butlers.api.routers.dashboard_briefing.elaborate_llm",
                 new=AsyncMock(return_value=None),
@@ -1607,7 +1026,7 @@ class TestAuditDerivedAttentionItems:
         )
 
         patches = _patch_all_sources()
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
@@ -1636,7 +1055,7 @@ class TestAuditDerivedAttentionItems:
         )
 
         patches = _patch_all_sources()
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )
@@ -1673,7 +1092,7 @@ class TestOverviewTotals:
             approvals=(1, False),
             notifications=(2, False),
         )
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2]:
             state = await _fetch_dashboard_state(
                 pool, now, db=MagicMock(), configs=[], mgr=MagicMock(), pricing=MagicMock()
             )

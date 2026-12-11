@@ -122,7 +122,6 @@ excluded) for a quoted `"Asia/Singapore"` outside comments, one row per file.
 | `frontend/src/lib/tz-format.ts` | `DEFAULT_TZ` for timestamp formatting | bu-enbrs2 | switch-time, no code until `OWNER_CLOCK_LIVE` |
 | `frontend/src/hooks/use-time-window.ts` | `OWNER_TZ_DEFAULT` for time windows | bu-enbrs2 | switch-time, no code until `OWNER_CLOCK_LIVE` |
 | `frontend/src/components/overview/model.ts` | overview owner zone fallback | bu-enbrs2 | switch-time, no code until `OWNER_CLOCK_LIVE` |
-| `frontend/src/components/qa/utils.ts` | QA detected-time default zone | bu-enbrs2 | switch-time, no code until `OWNER_CLOCK_LIVE` |
 <!-- /census -->
 
 ## Feeder replay and retention

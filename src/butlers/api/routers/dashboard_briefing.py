@@ -84,15 +84,6 @@ from butlers.api.models import ApiResponse
 from butlers.api.projection_grants import ACTIVE_GRANTS_LIVENESS_SQL, liveness_attention_items
 from butlers.core.general_settings import load_general_settings
 from butlers.core.pricing import PricingConfig
-from butlers.core.qa import publisher_wiring
-from butlers.core.qa.breaker_state import cause_label
-from butlers.core.qa.patrol_status import is_valid_patrol_status
-from butlers.core.qa.publication_condition import (
-    PUBLICATION_PAUSE_BLOCKER,
-    format_publication_paused_summary,
-    get_active_publication_condition,
-    is_publication_disabled_cause,
-)
 from butlers.credential_store import CredentialStore
 
 logger = logging.getLogger(__name__)
@@ -250,7 +241,7 @@ async def _fetch_dashboard_state(
         },
     }
 
-    # Run all six independent fetches concurrently; each is internally
+    # Run all five independent fetches concurrently; each is internally
     # guarded and never raises (a failure degrades that source's contribution
     # to empty/None plus a `degraded=True` flag -- see classify.classify).
     (
@@ -258,14 +249,12 @@ async def _fetch_dashboard_state(
         board_result,
         approvals_result,
         notifications_result,
-        qa_result,
         projections_result,
     ) = await asyncio.gather(
         _fetch_audit_issues(pool),
         _fetch_board_state(configs, mgr, db, pricing),
         _fetch_approvals_state(db),
         _fetch_notifications_state(db, now=now),
-        _fetch_qa_state(db),
         _fetch_projection_liveness(pool, now),
         return_exceptions=False,
     )
@@ -274,7 +263,6 @@ async def _fetch_dashboard_state(
     board_attention, butler_statuses, board_degraded = board_result
     approvals_pending, approvals_degraded = approvals_result
     failed_notifications, notifications_degraded = notifications_result
-    qa_state, qa_degraded = qa_result
     projection_attention, projections_degraded = projections_result
 
     attention_items: list[dict] = []
@@ -321,8 +309,6 @@ async def _fetch_dashboard_state(
             }
         )
 
-    attention_items.extend(_qa_attention_items(qa_state))
-
     attention_items.extend(projection_attention)
 
     degraded_sources = []
@@ -334,8 +320,6 @@ async def _fetch_dashboard_state(
         degraded_sources.append("approvals")
     if notifications_degraded:
         degraded_sources.append("notifications")
-    if qa_degraded:
-        degraded_sources.append("qa")
     if projections_degraded:
         degraded_sources.append("projections")
 
@@ -548,308 +532,11 @@ async def _fetch_notifications_state(
 
 
 def _is_missing_relation_error(exc: Exception, table: str) -> bool:
-    """Return whether *exc* indicates *table* simply does not exist yet.
-
-    Mirrors notifications.py::_is_missing_notifications_table_error and
-    memory.py::_is_missing_memory_schema_error -- an un-migrated table is the
-    expected case for a deployment that has not provisioned the QA module,
-    NOT a degraded source. Any other exception is a genuine failure.
-    """
+    """Return whether *exc* indicates *table* simply does not exist yet."""
     if exc.__class__.__name__ == "UndefinedTableError":
         return True
     msg = str(exc).lower()
     return "relation" in msg and table in msg and "does not exist" in msg
-
-
-async def _fetch_qa_state(db: DatabaseManager) -> tuple[dict | None, bool]:
-    """Return (qa_state, degraded).
-
-    qa_state mirrors the fields GET /api/qa/summary exposes that
-    frontend/src/components/overview/model.ts::summarizeQaState reads to
-    decide whether QA needs an attention row: the circuit-breaker tripped
-    state (checked FIRST, mirroring summarizeQaState -- bu-y2xqi), a
-    noncanonical latest patrol status, the last non-running patrol's recent
-    ``error`` state, and active investigation count.
-    ``None`` when the QA tables are not provisioned (legitimately absent, not
-    degraded).
-    """
-    try:
-        pool = db.credential_shared_pool()
-    except KeyError:
-        return None, False
-
-    try:
-        last_patrol = await pool.fetchrow(
-            """
-            SELECT status
-            FROM public.qa_patrols
-            WHERE status != 'running'
-              AND started_at >= NOW() - INTERVAL '24 hours'
-              AND started_at <= NOW()
-            ORDER BY started_at DESC
-            LIMIT 1
-            """
-        )
-    except Exception as exc:
-        if _is_missing_relation_error(exc, "qa_patrols"):
-            return None, False
-        logger.warning("Could not fetch QA state for briefing: %s", exc)
-        return None, True
-
-    # Active cases are a distinct source table.  Its failure must mark QA
-    # degraded without discarding a successful patrol signal above.
-    degraded = False
-    active_cases_now = 0
-    try:
-        active_cases_now = await pool.fetchval(
-            """
-            SELECT COUNT(*)
-            FROM public.healing_attempts
-            WHERE qa_patrol_id IS NOT NULL
-              AND status IN ('dispatch_pending', 'investigating', 'pr_open')
-            """
-        )
-    except Exception as exc:
-        if not _is_missing_relation_error(exc, "healing_attempts"):
-            logger.warning("Could not fetch active QA cases for briefing: %s", exc)
-            degraded = True
-
-    # Circuit breaker: reuse qa.py's canonical computation (the SAME
-    # launched-attempt + latest-reset filter GET /api/qa/summary and the
-    # dispatch-admission gate use) rather than reimplementing it here. This
-    # is a distinct table (public.healing_attempts) from qa_patrols above, so
-    # its own failure degrades the QA source without discarding the
-    # patrol-derived signal already fetched -- mirrors the
-    # per-pool-failure-but-keep-going pattern in _fetch_approvals_state.
-    circuit_breaker_tripped = False
-    circuit_breaker_consecutive_failures = 0
-    circuit_breaker_dominant_cause: str | None = None
-    try:
-        from butlers.api.routers.qa import (
-            _CIRCUIT_BREAKER_THRESHOLD,
-            _breaker_cause_fields,
-            _compute_circuit_breaker_state,
-            _fetch_recent_circuit_breaker_rows,
-        )
-        from butlers.core.qa.breaker_state import EXTRA_ROWS_FOR_BACKOFF
-
-        cb_rows = await _fetch_recent_circuit_breaker_rows(
-            pool,
-            limit=_CIRCUIT_BREAKER_THRESHOLD + EXTRA_ROWS_FOR_BACKOFF,
-            include_detail=True,
-        )
-        _, circuit_breaker_consecutive_failures, circuit_breaker_tripped = (
-            _compute_circuit_breaker_state(
-                cb_rows[:_CIRCUIT_BREAKER_THRESHOLD], threshold=_CIRCUIT_BREAKER_THRESHOLD
-            )
-        )
-        circuit_breaker_dominant_cause = _breaker_cause_fields(
-            cb_rows, threshold=_CIRCUIT_BREAKER_THRESHOLD
-        )["dominant_cause"]
-    except Exception as exc:
-        if _is_missing_relation_error(exc, "healing_attempts") or _is_missing_relation_error(
-            exc, "breaker_resets"
-        ):
-            pass
-        else:
-            logger.warning("Could not fetch QA circuit breaker state for briefing: %s", exc)
-            degraded = True
-
-    # Standing publication-capability condition (bu-ejow5p.6): read from the
-    # durable infra_conditions ledger. A ledger query failure degrades the 'qa'
-    # source so the briefing never reads as calmly healthy over a blind read.
-    # When no active condition row exists yet (for example held_proposals == 0
-    # before any proposal is drafted) and QA has patrolled, fall back to the
-    # live publisher wiring so briefing and /api/qa/summary / Overview agree.
-    publication_paused: dict[str, Any] | None = None
-    pub_ledger_failed = False
-    try:
-        pub_cond = await get_active_publication_condition(pool)
-        if pub_cond is not None:
-            meta = pub_cond.get("metadata")
-            meta_dict = meta if isinstance(meta, dict) else {}
-            first_detected = pub_cond.get("first_detected_at")
-            publication_paused = {
-                "enabled": False,
-                "state": "paused",
-                "held_proposals": int(meta_dict.get("held_proposals") or 0),
-                "blocker": str(meta_dict.get("blocker") or PUBLICATION_PAUSE_BLOCKER),
-                "since": (
-                    first_detected.isoformat()
-                    if isinstance(first_detected, datetime)
-                    else first_detected
-                ),
-            }
-    except Exception as exc:
-        if _is_missing_relation_error(exc, "infra_conditions"):
-            pass
-        else:
-            logger.warning("Could not fetch QA publication condition for briefing: %s", exc)
-            degraded = True
-            pub_ledger_failed = True
-
-    if publication_paused is None and not pub_ledger_failed and last_patrol is not None:
-        try:
-            pub_enabled = bool(publisher_wiring.production_publisher_wired())
-        except Exception as exc:
-            logger.warning("Could not probe QA publication capability for briefing: %s", exc)
-            degraded = True
-        else:
-            if not pub_enabled:
-                publication_paused = {
-                    "enabled": False,
-                    "state": "paused",
-                    "held_proposals": 0,
-                    "blocker": PUBLICATION_PAUSE_BLOCKER,
-                    "since": None,
-                }
-
-    last_patrol_status = str(last_patrol["status"]) if last_patrol is not None else None
-    last_patrol_status_unknown = bool(
-        last_patrol_status is not None and not is_valid_patrol_status(last_patrol_status)
-    )
-
-    return (
-        {
-            "circuit_breaker_tripped": circuit_breaker_tripped,
-            "circuit_breaker_consecutive_failures": circuit_breaker_consecutive_failures,
-            "circuit_breaker_dominant_cause": circuit_breaker_dominant_cause,
-            # ``error`` is the canonical terminal patrol failure.  Detail is
-            # optional diagnostic context, never a second failure signal.
-            "last_patrol_failed": bool(last_patrol_status == "error"),
-            # Preserve the raw persisted value for the patrol API; this derived
-            # marker only prevents an aggregate briefing from becoming calm.
-            **({"last_patrol_status_unknown": True} if last_patrol_status_unknown else {}),
-            **(
-                {"publication_paused": publication_paused} if publication_paused is not None else {}
-            ),
-            "active_cases_now": int(active_cases_now or 0),
-        },
-        degraded,
-    )
-
-
-def _qa_attention_items(qa_state: dict | None) -> list[dict]:
-    """Return ordered attention items for QA state.
-
-    Mirrors ``frontend/src/components/overview/model.ts::qaAttentionRows``:
-    genuine circuit-breaker trip > unknown patrol status > recent failed patrol >
-    standing paused-publication gate > active investigations.
-
-    When a genuine execution breaker trip and a paused-publication condition are
-    both present, the breaker item ranks first and the paused item still appears
-    second. When publication is paused and the breaker is tripped ONLY on a
-    publication-disabled cause, the standing amber gate replaces the critical
-    breaker row.
-    """
-    if qa_state is None:
-        return []
-
-    pub = qa_state.get("publication_paused") or qa_state.get("publication")
-    pub_paused = bool(
-        isinstance(pub, dict) and (pub.get("state") == "paused" or pub.get("enabled") is False)
-    )
-    dominant_cause = qa_state.get("circuit_breaker_dominant_cause")
-    is_pub_only_trip = bool(
-        qa_state.get("circuit_breaker_tripped")
-        and pub_paused
-        and is_publication_disabled_cause(dominant_cause)
-    )
-    has_genuine_breaker_trip = bool(
-        qa_state.get("circuit_breaker_tripped") and not is_pub_only_trip
-    )
-
-    items: list[dict] = []
-
-    if has_genuine_breaker_trip:
-        n = qa_state.get("circuit_breaker_consecutive_failures", 0)
-        cause = cause_label(dominant_cause)
-        failures = f"{n} consecutive failure{'' if n == 1 else 's'}"
-        # severity="high" -- the briefing's attention-item vocabulary tops
-        # out at "high" (no "critical" tier); this mirrors
-        # attention_item_from_audit_group_row's "briefing maps critical to
-        # high for display" convention. The Overview attention list's own
-        # row for this same signal renders its finer "critical" severity
-        # directly from summarizeQaState.
-        items.append(
-            {
-                "severity": "high",
-                "type": "qa",
-                "butler": "qa",
-                "description": (
-                    f"QA circuit breaker open: {cause} ({failures})"
-                    if cause
-                    else f"QA circuit breaker tripped ({failures})"
-                ),
-                "link": "/qa",
-                "occurrences": n,
-                "source": "qa",
-            }
-        )
-    elif qa_state.get("last_patrol_status_unknown"):
-        items.append(
-            {
-                "severity": "high",
-                "type": "qa",
-                "butler": "qa",
-                "description": "QA patrol status unknown",
-                "link": "/qa",
-                "source": "qa",
-            }
-        )
-    elif qa_state.get("last_patrol_failed"):
-        items.append(
-            {
-                "severity": "high",
-                "type": "qa",
-                "butler": "qa",
-                "description": "QA patrol failed",
-                "link": "/qa",
-                "source": "qa",
-            }
-        )
-
-    if pub_paused and isinstance(pub, dict):
-        held = int(pub.get("held_proposals") or 0)
-        blocker = str(pub.get("blocker") or PUBLICATION_PAUSE_BLOCKER)
-        paused_item: dict[str, Any] = {
-            "severity": "medium",
-            "type": "qa",
-            "butler": "qa",
-            "description": format_publication_paused_summary(
-                held,
-                blocker=blocker,
-                executions_healthy=not has_genuine_breaker_trip,
-            ),
-            "link": "/qa?state=unpublished&since=all",
-            "source": "qa",
-        }
-        if held > 0:
-            paused_item["occurrences"] = held
-        items.append(paused_item)
-        return items
-
-    if not items and qa_state.get("active_cases_now", 0) > 0:
-        n = qa_state["active_cases_now"]
-        items.append(
-            {
-                "severity": "medium",
-                "type": "qa",
-                "butler": "qa",
-                "description": f"{n} active QA investigation{'' if n == 1 else 's'}",
-                "link": "/qa",
-                "occurrences": n,
-                "source": "qa",
-            }
-        )
-
-    return items
-
-
-def _qa_attention_item(qa_state: dict | None) -> dict | None:
-    """Return the highest-priority attention item for QA state, or None."""
-    items = _qa_attention_items(qa_state)
-    return items[0] if items else None
 
 
 async def _owner_local_now(pool: Any, *, utc_now: datetime | None = None) -> datetime:

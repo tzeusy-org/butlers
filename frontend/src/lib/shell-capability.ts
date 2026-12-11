@@ -149,7 +149,6 @@ const _PUBLIC_SHELL_CAPABILITIES_INPUT: readonly ShellCapabilityInput[] = [
   // deep-link and cmdk-recall destination. See ChatPage.tsx.
   { path: "/chat", label: "Chat", keywords: ["chat", "switchboard", "conversation", "talk to butlers"], family: "overview", placement: null, chord: "l", discoverability: "global", loader: page(() => import("@/pages/ChatPage.tsx")) },
   { path: "/butlers", label: "Butlers", keywords: ["staff", "agents"], family: "butler", placement: { section: "Main", order: 1, icon: "butlers" }, chord: "b", discoverability: "global", loader: page(() => import("@/pages/ButlersPage.tsx")) },
-  { path: "/qa", label: "QA", keywords: ["quality", "patrol"], family: "operations", placement: { section: "Main", order: 2, butler: "qa", badgeKey: "qa-escalations", badgeVariant: "red", icon: "qa" }, chord: "q", discoverability: "global", loader: page(() => import("@/pages/QaOverviewPage.tsx")) },
   { path: "/ingestion", label: "Ingestion", keywords: ["dispatch", "timeline", "events"], family: "ingestion", placement: { section: "Main", order: 3, icon: "ingestion" }, subnav: { order: 0, end: true, label: "Timeline" }, chord: "e", discoverability: "global", loader: page(() => import("@/pages/IngestionTimelinePage.tsx")), queryWarmup: ingestionEventWarmup },
   { path: "/approvals", label: "Approvals", keywords: ["pending", "review"], family: "operations", placement: { section: "Main", order: 4, icon: "approvals", badgeKey: "approvals-pending", badgeVariant: "amber" }, chord: "p", discoverability: "global", loader: page(() => import("@/pages/ApprovalsPage.tsx")) },
   // Held channels, with release and replace; a failed read says unavailable, never clear.
@@ -223,8 +222,6 @@ const _PUBLIC_SHELL_CAPABILITIES_INPUT: readonly ShellCapabilityInput[] = [
   { path: "/decision-sets/:setId", label: "Decision set", keywords: ["decision", "approval", "review"], family: "detail", placement: null, dynamic: "context-only", discoverability: "context-only", loader: page(() => import("@/pages/DecisionSetPage.tsx")) },
   // Opened from the "was this you?" notification link; no warmup, it reads one question on demand.
   { path: "/security/:eventId", label: "Security question", keywords: ["security", "account", "alert"], family: "detail", placement: null, dynamic: "context-only", discoverability: "context-only", loader: page(() => import("@/pages/SecurityQuestionPage.tsx")) },
-  { path: "/qa/patrols/:patrolId", label: "QA patrol detail", keywords: ["qa", "patrol"], family: "detail", placement: null, dynamic: "context-only", discoverability: "context-only", loader: page(() => import("@/pages/QaPatrolDetailPage.tsx")) },
-  { path: "/qa/investigations/:attemptId", label: "QA investigation detail", keywords: ["qa", "investigation"], family: "detail", placement: null, dynamic: "context-only", discoverability: "context-only", loader: page(() => import("@/pages/QaInvestigationDetailPage.tsx")) },
 ];
 
 /** One typed source for all shell projections. `contextPolicy` is derived

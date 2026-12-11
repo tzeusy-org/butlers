@@ -1912,9 +1912,7 @@ const TRIGGER_SOURCES: string[] = [
   "tick",
   "classification",
   "schedule",
-  "healing",
   "retry",
-  "qa",
   "extraction",
   "external",
 ];

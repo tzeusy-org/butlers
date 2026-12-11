@@ -32,7 +32,7 @@ import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal
 
@@ -43,15 +43,9 @@ from butlers.core.control_plane_identity import (
     READINESS_CHECK_KEYS,
     DashboardProbeRoleView,
 )
-from butlers.core.qa.patrol_provenance import (
-    QUALIFYING_PATROL_STATUSES,
-    QUALIFYING_PATROLS_SINCE_SQL,
-)
 
 TIMEOUT_MARGIN_S: Final[float] = 600.0
-REQUIRED_PATROL_CADENCES: Final[int] = 2
 REQUIRED_OBSERVER_CYCLES: Final[int] = 2
-REQUIRED_QA_PATROLS: Final[int] = 2
 DEFAULT_POLL_INTERVAL_S: Final[float] = 15.0
 DEFAULT_READY_URL: Final[str] = "http://localhost:41200/ready"
 MAX_READY_BYTES: Final[int] = 1024
@@ -64,7 +58,6 @@ GATE_CATEGORIES: Final[tuple[str, ...]] = (
     "readiness_unavailable",
     "evidence_unavailable",
     "observer_cycles",
-    "qa_patrol_cycles",
     "sustained_window",
 )
 FAILURE_CATEGORIES: Final[tuple[str, ...]] = READINESS_CHECK_KEYS + GATE_CATEGORIES
@@ -79,30 +72,25 @@ Rollback = Literal["not_required", "recommended", "operator_review"]
 class SustainedReadinessPolicy:
     """Validated cadence-derived bounds for one deployment wait."""
 
-    patrol_interval_s: float
     longest_ttl_s: float
     timeout_s: float | None = None
     poll_interval_s: float = DEFAULT_POLL_INTERVAL_S
 
     def __post_init__(self) -> None:
-        for name in ("patrol_interval_s", "longest_ttl_s", "poll_interval_s"):
+        for name in ("longest_ttl_s", "poll_interval_s"):
             value = getattr(self, name)
             if not isinstance(value, int | float) or value <= 0:
                 raise ValueError(f"{name} must be positive")
         if self.timeout_s is not None and self.timeout_s < self.minimum_timeout_s:
             raise ValueError(
                 f"readiness timeout {self.timeout_s:g}s is below the derived minimum "
-                f"{self.minimum_timeout_s:g}s (two QA patrol cadences + longest liveness "
+                f"{self.minimum_timeout_s:g}s (longest liveness "
                 f"TTL + {TIMEOUT_MARGIN_S:g}s margin); the deployment could never pass its gate"
             )
 
     @property
     def minimum_timeout_s(self) -> float:
-        return (
-            REQUIRED_PATROL_CADENCES * self.patrol_interval_s
-            + self.longest_ttl_s
-            + TIMEOUT_MARGIN_S
-        )
+        return self.longest_ttl_s + TIMEOUT_MARGIN_S
 
     @property
     def effective_timeout_s(self) -> float:
@@ -111,11 +99,10 @@ class SustainedReadinessPolicy:
 
 @dataclass(frozen=True)
 class SustainedReadinessTarget:
-    """Everything one wait needs: policy, expected roster, and QA contract digest."""
+    """Everything one wait needs: policy and expected roster."""
 
     policy: SustainedReadinessPolicy
     expected: tuple[str, ...]
-    qa_digest: str
     ready_url: str = DEFAULT_READY_URL
 
     def __post_init__(self) -> None:
@@ -130,23 +117,13 @@ def resolve_target(
     ready_url: str = DEFAULT_READY_URL,
     poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
 ) -> SustainedReadinessTarget:
-    """Derive the wait from Git roster entries (``name``, ``liveness_ttl_seconds``,
-    ``qa_patrol_contract``). Missing QA coverage or TTLs refuse rather than guess."""
+    """Derive the wait from Git roster entries (``name``, ``liveness_ttl_seconds``)."""
     if not roster:
         raise ValueError("roster is empty; readiness cannot be derived")
-    contracts = [
-        entry.qa_patrol_contract
-        for entry in roster
-        if getattr(entry, "qa_patrol_contract", None) is not None
-    ]
-    if len(contracts) != 1:
-        raise ValueError("exactly one enabled QA patrol contract is required")
     ttls = [getattr(entry, "liveness_ttl_seconds", None) for entry in roster]
     if not all(type(ttl) is int and ttl > 0 for ttl in ttls):
         raise ValueError("every roster butler needs a positive liveness_ttl_seconds")
-    contract = contracts[0]
     policy = SustainedReadinessPolicy(
-        patrol_interval_s=float(contract.patrol_interval_minutes * 60),
         longest_ttl_s=float(max(ttls)),  # type: ignore[type-var]
         timeout_s=timeout_s,
         poll_interval_s=poll_interval_s,
@@ -154,7 +131,6 @@ def resolve_target(
     return SustainedReadinessTarget(
         policy=policy,
         expected=tuple(sorted(entry.name for entry in roster)),
-        qa_digest=contract.digest,
         ready_url=ready_url,
     )
 
@@ -165,14 +141,12 @@ class EvidenceSample:
 
     ``observer_span`` is the (oldest, newest) healthy receiver observation over
     the expected non-paused daemons, or ``None`` when any is unobserved,
-    ineligible, or the query failed. ``patrols`` lists qualifying
-    ``(id, completed_at)`` rows after the window start, or ``None`` on failure.
+    ineligible, or the query failed.
     """
 
     ready: bool | None
     failing_checks: tuple[str, ...] = ()
     observer_span: tuple[datetime, datetime] | None = None
-    patrols: tuple[tuple[str, datetime], ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -183,7 +157,6 @@ class ReadinessReceipt:
     rollback: Rollback
     failing_categories: tuple[str, ...]
     observer_cycles: int
-    qa_patrols: int
     sustained_s: float
     elapsed_s: float
     timeout_s: float
@@ -195,7 +168,6 @@ class ReadinessReceipt:
                 "rollback": self.rollback,
                 "failing_categories": list(self.failing_categories),
                 "observer_cycles": self.observer_cycles,
-                "qa_patrols": self.qa_patrols,
                 "sustained_s": round(self.sustained_s, 1),
                 "elapsed_s": round(self.elapsed_s, 1),
                 "timeout_s": round(self.timeout_s, 1),
@@ -213,17 +185,11 @@ class SustainedReadinessGate:
     started_at: float
     observer_cycles: int = 0
     _observer_boundary: datetime | None = None
-    _patrol_ids: set[str] = field(default_factory=set)
-    _last_patrol_at: datetime | None = None
     _sustained_since: float | None = None
     _last: EvidenceSample | None = None
 
     def __post_init__(self) -> None:
         self._observer_boundary = self.window_start
-
-    @property
-    def qa_patrols(self) -> int:
-        return len(self._patrol_ids)
 
     def observe(self, sample: EvidenceSample, now: float) -> bool:
         """Fold one poll in; return True once deployment completion is proven."""
@@ -238,12 +204,6 @@ class SustainedReadinessGate:
         if span is not None and boundary is not None and span[0] > boundary:
             self.observer_cycles += 1
             self._observer_boundary = span[1]
-        for patrol_id, completed_at in sorted(sample.patrols or (), key=lambda p: (p[1], p[0])):
-            if completed_at <= self.window_start or patrol_id in self._patrol_ids:
-                continue
-            if self._last_patrol_at is None or completed_at > self._last_patrol_at:
-                self._patrol_ids.add(patrol_id)
-                self._last_patrol_at = completed_at
         return not self._missing(now)
 
     def _sustained_s(self, now: float) -> float:
@@ -258,8 +218,6 @@ class SustainedReadinessGate:
             missing.extend(c for c in last.failing_checks if c in READINESS_CHECK_KEYS)
         if self.observer_cycles < REQUIRED_OBSERVER_CYCLES:
             missing.append("observer_cycles")
-        if self.qa_patrols < REQUIRED_QA_PATROLS:
-            missing.append("qa_patrol_cycles")
         if self._sustained_s(now) <= self.policy.longest_ttl_s:
             missing.append("sustained_window")
         return missing
@@ -271,7 +229,7 @@ class SustainedReadinessGate:
         missing = self._missing(now)
         passed = not missing
         last = self._last
-        if not passed and last is not None and (last.observer_span is None or last.patrols is None):
+        if not passed and last is not None and last.observer_span is None:
             missing.append("evidence_unavailable")
         rollback: Rollback
         if passed:
@@ -286,7 +244,6 @@ class SustainedReadinessGate:
             rollback=rollback,
             failing_categories=ordered,
             observer_cycles=self.observer_cycles,
-            qa_patrols=self.qa_patrols,
             sustained_s=self._sustained_s(now),
             elapsed_s=now - self.started_at,
             timeout_s=self.policy.effective_timeout_s,
@@ -342,13 +299,6 @@ async def read_observer_span(
     return min(observed), max(observed)
 
 
-async def read_patrols(pool: Any, digest: str, since: datetime) -> tuple[tuple[str, datetime], ...]:
-    rows = await pool.fetch(
-        QUALIFYING_PATROLS_SINCE_SQL, list(QUALIFYING_PATROL_STATUSES), digest, since
-    )
-    return tuple((str(row["id"]), row["completed_at"]) for row in rows)
-
-
 async def await_sustained_readiness(
     target: SustainedReadinessTarget,
     pool: Any,
@@ -392,7 +342,6 @@ async def await_sustained_readiness(
                         rollback="recommended",
                         failing_categories=("evidence_unavailable",),
                         observer_cycles=0,
-                        qa_patrols=0,
                         sustained_s=0.0,
                         elapsed_s=now - started,
                         timeout_s=policy.effective_timeout_s,
@@ -407,8 +356,7 @@ async def await_sustained_readiness(
                     read_ready(client, target.ready_url), READY_REQUEST_TIMEOUT_S + 1.0
                 ) or (None, ())
                 span = await bounded(read_observer_span(pool, target.expected))
-                patrols = await bounded(read_patrols(pool, target.qa_digest, gate.window_start))
                 now = clock()
-                if gate.observe(EvidenceSample(ready, failing, span, patrols), now):
+                if gate.observe(EvidenceSample(ready, failing, span), now):
                     return gate.receipt(now)
             await sleep(policy.poll_interval_s)

@@ -119,12 +119,6 @@ ROUTE_CALLERS: tuple[RouteCaller, ...] = (
         "medication_travel_snapshot_service; the route call is the switch-off path.",
     ),
     RouteCaller(
-        "src/butlers/core/qa/relay.py",
-        "QaRelay._try_qa_relay",
-        "named_relay",
-        "qa.report_finding: the QA error relay.",
-    ),
-    RouteCaller(
         "src/butlers/core_tools/_dashboard_system_answer.py",
         "read_system_answer",
         "removed",
@@ -164,12 +158,6 @@ ROUTE_CALLERS: tuple[RouteCaller, ...] = (
         "register_switchboard_tools._dispatch_dashboard_target",
         "removed",
         "Dies with route_to_butler and the dashboard lane.",
-    ),
-    RouteCaller(
-        "src/butlers/core_tools/_switchboard.py",
-        "register_switchboard_tools.file_bug_report",
-        "dashboard_call",
-        "Owner bug report: the dashboard calls qa.report_finding through the service listener.",
     ),
     RouteCaller(
         "src/butlers/modules/calendar_response_fence.py",

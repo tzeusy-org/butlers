@@ -202,87 +202,6 @@ async def test_heartbeat_view_surfaces_registry_row(views_pool: asyncpg.Pool) ->
 
 
 @pytest.mark.asyncio(loop_scope="session")
-async def test_qa_receiver_view_exposes_current_boot_health_without_policy_authority(
-    views_pool: asyncpg.Pool,
-) -> None:
-    from butlers.core.qa.sources.infra_state import InfraStateSource
-
-    now = datetime.now(UTC)
-    name = "qa_receiver_health"
-    await views_pool.execute(
-        """
-        INSERT INTO switchboard.butler_registry
-            (name, endpoint_url, last_seen_at, liveness_ttl_seconds)
-        VALUES ($1, 'http://localhost:41100/mcp', $2, 300)
-        """,
-        name,
-        now - timedelta(hours=2),
-    )
-    await views_pool.execute(
-        """
-        UPDATE switchboard.butler_registry_control_plane
-           SET policy_state = 'quarantined',
-               observed_state = 'healthy',
-               boot_epoch = 2,
-               observed_boot_epoch = 2,
-               healthy_observed_at = $2
-         WHERE name = $1
-        """,
-        name,
-        now,
-    )
-
-    async with views_pool.acquire() as conn:
-        await conn.execute('SET ROLE "butler_qa_rw"')
-        try:
-            row = await conn.fetchrow(
-                "SELECT * FROM public.v_qa_butler_receiver_state WHERE name = $1", name
-            )
-            assert row is not None
-            assert row["observed_state"] == "healthy"
-            assert row["current_boot_observed"] is True
-            assert row["healthy_observed_at"] == now
-            assert "policy_state" not in row.keys()
-            with pytest.raises(asyncpg.InsufficientPrivilegeError):
-                await conn.fetchval(
-                    "SELECT policy_state FROM switchboard.butler_registry_control_plane "
-                    "WHERE name = $1",
-                    name,
-                )
-        finally:
-            await conn.execute("RESET ROLE")
-
-    source = InfraStateSource(pool=views_pool)
-    findings = await source._check_receiver_heartbeats(now)
-    assert not any(f.source_butler == name for f in findings)
-
-    await views_pool.execute(
-        "UPDATE switchboard.butler_registry_control_plane "
-        "SET observed_state = 'unavailable' WHERE name = $1",
-        name,
-    )
-    failed = await views_pool.fetchrow(
-        "SELECT * FROM public.v_qa_butler_receiver_state WHERE name = $1", name
-    )
-    assert failed["observed_state"] == "unavailable"
-    assert failed["healthy_observed_at"] == now
-    findings = await source._check_receiver_heartbeats(now)
-    assert any(f.source_butler == name for f in findings)
-
-    await views_pool.execute(
-        "UPDATE switchboard.butler_registry_control_plane "
-        "SET observed_state = 'healthy', observed_boot_epoch = 1 WHERE name = $1",
-        name,
-    )
-    old_boot = await views_pool.fetchrow(
-        "SELECT * FROM public.v_qa_butler_receiver_state WHERE name = $1", name
-    )
-    assert old_boot["current_boot_observed"] is False
-    findings = await source._check_receiver_heartbeats(now)
-    assert any(f.source_butler == name for f in findings)
-
-
-@pytest.mark.asyncio(loop_scope="session")
 async def test_fleet_board_receiver_projection_ignores_legacy_heartbeat(
     views_pool: asyncpg.Pool,
 ) -> None:
@@ -1381,129 +1300,6 @@ def test_legacy_read_path_ttl_receipt_reclassification_preserves_owner_holds(
     asyncio.run(assert_repair())
 
 
-async def _assert_qa_policy_fence(pool: asyncpg.Pool) -> None:
-    """REQ-staffer-qa-009: the definer must not inherit audit-login authority."""
-    query = "SELECT * FROM public.qa_local_schedule_policy()"
-    roles = await pool.fetch(
-        "SELECT rolname, has_function_privilege(oid, "
-        "'public.qa_local_schedule_policy()', 'EXECUTE') AS can_execute "
-        "FROM pg_roles WHERE rolname ~ '^butler_.*_rw$'"
-    )
-    assert roles
-    assert {row["rolname"] for row in roles if row["can_execute"]} == {"butler_qa_rw"}
-    for role in ("butler_finance_rw", "butler_switchboard_rw"):
-        with pytest.raises(asyncpg.InsufficientPrivilegeError):
-            await _as_role(pool, role, query)
-    with pytest.raises(asyncpg.InsufficientPrivilegeError, match="qa_policy_denied"):
-        await pool.fetch(query)
-    with pytest.raises(asyncpg.InsufficientPrivilegeError):
-        await _as_role(
-            pool,
-            "butler_qa_rw",
-            "SELECT policy_state FROM switchboard.butler_registry_control_plane",
-        )
-    async with pool.acquire() as conn:
-        await conn.execute('SET ROLE "butler_qa_rw"')
-        try:
-            rows = await conn.fetch(query)
-            assert [dict(row) for row in rows] == [
-                {"policy_state": "quarantined", "policy_provenance": "operator"}
-            ]
-            with pytest.raises(asyncpg.UndefinedFunctionError):
-                await conn.fetch("SELECT * FROM public.qa_local_schedule_policy('health')")
-        finally:
-            await conn.execute("RESET ROLE")
-    assert await pool.fetchval("SELECT current_setting('role')") == "none"
-    # PUBLIC is a pseudo-role, so inspect the actual function ACL's public entry.
-    assert not await pool.fetchval(
-        "SELECT EXISTS (SELECT 1 FROM pg_proc p, "
-        "LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a "
-        "WHERE p.oid = 'public.qa_local_schedule_policy()'::regprocedure "
-        "AND a.grantee = 0 AND a.privilege_type = 'EXECUTE')"
-    )
-
-
-async def _assert_qa_policy_results(pool: asyncpg.Pool) -> None:
-    query = "SELECT * FROM public.qa_local_schedule_policy()"
-    pairs = [("active", p) for p in ("none", "legacy_ttl", "operator")]
-    pairs += [(s, p) for s in ("paused", "quarantined") for p in ("legacy_operator", "operator")]
-    pairs += [("review_required", p) for p in ("legacy_ambiguous", "operator")]
-    async with pool.acquire() as reader, pool.acquire() as writer:
-        await reader.execute('SET ROLE "butler_qa_rw"')
-        try:
-            for state, provenance in pairs:
-                # A distinct connection commits each change before the next read.
-                await writer.execute(
-                    "UPDATE switchboard.butler_registry_control_plane "
-                    "SET policy_state=$1, policy_provenance=$2 WHERE name='qa'",
-                    state,
-                    provenance,
-                )
-                assert dict(await reader.fetchrow(query)) == {
-                    "policy_state": state,
-                    "policy_provenance": provenance,
-                }
-            # Simulate damaged storage in a rolled-back transaction: enum validation
-            # must be performed by the read seam, not credited to a table CHECK.
-            with pytest.raises(asyncpg.InvalidParameterValueError, match="qa_policy_malformed"):
-                async with writer.transaction():
-                    constraints = await writer.fetch(
-                        "SELECT conname FROM pg_constraint WHERE conrelid = "
-                        "'switchboard.butler_registry_control_plane'::regclass "
-                        "AND contype='c' AND pg_get_constraintdef(oid) LIKE '%policy_state%'"
-                    )
-                    assert constraints
-                    for constraint in constraints:
-                        quoted = '"' + constraint["conname"].replace('"', '""') + '"'
-                        await writer.execute(
-                            "ALTER TABLE switchboard.butler_registry_control_plane "
-                            f"DROP CONSTRAINT {quoted}"
-                        )
-                    await writer.execute(
-                        "UPDATE switchboard.butler_registry_control_plane "
-                        "SET policy_state='invalid' WHERE name='qa'"
-                    )
-                    await writer.execute('SET LOCAL ROLE "butler_qa_rw"')
-                    await writer.fetch(query)
-            assert await writer.fetchval("SELECT current_setting('role')") == "none"
-            async with writer.transaction():
-                await writer.execute(
-                    "UPDATE switchboard.butler_registry_control_plane "
-                    "SET policy_state='paused', policy_provenance='none' WHERE name='qa'"
-                )
-            with pytest.raises(asyncpg.InvalidParameterValueError, match="qa_policy_malformed"):
-                await reader.fetch(query)
-            async with writer.transaction():
-                await writer.execute(
-                    "DELETE FROM switchboard.butler_registry_control_plane WHERE name='qa'"
-                )
-            with pytest.raises(asyncpg.NoDataFoundError, match="qa_policy_missing"):
-                await reader.fetch(query)
-            await writer.execute(
-                "INSERT INTO switchboard.butler_registry_control_plane "
-                "(name, policy_state, policy_provenance) VALUES ('qa','quarantined','operator')"
-            )
-            # Cancellation while the read waits for a table lock must not pin SET ROLE.
-            async with writer.transaction():
-                await writer.execute(
-                    "LOCK switchboard.butler_registry_control_plane IN ACCESS EXCLUSIVE MODE"
-                )
-                started = asyncio.Event()
-
-                async def blocked_read():
-                    started.set()
-                    await reader.fetch(query)
-
-                task = asyncio.create_task(blocked_read())
-                await started.wait()
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await task
-        finally:
-            await reader.execute("RESET ROLE")
-        assert await reader.fetchval("SELECT current_setting('role')") == "none"
-
-
 def test_registry_policy_rls_survives_bootstrap_grant_replay(postgres_container) -> None:
     db_name = migration_db_name()
     db_url = create_migrated_test_db(
@@ -1526,12 +1322,6 @@ def test_registry_policy_rls_survives_bootstrap_grant_replay(postgres_container)
                 )
                 == "quarantined"
             )
-            await p.execute(
-                "INSERT INTO switchboard.butler_registry (name, endpoint_url) "
-                "VALUES ('qa', 'http://qa:41100/mcp')"
-            )
-            await _assert_qa_policy_results(p)
-            await _assert_qa_policy_fence(p)
         finally:
             await p.close()
 
@@ -1592,7 +1382,6 @@ def test_registry_policy_rls_survives_bootstrap_grant_replay(postgres_container)
                 )
                 == "quarantined"
             )
-            await _assert_qa_policy_fence(p)
         finally:
             await p.close()
 
@@ -1662,23 +1451,10 @@ async def fleet_readiness_env(fleet_readiness_db_url):
 
     from butlers.api.deps import ButlerConnectionInfo
     from butlers.api.readiness import FleetReadiness
-    from butlers.config import load_config
     from butlers.core.control_plane_identity import DashboardProbeRoleView, ShadowCycle
-    from butlers.core.qa.patrol_provenance import contract_from_module_config
     from butlers.core.utils import generate_uuid7_string
 
-    contract = contract_from_module_config(
-        load_config(_THIS_FILE.parents[2] / "roster" / "qa").modules["qa"]
-    )
-    assert contract is not None
-    assert set(contract.enabled_sources) == {
-        "log_scanner",
-        "session_records",
-        "butler_reports",
-        "tool_call_failures",
-        "infra_state",
-    }
-    names = ("general", "qa", "switchboard")
+    names = ("general", "switchboard")
     p = await asyncpg.create_pool(
         fleet_readiness_db_url, min_size=1, max_size=3, init=register_jsonb_codec
     )
@@ -1732,7 +1508,6 @@ async def fleet_readiness_env(fleet_readiness_db_url):
                 ButlerConnectionInfo(
                     name=name,
                     port=41100 + index,
-                    qa_patrol_contract=contract if name == "qa" else None,
                 )
                 for index, name in enumerate(names)
             ],
@@ -1747,137 +1522,27 @@ async def fleet_readiness_env(fleet_readiness_db_url):
             pool=p,
             readiness=readiness,
             clock=clock,
-            contract=contract,
             calls=calls,
         )
     finally:
         await p.close()
 
 
-async def _insert_readiness_patrol(
-    connection,
-    contract,
-    *,
-    status="clean",
-    origin="scheduled",
-    complete=True,
-    digest=None,
-    age_s=10,
-):
-    return await connection.fetchval(
-        "INSERT INTO public.qa_patrols "
-        "(status, origin, discovery_complete, enabled_sources_snapshot, "
-        "enabled_sources_config_digest, sources_polled, started_at, completed_at, "
-        "findings_count, novel_count, dispatched_count) "
-        "VALUES ($1, $2, $3, $4, $5, coalesce($4, '{}'::text[]), "
-        "clock_timestamp() - make_interval(secs => $6::double precision) - interval '1 second', "
-        "CASE WHEN $1 = 'running' THEN NULL ELSE "
-        "clock_timestamp() - make_interval(secs => $6::double precision) END, "
-        "CASE WHEN $2 = 'scheduled' AND $1 IN ('suppressed', 'findings_dispatched') "
-        "THEN 1 ELSE 0 END, "
-        "CASE WHEN $2 = 'scheduled' AND $1 IN ('suppressed', 'findings_dispatched') "
-        "THEN 1 ELSE 0 END, "
-        "CASE WHEN $2 = 'scheduled' AND $1 = 'findings_dispatched' "
-        "THEN 1 ELSE 0 END) RETURNING id",
-        status,
-        origin,
-        complete,
-        list(contract.enabled_sources) if origin is not None else None,
-        (digest or contract.digest) if origin is not None else None,
-        age_s,
-    )
-
-
 async def _readiness_db_state(pool):
-    # Compare full rows, not just counts: sampling must not renew receiver or
-    # patrol timestamps, create episodes, or enqueue attention.
+    # Compare full rows, not just counts: sampling must not renew receiver
+    # timestamps, create episodes, or enqueue attention.
     return [
         await pool.fetchval(
             f"SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]'::jsonb) "
             f"FROM {table} AS t"
         )
         for table in (
-            "public.qa_patrols",
             "switchboard.butler_registry",
             "switchboard.butler_registry_control_plane",
             "public.infra_conditions",
             "public.runtime_attention_outbox",
         )
     ]
-
-
-@pytest.mark.asyncio(loop_scope="session")
-async def test_readiness_real_patrol_provenance_lifetime_and_transaction_visibility(
-    fleet_readiness_env,
-) -> None:
-    env = fleet_readiness_env
-    pool, readiness, contract = env.pool, env.readiness, env.contract
-    assert not (await readiness.sample()).checks["qa_patrol"]
-    # Genuine suppressed discovery is coverage; operator-synthetic suppression
-    # is not. The real SQL must select max QUALIFYING completion, not newest row.
-    for status in ("clean", "suppressed", "findings_dispatched"):
-        await pool.execute("DELETE FROM public.qa_patrols")
-        real = await _insert_readiness_patrol(pool, contract, status=status, age_s=30)
-        assert (await readiness.sample()).ready is True, status
-        real_time = await pool.fetchval(
-            "SELECT completed_at FROM public.qa_patrols WHERE id=$1", real
-        )
-        await _insert_readiness_patrol(
-            pool,
-            contract,
-            status="suppressed",
-            origin="operator_synthetic",
-            complete=False,
-        )
-        assert (await readiness.sample()).ready is True, status
-        await pool.execute(
-            "UPDATE public.qa_patrols SET completed_at = clock_timestamp() "
-            "- make_interval(secs => $2::double precision), "
-            "started_at = clock_timestamp() - make_interval(secs => $2::double precision) "
-            "- interval '1 second' WHERE id = $1",
-            real,
-            contract.overdue_after_s + 60,
-        )
-        assert (await readiness.sample()).checks["qa_patrol"] is False, status
-        assert real_time is not None
-        await pool.execute("DELETE FROM public.qa_patrols WHERE id=$1", real)
-        assert (await readiness.sample()).checks["qa_patrol"] is False  # synthetic only
-
-    for label, kwargs in (
-        ("legacy-null", {"origin": None, "complete": None}),
-        ("incomplete", {"complete": False}),
-        ("wrong-digest", {"digest": "sha256:" + "0" * 64}),
-        ("running", {"status": "running", "complete": False}),
-        ("error", {"status": "error", "complete": False}),
-        ("skipped-overlap", {"status": "skipped_overlap", "complete": False}),
-    ):
-        await pool.execute("DELETE FROM public.qa_patrols")
-        await _insert_readiness_patrol(pool, contract, **kwargs)
-        snapshot = await readiness.sample()
-        assert snapshot.checks["qa_patrol"] is False, label
-        assert all(ok for key, ok in snapshot.checks.items() if key != "qa_patrol"), label
-        await _insert_readiness_patrol(pool, contract)
-        assert (await readiness.sample()).ready is True, label
-
-    await pool.execute("DELETE FROM public.qa_patrols")
-    async with pool.acquire() as writer:
-        transaction = writer.transaction()
-        await transaction.start()
-        try:
-            await _insert_readiness_patrol(writer, contract)
-            assert (await readiness.sample()).checks["qa_patrol"] is False
-        finally:
-            await transaction.rollback()
-        assert (await readiness.sample()).checks["qa_patrol"] is False
-        async with writer.transaction():
-            await _insert_readiness_patrol(writer, contract)
-        assert (await readiness.sample()).ready is True
-    before = await _readiness_db_state(pool)
-    cycle = readiness._last_cycle
-    assert (await readiness.sample()).ready is True
-    assert (await readiness.sample()).ready is True
-    assert await _readiness_db_state(pool) == before
-    assert readiness._last_cycle == cycle
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -1888,14 +1553,13 @@ async def test_readiness_real_receiver_database_observer_and_cached_reads(fleet_
 
     env = fleet_readiness_env
     pool, readiness = env.pool, env.readiness
-    await _insert_readiness_patrol(pool, env.contract)
     assert (await readiness.sample()).ready is True
     await pool.execute(
-        "UPDATE switchboard.butler_registry SET eligibility_state='stale' WHERE name='qa'"
+        "UPDATE switchboard.butler_registry SET eligibility_state='stale' WHERE name='switchboard'"
     )
     assert (await readiness.sample()).ready is True  # legacy activity is not authority
     await pool.execute(
-        "UPDATE switchboard.butler_registry SET eligibility_state='active' WHERE name='qa'"
+        "UPDATE switchboard.butler_registry SET eligibility_state='active' WHERE name='switchboard'"
     )
     original = await pool.fetchval(
         "SELECT to_jsonb(c) FROM switchboard.butler_registry_control_plane c WHERE name='general'"
@@ -1918,7 +1582,6 @@ async def test_readiness_real_receiver_database_observer_and_cached_reads(fleet_
             snapshot = await readiness.sample()
             assert snapshot.checks["roster"] is True, label
             assert snapshot.checks["fleet"] is False, label
-            assert snapshot.checks["qa_patrol"] is True, label
         finally:
             await pool.execute(
                 "UPDATE switchboard.butler_registry_control_plane SET "
@@ -1938,14 +1601,11 @@ async def test_readiness_real_receiver_database_observer_and_cached_reads(fleet_
     )
     try:
         assert (await readiness.sample()).ready is True
-        await pool.execute("DELETE FROM public.qa_patrols")
-        assert (await readiness.sample()).checks["qa_patrol"] is False
     finally:
         await pool.execute(
             "UPDATE switchboard.butler_registry_control_plane SET policy_state='active', "
             "observed_state='healthy' WHERE name='general'"
         )
-    await _insert_readiness_patrol(pool, env.contract)
     assert (await readiness.sample()).ready is True
 
     try:
@@ -1969,11 +1629,11 @@ async def test_readiness_real_receiver_database_observer_and_cached_reads(fleet_
     for complete in (None, False, True):
         readiness._last_cycle = None
         if complete is not None:
-            readiness.note_cycle(ShadowCycle(complete, 3, 3, 0, 3))
+            readiness.note_cycle(ShadowCycle(complete, 2, 2, 0, 2))
             if complete:
                 env.clock.now += 1801  # strictly beyond the actual seeded minimum row TTL
         assert (await readiness.sample()).checks["observer"] is False
-        readiness.note_cycle(ShadowCycle(True, 3, 3, 0, 3))
+        readiness.note_cycle(ShadowCycle(True, 2, 2, 0, 2))
         assert (await readiness.sample()).ready is True
 
     # Rename only inside this scenario's dedicated clone; always restore, even
@@ -2029,5 +1689,5 @@ async def test_readiness_real_receiver_database_observer_and_cached_reads(fleet_
     assert len(env.calls) == calls
     assert readiness._last_cycle == cycle
     assert await _readiness_db_state(pool) == before
-    readiness.note_cycle(ShadowCycle(True, 3, 3, 0, 3))
+    readiness.note_cycle(ShadowCycle(True, 2, 2, 0, 2))
     assert (await readiness.sample()).ready is True

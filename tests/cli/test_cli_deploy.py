@@ -267,7 +267,7 @@ def test_semantic_readiness_is_derived_from_the_roster_and_short_overrides_refus
     assert result.exit_code == 0, result.output
     readiness = captured["config"].readiness
     assert readiness.ready_url == "http://localhost:41200/ready"
-    assert readiness.policy.effective_timeout_s >= 35 * 60
+    assert readiness.policy.effective_timeout_s >= 15 * 60
     assert "Semantic readiness receipt" in result.output
 
 

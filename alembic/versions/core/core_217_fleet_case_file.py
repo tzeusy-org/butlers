@@ -45,7 +45,6 @@ _ALL_RUNTIME_ROLES = (
     "butler_home_rw",
     "butler_lifestyle_rw",
     "butler_messenger_rw",
-    "butler_qa_rw",
     "butler_relationship_rw",
     "butler_switchboard_rw",
     "butler_travel_rw",

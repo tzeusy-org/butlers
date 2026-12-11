@@ -6,7 +6,7 @@ describe("no-window-confirm lint (bu-ep4ks.11)", { timeout: 60_000 }, () => {
     const eslint = new ESLint();
     const [result] = await eslint.lintText(
       'function f() { if (!window.confirm("sure?")) return; }\n',
-      { filePath: "src/pages/QaOverviewPage.tsx" },
+      { filePath: "src/pages/SettingsConsolePage.tsx" },
     );
 
     expect(result.messages).toEqual(
@@ -23,7 +23,7 @@ describe("no-window-confirm lint (bu-ep4ks.11)", { timeout: 60_000 }, () => {
     const eslint = new ESLint();
     const [result] = await eslint.lintText(
       'function f() { if (!confirm("sure?")) return; }\n',
-      { filePath: "src/pages/QaOverviewPage.tsx" },
+      { filePath: "src/pages/SettingsConsolePage.tsx" },
     );
 
     expect(result.messages).toEqual(

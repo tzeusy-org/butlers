@@ -25,7 +25,7 @@ from butlers.testing.migration import (
 
 pytestmark = pytest.mark.integration
 
-_BUTLER_ROLES = ("butler_general_rw", "butler_qa_rw")
+_BUTLER_ROLES = ("butler_general_rw", "butler_health_rw")
 _CONNECTOR_ROLE = "connector_writer"
 _PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 _INSERT = "INSERT INTO public.consolidation_runs (butler, facts_produced) VALUES ('general', 3)"

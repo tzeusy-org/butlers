@@ -18,7 +18,6 @@ import type {
   BoardRow,
   Issue,
   NotificationStats,
-  QaSummary,
 } from "@/api/types";
 import scenarios from "./__fixtures__/attention-contract-scenarios.json";
 import { deriveOverviewTriageModel, type OverviewSeverity } from "./model";
@@ -81,63 +80,6 @@ function notificationStats(
   };
 }
 
-function qaSummary(overrides: Partial<QaSummary> = {}): QaSummary {
-  return {
-    staffer_status: "healthy",
-    last_patrol_at: null,
-    next_patrol_at: null,
-    last_patrol: null,
-    stats_24h: {
-      patrols_completed: 1,
-      total_findings: 0,
-      novel_findings: 0,
-      dispatched_investigations: 0,
-      prs_opened: 0,
-    },
-    stats_all_time: {
-      total_patrols: 1,
-      total_findings: 0,
-      novel_findings: 0,
-      dispatched_investigations: 0,
-      prs_merged: 0,
-      prs_failed: 0,
-      success_rate: 0,
-    },
-    kpis: {
-      prs_landed_24h: 0,
-      mttr_24h_seconds: null,
-      self_resolved_7d_pct: 0,
-      active_cases_now: 0,
-      failed_24h: 0,
-      prs_landed_prior_24h: 0,
-      mttr_prior_24h_seconds: null,
-      self_resolved_prior_7d_pct: null,
-      failed_prior_24h: 0,
-    },
-    active_breakdown: {
-      awaiting_ci: 0,
-      escalated_open_cases: 0,
-    },
-    active_sources: [],
-    circuit_breaker: {
-      tripped: false,
-      consecutive_failures: 0,
-      threshold: 5,
-    },
-    credentials_status: {
-      gh_token_present: null,
-      git_author_name_present: null,
-      git_author_email_present: null,
-      provisioning_hint: null,
-    },
-    port: null,
-    model: null,
-    patrol_interval_minutes: null,
-    runtime_credential_alert: null,
-    ...overrides,
-  };
-}
-
 interface ContractScenario {
   name: string;
   board_rows: Array<{ name: string; activity: BoardRow["activity"] }>;
@@ -156,23 +98,6 @@ interface ContractScenario {
       | "last_seen_at"
     >
   >;
-  qa: {
-    last_patrol_failed: boolean;
-    last_patrol_status_unknown?: boolean;
-    novel_findings: number;
-    dispatched_investigations: number;
-    active_cases_now?: number;
-    circuit_breaker_tripped?: boolean;
-    circuit_breaker_consecutive_failures?: number;
-    circuit_breaker_dominant_cause?: string;
-    publication_paused?: {
-      enabled: boolean;
-      state: "active" | "paused" | "unknown";
-      held_proposals: number;
-      blocker: string | null;
-      since?: string | null;
-    };
-  } | null;
   expect: {
     backend_state_class: string;
     min_attention_rows?: number;
@@ -183,9 +108,6 @@ interface ContractScenario {
     requires_notification_source_row?: boolean;
     requires_butlers_source_row?: boolean;
     hidden_old_issue_groups?: number;
-    requires_qa_activity?: boolean;
-    /** Words the QA attention row must carry; the backend briefing asserts the same string. */
-    qa_attention_text_contains?: string;
   };
 }
 
@@ -221,59 +143,6 @@ describe("attention contract (bu-gcz9e.2, shared fixtures)", () => {
           failed: scenario.failed_notifications,
           source_available: scenario.notifications_source_available,
         }),
-        qaSummary: scenario.qa
-          ? qaSummary({
-              staffer_status: scenario.qa.last_patrol_status_unknown
-                ? "unknown_patrol_status"
-                : "healthy",
-              circuit_breaker: {
-                tripped: scenario.qa.circuit_breaker_tripped ?? false,
-                consecutive_failures:
-                  scenario.qa.circuit_breaker_consecutive_failures ?? 0,
-                dominant_cause: scenario.qa.circuit_breaker_dominant_cause ?? null,
-              },
-              ...(scenario.qa.publication_paused
-                ? {
-                    publication: {
-                      enabled: scenario.qa.publication_paused.enabled,
-                      state: scenario.qa.publication_paused.state,
-                      held_proposals: scenario.qa.publication_paused.held_proposals,
-                      blocker: scenario.qa.publication_paused.blocker,
-                      reason: null,
-                      since: scenario.qa.publication_paused.since ?? null,
-                    },
-                  }
-                : {}),
-              last_patrol: {
-                id: "patrol-contract-1",
-                started_at: "2026-07-12T10:00:00.000Z",
-                completed_at: "2026-07-12T10:05:00.000Z",
-                status: scenario.qa.last_patrol_status_unknown
-                  ? "future_status"
-                  : scenario.qa.last_patrol_failed
-                    ? "error"
-                    : "clean",
-                findings_count: scenario.qa.novel_findings,
-                novel_count: scenario.qa.novel_findings,
-                dispatched_count: scenario.qa.dispatched_investigations,
-                log_lookback_minutes: 60,
-                sources_polled: ["sessions"],
-                error_detail: null,
-              },
-              stats_24h: {
-                patrols_completed: 1,
-                total_findings: scenario.qa.novel_findings,
-                novel_findings: scenario.qa.novel_findings,
-                dispatched_investigations:
-                  scenario.qa.dispatched_investigations,
-                prs_opened: 0,
-              },
-              kpis: {
-                ...qaSummary().kpis,
-                active_cases_now: scenario.qa.active_cases_now ?? 0,
-              },
-            })
-          : null,
         issues: (scenario.issues ?? []).map((issue, index) => ({
           ...issue,
           link: "/issues",
@@ -319,13 +188,6 @@ describe("attention contract (bu-gcz9e.2, shared fixtures)", () => {
         ).toBeGreaterThanOrEqual(worstAllowedRank);
       }
     }
-    if (bounds.qa_attention_text_contains !== undefined) {
-      const qaRow = rows.find((r) => r.kind === "qa");
-      expect(
-        `${qaRow?.title ?? ""} ${qaRow?.detail ?? ""}`,
-        `scenario ${scenario.name}: the QA attention row must name the cause`,
-      ).toContain(bounds.qa_attention_text_contains);
-    }
     if (bounds.requires_degraded_signal) {
       // Mirrors the fleet degraded-source convention (butlers/CLAUDE.md): a
       // source that failed to answer must never render as a truthful
@@ -364,15 +226,6 @@ describe("attention contract (bu-gcz9e.2, shared fixtures)", () => {
     }
     if (bounds.hidden_old_issue_groups !== undefined) {
       expect(model.hiddenOldIssueGroups).toBe(bounds.hidden_old_issue_groups);
-    }
-    if (bounds.requires_qa_activity) {
-      expect(
-        model.nowRows.some(
-          (row) =>
-            row.kind === "qa" && row.label.includes("in the last 24 hours"),
-        ),
-        `scenario ${scenario.name}: expected a time-bounded QA activity row`,
-      ).toBe(true);
     }
   });
 });

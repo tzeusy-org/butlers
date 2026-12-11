@@ -71,10 +71,10 @@ describe("Motion Vocabulary lint", { timeout: 60_000 }, () => {
       "src/components/ui/StateDot.tsx", "src/components/topology/TopologyGraph.tsx",
       "src/components/approvals/approval-teaching-digest.tsx", "src/components/approvals/autonomy-panel.tsx",
       "src/components/approvals/autonomy-suggestions-banner.tsx", "src/components/approvals/rule-promotion-banner.tsx",
-      "src/components/approvals/rule-promotion-stats.tsx", "src/components/butler-detail/ButlerQaInvestigationsTab.tsx",
+      "src/components/approvals/rule-promotion-stats.tsx",
       "src/components/education/CurriculumActions.tsx", "src/components/education/QuizHistoryList.tsx",
       "src/components/ingestion/StatusBadge.tsx", "src/components/ingestion/TimelineTab.tsx",
-      "src/components/ingestion/timeline/HourFlameStrip.tsx", "src/components/qa/PRPanel.tsx",
+      "src/components/ingestion/timeline/HourFlameStrip.tsx",
       "src/components/relationship/ContactChannelCard.tsx", "src/components/schedules/ScheduleTable.tsx",
       "src/components/timeline/TimelineLedger.tsx",
     ]

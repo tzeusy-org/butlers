@@ -40,7 +40,6 @@ READINESS_CHECK_KEYS: tuple[str, ...] = (
     "roster",
     "observer",
     "fleet",
-    "qa_patrol",
     "supervisors",
     "route_canary",
 )

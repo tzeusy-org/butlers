@@ -32,10 +32,6 @@ OP DELETE /api/memory/entities/{entity_id} 261aafa9b8f6
 OP DELETE /api/oauth/google/accounts/{account_id} eb81d6e1fb24
 OP DELETE /api/oauth/google/credentials a75110f3c863
 OP DELETE /api/projections/{projection_id} c36ca2ec3ef8
-OP DELETE /api/qa/dismissals/{fingerprint} f5ea825f2fb5
-OP DELETE /api/qa/known-issues/{fingerprint}/dismiss d557015576ad
-OP DELETE /api/qa/known-issues/{fingerprint}/link 3605308e7600
-OP DELETE /api/qa/settings/allowed-repos/{owner}/{repo} 7cd50ca32136
 OP DELETE /api/relationship/entities/{entity_id} 6a42dc60bbdc
 OP DELETE /api/relationship/entities/{entity_id}/contacts/{predicate}/{value_hash} 6e09857ae6fa
 OP DELETE /api/relationship/entities/{entity_id}/info/{info_id} 1b361473d61e
@@ -223,10 +219,6 @@ OP GET /api/general/stats 1a5709ce3ef1
 OP GET /api/goals da7b15d239e2
 OP GET /api/goals/regions 98a61f85e7e0
 OP GET /api/goals/{goal_id} b6da13beebd4
-OP GET /api/healing/attempts 2cd5f66a765d
-OP GET /api/healing/attempts/{attempt_id} 2fff19aab7b1
-OP GET /api/healing/circuit-breaker 4bc615f5549c
-OP GET /api/healing/dispatch-events d5142189c5d3
 OP GET /api/health b6097a0943ad
 OP GET /api/health/baselines f4a084b42e8d
 OP GET /api/health/briefing 23f0b677e9dd
@@ -329,24 +321,6 @@ OP GET /api/permissions 09f11c49a328
 OP GET /api/preferences bcf14d3c8bc0
 OP GET /api/projections 694326a0694d
 OP GET /api/projections/{projection_id}/glance 31798c257069
-OP GET /api/qa/autonomy/classes d05fc1c1cc14
-OP GET /api/qa/cases bb730e8fbf73
-OP GET /api/qa/cases/{case_id} 9bdab5836e89
-OP GET /api/qa/cases/{case_id}/journal d03323a3ee23
-OP GET /api/qa/circuit-breaker 76aafc5e6e3c
-OP GET /api/qa/dismissals 4f25d1200caa
-OP GET /api/qa/findings/by-attempt/{attempt_id} 652c6721c999
-OP GET /api/qa/handoffs e7ab108b68d4
-OP GET /api/qa/investigations 981ca343b772
-OP GET /api/qa/known-issues c0c840160ca1
-OP GET /api/qa/meta-review c7811ed19e06
-OP GET /api/qa/patrols 715c8c92c9bb
-OP GET /api/qa/patrols/{patrol_id} 7dbceb14069e
-OP GET /api/qa/patrols/{patrol_id}/findings 748526bfd779
-OP GET /api/qa/settings/allowed-repos 6950693f1119
-OP GET /api/qa/settings/repo cf4b4b556a0f
-OP GET /api/qa/summary ba48e7592f7d
-OP GET /api/qa/trends d390b2e71ef0
 OP GET /api/relationship/care/duties af1c72600530
 OP GET /api/relationship/care/occurrences 496c7b9545d9
 OP GET /api/relationship/contacts/overdue 4f0511312eb8
@@ -482,7 +456,6 @@ OP PATCH /api/ingestion/connectors/{connector_type}/{endpoint_identity}/settings
 OP PATCH /api/memory/entities/{entity_id} 8987c6307844
 OP PATCH /api/memory/rules/{rule_id}/retire 091d60016ba6
 OP PATCH /api/notifications/{notification_id}/read 6137507844fa
-OP PATCH /api/qa/settings/allowed-repos/{owner}/{repo} 04687c085713
 OP PATCH /api/relationship/entities/{entity_id}/dunbar-tier b970e7099554
 OP PATCH /api/relationship/entities/{entity_id}/info/{info_id} c06f8e8f06c0
 OP PATCH /api/steam/accounts/{account_id}/config d8799042d28b
@@ -574,7 +547,6 @@ OP POST /api/general/captures 28d95ab17c3a
 OP POST /api/general/projects df7acf3ceebc
 OP POST /api/general/projects/{project_id}/close 381059e537c3
 OP POST /api/general/projects/{project_id}/links 9667bae5c5d3
-OP POST /api/healing/circuit-breaker/reset 78a01fce8390
 OP POST /api/health/conditions 6f2f7e970d20
 OP POST /api/health/meals 1305e289ebd8
 OP POST /api/health/measurements bcdafd46d720
@@ -624,14 +596,6 @@ OP POST /api/owner-policy/terms/{term_id}/loosen a97524d5ed92
 OP POST /api/owner-policy/terms/{term_id}/tighten c79d9a805a95
 OP POST /api/projections 58c43352cca6
 OP POST /api/projections/{projection_id}/rotate 3a12d90d65bb
-OP POST /api/qa/autonomy/promote 2bf2a8261e13
-OP POST /api/qa/circuit-breaker/reset 570b282a22db
-OP POST /api/qa/dev/synthetic-findings 7c3867151090
-OP POST /api/qa/force-patrol e061d785d64e
-OP POST /api/qa/known-issues/{fingerprint}/dismiss 5076b8ce2a52
-OP POST /api/qa/known-issues/{fingerprint}/link 0a30d685ae3d
-OP POST /api/qa/settings/allowed-repos c266d311aaea
-OP POST /api/qa/settings/repo/sync 22d317681c49
 OP POST /api/relationship/care/duties dec3d9fe105a
 OP POST /api/relationship/care/duties/{duty_id}/retire e8956918a3b9
 OP POST /api/relationship/entities 0cd47c2f11b6
@@ -725,8 +689,6 @@ OP PUT /api/memory/retention-policies dcb89fe73a05
 OP PUT /api/oauth/google/accounts/{account_id}/primary 64d2cf46701d
 OP PUT /api/oauth/google/credentials 0b20bb692316
 OP PUT /api/permissions/{butler}/{perm} adc8a11ecdf6
-OP PUT /api/qa/settings/git-author bd31d9e38526
-OP PUT /api/qa/settings/repo 84aee616f256
 OP PUT /api/relationship/care/duties/{duty_id}/carrier 8d20bcf12ce8
 OP PUT /api/relationship/care/duties/{duty_id}/occurrences 01b595fb43d0
 OP PUT /api/relationship/entities/{entity_id}/contacts/{predicate}/{value_hash} 8df426fb5bc9
@@ -776,10 +738,6 @@ ROUTE APIRoute DELETE '/api/memory/entities/{entity_id}' name=delete_entity op=d
 ROUTE APIRoute DELETE '/api/oauth/google/accounts/{account_id}' name=disconnect_google_account op=disconnect_google_account_api_oauth_google_accounts__account_id__delete tags=oauth schema=True
 ROUTE APIRoute DELETE '/api/oauth/google/credentials' name=delete_google_credentials_endpoint op=delete_google_credentials_endpoint_api_oauth_google_credentials_delete tags=oauth schema=True
 ROUTE APIRoute DELETE '/api/projections/{projection_id}' name=revoke_projection op=revoke_projection_api_projections__projection_id__delete tags=projections schema=True
-ROUTE APIRoute DELETE '/api/qa/dismissals/{fingerprint}' name=delete_dismissal op=delete_dismissal_api_qa_dismissals__fingerprint__delete tags=qa schema=True
-ROUTE APIRoute DELETE '/api/qa/known-issues/{fingerprint}/dismiss' name=undismiss_known_issue op=undismiss_known_issue_api_qa_known_issues__fingerprint__dismiss_delete tags=qa schema=True
-ROUTE APIRoute DELETE '/api/qa/known-issues/{fingerprint}/link' name=unlink_known_issue op=unlink_known_issue_api_qa_known_issues__fingerprint__link_delete tags=qa schema=True
-ROUTE APIRoute DELETE '/api/qa/settings/allowed-repos/{owner}/{repo}' name=delete_allowed_repo op=delete_allowed_repo_api_qa_settings_allowed_repos__owner___repo__delete tags=qa schema=True
 ROUTE APIRoute DELETE '/api/relationship/entities/{entity_id}' name=forget_entity op=forget_entity_api_relationship_entities__entity_id__delete tags=relationship schema=True
 ROUTE APIRoute DELETE '/api/relationship/entities/{entity_id}/contacts/{predicate}/{value_hash}' name=delete_entity_contact op=delete_entity_contact_api_relationship_entities__entity_id__contacts__predicate___value_hash__delete tags=relationship schema=True
 ROUTE APIRoute DELETE '/api/relationship/entities/{entity_id}/info/{info_id}' name=delete_entity_info op=delete_entity_info_api_relationship_entities__entity_id__info__info_id__delete tags=relationship schema=True
@@ -964,10 +922,6 @@ ROUTE APIRoute GET '/api/general/stats' name=get_stats op=get_stats_api_general_
 ROUTE APIRoute GET '/api/goals' name=list_goals op=list_goals_api_goals_get tags=goals schema=True
 ROUTE APIRoute GET '/api/goals/regions' name=region_summaries op=region_summaries_api_goals_regions_get tags=goals schema=True
 ROUTE APIRoute GET '/api/goals/{goal_id}' name=goal_detail op=goal_detail_api_goals__goal_id__get tags=goals schema=True
-ROUTE APIRoute GET '/api/healing/attempts' name=list_healing_attempts op=list_healing_attempts_api_healing_attempts_get tags=healing schema=True
-ROUTE APIRoute GET '/api/healing/attempts/{attempt_id}' name=get_healing_attempt op=get_healing_attempt_api_healing_attempts__attempt_id__get tags=healing schema=True
-ROUTE APIRoute GET '/api/healing/circuit-breaker' name=get_circuit_breaker_status op=get_circuit_breaker_status_api_healing_circuit_breaker_get tags=healing schema=True
-ROUTE APIRoute GET '/api/healing/dispatch-events' name=list_healing_dispatch_events op=list_healing_dispatch_events_api_healing_dispatch_events_get tags=healing schema=True
 ROUTE APIRoute GET '/api/health' name=health op=health_api_health_get tags=- schema=True
 ROUTE APIRoute GET '/api/health/baselines' name=get_baselines op=get_baselines_api_health_baselines_get tags=health schema=True
 ROUTE APIRoute GET '/api/health/briefing' name=get_health_briefing op=get_health_briefing_api_health_briefing_get tags=health schema=True
@@ -1060,24 +1014,6 @@ ROUTE APIRoute GET '/api/permissions' name=get_permissions_matrix op=get_permiss
 ROUTE APIRoute GET '/api/preferences' name=get_preferences op=get_preferences_api_preferences_get tags=preferences schema=True
 ROUTE APIRoute GET '/api/projections' name=list_projections op=list_projections_api_projections_get tags=projections schema=True
 ROUTE APIRoute GET '/api/projections/{projection_id}/glance' name=get_glance op=get_glance_api_projections__projection_id__glance_get tags=projections schema=True
-ROUTE APIRoute GET '/api/qa/autonomy/classes' name=get_qa_autonomy_classes op=get_qa_autonomy_classes_api_qa_autonomy_classes_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/cases' name=list_cases op=list_cases_api_qa_cases_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/cases/{case_id}' name=get_case op=get_case_api_qa_cases__case_id__get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/cases/{case_id}/journal' name=get_case_journal op=get_case_journal_api_qa_cases__case_id__journal_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/circuit-breaker' name=get_circuit_breaker_status op=get_circuit_breaker_status_api_qa_circuit_breaker_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/dismissals' name=list_dismissals op=list_dismissals_api_qa_dismissals_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/findings/by-attempt/{attempt_id}' name=get_finding_by_attempt op=get_finding_by_attempt_api_qa_findings_by_attempt__attempt_id__get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/handoffs' name=get_qa_handoffs op=get_qa_handoffs_api_qa_handoffs_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/investigations' name=list_investigations op=list_investigations_api_qa_investigations_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/known-issues' name=list_known_issues op=list_known_issues_api_qa_known_issues_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/meta-review' name=list_meta_review_findings op=list_meta_review_findings_api_qa_meta_review_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/patrols' name=list_patrols op=list_patrols_api_qa_patrols_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/patrols/{patrol_id}' name=get_patrol op=get_patrol_api_qa_patrols__patrol_id__get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/patrols/{patrol_id}/findings' name=list_patrol_findings op=list_patrol_findings_api_qa_patrols__patrol_id__findings_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/settings/allowed-repos' name=list_allowed_repos op=list_allowed_repos_api_qa_settings_allowed_repos_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/settings/repo' name=get_repo_config op=get_repo_config_api_qa_settings_repo_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/summary' name=get_qa_summary op=get_qa_summary_api_qa_summary_get tags=qa schema=True
-ROUTE APIRoute GET '/api/qa/trends' name=get_qa_trends op=get_qa_trends_api_qa_trends_get tags=qa schema=True
 ROUTE APIRoute GET '/api/relationship/care/duties' name=list_care_duties op=list_care_duties_api_relationship_care_duties_get tags=relationship schema=True
 ROUTE APIRoute GET '/api/relationship/care/occurrences' name=list_care_occurrences op=list_care_occurrences_api_relationship_care_occurrences_get tags=relationship schema=True
 ROUTE APIRoute GET '/api/relationship/contacts/overdue' name=get_overdue_contacts op=get_overdue_contacts_api_relationship_contacts_overdue_get tags=relationship schema=True
@@ -1215,7 +1151,6 @@ ROUTE APIRoute PATCH '/api/ingestion/connectors/{connector_type}/{endpoint_ident
 ROUTE APIRoute PATCH '/api/memory/entities/{entity_id}' name=update_entity op=update_entity_api_memory_entities__entity_id__patch tags=memory schema=True
 ROUTE APIRoute PATCH '/api/memory/rules/{rule_id}/retire' name=retire_rule op=retire_rule_api_memory_rules__rule_id__retire_patch tags=memory schema=True
 ROUTE APIRoute PATCH '/api/notifications/{notification_id}/read' name=mark_notification_read op=mark_notification_read_api_notifications__notification_id__read_patch tags=notifications schema=True
-ROUTE APIRoute PATCH '/api/qa/settings/allowed-repos/{owner}/{repo}' name=patch_allowed_repo op=patch_allowed_repo_api_qa_settings_allowed_repos__owner___repo__patch tags=qa schema=True
 ROUTE APIRoute PATCH '/api/relationship/entities/{entity_id}/dunbar-tier' name=patch_entity_dunbar_tier op=patch_entity_dunbar_tier_api_relationship_entities__entity_id__dunbar_tier_patch tags=relationship schema=True
 ROUTE APIRoute PATCH '/api/relationship/entities/{entity_id}/info/{info_id}' name=patch_entity_info op=patch_entity_info_api_relationship_entities__entity_id__info__info_id__patch tags=relationship schema=True
 ROUTE APIRoute PATCH '/api/steam/accounts/{account_id}/config' name=update_steam_account_config op=update_steam_account_config_api_steam_accounts__account_id__config_patch tags=steam schema=True
@@ -1305,7 +1240,6 @@ ROUTE APIRoute POST '/api/finance/transactions/bulk' name=bulk_ingest_transactio
 ROUTE APIRoute POST '/api/general/projects' name=create_project op=create_project_api_general_projects_post tags=general schema=True
 ROUTE APIRoute POST '/api/general/projects/{project_id}/close' name=close_project op=close_project_api_general_projects__project_id__close_post tags=general schema=True
 ROUTE APIRoute POST '/api/general/projects/{project_id}/links' name=add_project_link op=add_project_link_api_general_projects__project_id__links_post tags=general schema=True
-ROUTE APIRoute POST '/api/healing/circuit-breaker/reset' name=reset_circuit_breaker op=reset_circuit_breaker_api_healing_circuit_breaker_reset_post tags=healing schema=True
 ROUTE APIRoute POST '/api/health/conditions' name=create_condition op=create_condition_api_health_conditions_post tags=health schema=True
 ROUTE APIRoute POST '/api/health/meals' name=create_meal op=create_meal_api_health_meals_post tags=health schema=True
 ROUTE APIRoute POST '/api/health/measurements' name=create_measurement op=create_measurement_api_health_measurements_post tags=health schema=True
@@ -1353,14 +1287,6 @@ ROUTE APIRoute POST '/api/owner-policy/terms/{term_id}/loosen' name=loosen_owner
 ROUTE APIRoute POST '/api/owner-policy/terms/{term_id}/tighten' name=tighten_owner_policy_term op=tighten_owner_policy_term_api_owner_policy_terms__term_id__tighten_post tags=owner-policy schema=True
 ROUTE APIRoute POST '/api/projections' name=mint_projection op=mint_projection_api_projections_post tags=projections schema=True
 ROUTE APIRoute POST '/api/projections/{projection_id}/rotate' name=rotate_projection op=rotate_projection_api_projections__projection_id__rotate_post tags=projections schema=True
-ROUTE APIRoute POST '/api/qa/autonomy/promote' name=promote_qa_autonomy_class op=promote_qa_autonomy_class_api_qa_autonomy_promote_post tags=qa schema=True
-ROUTE APIRoute POST '/api/qa/circuit-breaker/reset' name=reset_circuit_breaker op=reset_circuit_breaker_api_qa_circuit_breaker_reset_post tags=qa schema=True
-ROUTE APIRoute POST '/api/qa/dev/synthetic-findings' name=create_synthetic_finding op=create_synthetic_finding_api_qa_dev_synthetic_findings_post tags=qa schema=True
-ROUTE APIRoute POST '/api/qa/force-patrol' name=force_patrol op=force_patrol_api_qa_force_patrol_post tags=qa schema=True
-ROUTE APIRoute POST '/api/qa/known-issues/{fingerprint}/dismiss' name=dismiss_known_issue op=dismiss_known_issue_api_qa_known_issues__fingerprint__dismiss_post tags=qa schema=True
-ROUTE APIRoute POST '/api/qa/known-issues/{fingerprint}/link' name=link_known_issue op=link_known_issue_api_qa_known_issues__fingerprint__link_post tags=qa schema=True
-ROUTE APIRoute POST '/api/qa/settings/allowed-repos' name=create_allowed_repo op=create_allowed_repo_api_qa_settings_allowed_repos_post tags=qa schema=True
-ROUTE APIRoute POST '/api/qa/settings/repo/sync' name=sync_repo op=sync_repo_api_qa_settings_repo_sync_post tags=qa schema=True
 ROUTE APIRoute POST '/api/relationship/care/duties' name=create_care_duty op=create_care_duty_api_relationship_care_duties_post tags=relationship schema=True
 ROUTE APIRoute POST '/api/relationship/care/duties/{duty_id}/retire' name=retire_care_duty op=retire_care_duty_api_relationship_care_duties__duty_id__retire_post tags=relationship schema=True
 ROUTE APIRoute POST '/api/relationship/entities' name=promote_entity op=promote_entity_api_relationship_entities_post tags=relationship schema=True
@@ -1454,8 +1380,6 @@ ROUTE APIRoute PUT '/api/memory/retention-policies' name=update_retention_polici
 ROUTE APIRoute PUT '/api/oauth/google/accounts/{account_id}/primary' name=set_primary_google_account op=set_primary_google_account_api_oauth_google_accounts__account_id__primary_put tags=oauth schema=True
 ROUTE APIRoute PUT '/api/oauth/google/credentials' name=upsert_google_credentials op=upsert_google_credentials_api_oauth_google_credentials_put tags=oauth schema=True
 ROUTE APIRoute PUT '/api/permissions/{butler}/{perm}' name=set_permission op=set_permission_api_permissions__butler___perm__put tags=permissions schema=True
-ROUTE APIRoute PUT '/api/qa/settings/git-author' name=update_git_author op=update_git_author_api_qa_settings_git_author_put tags=qa schema=True
-ROUTE APIRoute PUT '/api/qa/settings/repo' name=update_repo_config op=update_repo_config_api_qa_settings_repo_put tags=qa schema=True
 ROUTE APIRoute PUT '/api/relationship/care/duties/{duty_id}/carrier' name=set_care_duty_carrier op=set_care_duty_carrier_api_relationship_care_duties__duty_id__carrier_put tags=relationship schema=True
 ROUTE APIRoute PUT '/api/relationship/care/duties/{duty_id}/occurrences' name=assign_care_occurrence op=assign_care_occurrence_api_relationship_care_duties__duty_id__occurrences_put tags=relationship schema=True
 ROUTE APIRoute PUT '/api/relationship/entities/{entity_id}/contacts/{predicate}/{value_hash}' name=update_entity_contact op=update_entity_contact_api_relationship_entities__entity_id__contacts__predicate___value_hash__put tags=relationship schema=True
@@ -1508,9 +1432,6 @@ SCHEMA AlertModel 638b37ddfd3f
 SCHEMA AllowanceAccount 31de82f0780e
 SCHEMA AllowanceEntry 7acc7feb006c
 SCHEMA AllowanceObservation 8817da2f24d5
-SCHEMA AllowedRepo 39a8a44eff0a
-SCHEMA AllowedRepoCreate 4fe834670ea7
-SCHEMA AllowedRepoPatch 4a051dfa7154
 SCHEMA AnalyticsSnapshotResponse 7339c28b9df4
 SCHEMA AnalyticsTrendEntry aa6aa0167bce
 SCHEMA AnalyticsTrendResponse b13e0d039d44
@@ -1519,7 +1440,6 @@ SCHEMA ApiMeta d8ab22140037
 SCHEMA ApiResponse d5bfa68579b9
 SCHEMA ApiResponse_AckFailedResult_ 0d24e318726a
 SCHEMA ApiResponse_AllowanceObservation_ 10a9be02acff
-SCHEMA ApiResponse_AllowedRepo_ 7fbb1072efd8
 SCHEMA ApiResponse_ApprovalAction_ 4adc38072503
 SCHEMA ApiResponse_ApprovalDetail_ e461ef5b1711
 SCHEMA ApiResponse_ApprovalMetrics_ 5ab21e4da5c7
@@ -1561,8 +1481,6 @@ SCHEMA ApiResponse_CaptureIntakeContext_ 96d0b0c109f0
 SCHEMA ApiResponse_CaptureStatus_ eeeab5263771
 SCHEMA ApiResponse_CategoryBuckets_ d2acd356e445
 SCHEMA ApiResponse_ChroniclesKpi_ 95e38bd79815
-SCHEMA ApiResponse_CircuitBreakerResetResponse_ 4ed022864d1f
-SCHEMA ApiResponse_CircuitBreakerStatus_ 2a605454c5cd
 SCHEMA ApiResponse_CliCredentialDetail_ 0d5b3f6dbae4
 SCHEMA ApiResponse_CliReauthorizeResponse_ d8dcce414a63
 SCHEMA ApiResponse_CliRevokeResult_ 993fbb21802a
@@ -1602,7 +1520,6 @@ SCHEMA ApiResponse_FactVouch_ a0245542d094
 SCHEMA ApiResponse_Fact_ 19c9bd5b91c6
 SCHEMA ApiResponse_FleetCaseDetail_ e7c95ac15925
 SCHEMA ApiResponse_FleetHaltAttentionObservation_ 8257b408efa9
-SCHEMA ApiResponse_ForcePatrolResponse_ abb67c0c616c
 SCHEMA ApiResponse_ForecastResponse_ ae84e3ab51d0
 SCHEMA ApiResponse_FrictionSummary_ 177d3e920d4e
 SCHEMA ApiResponse_GeneralSettingsResponse_ 6f64240f5d85
@@ -1653,18 +1570,6 @@ SCHEMA ApiResponse_ProviderConfig_ 66befccd4e00
 SCHEMA ApiResponse_PublicMcpControl_ 4af904ea5ed5
 SCHEMA ApiResponse_PublicMcpControls_ 867c50184737
 SCHEMA ApiResponse_PublicMcpSummary_ d1f9d23801c4
-SCHEMA ApiResponse_QaAutonomyPromoteResponse_ 98994cd7f54f
-SCHEMA ApiResponse_QaAutonomySummary_ 9aa6a3c4c7bc
-SCHEMA ApiResponse_QaCaseDossier_ b5096100962b
-SCHEMA ApiResponse_QaDismissal_ fac40485167b
-SCHEMA ApiResponse_QaFindingRecord_ dc4b99284e9b
-SCHEMA ApiResponse_QaGitAuthorStatus_ d6fc18614ad3
-SCHEMA ApiResponse_QaKnownIssueLink_ 86bce5be79b2
-SCHEMA ApiResponse_QaPatrolDetail_ c3390ea292eb
-SCHEMA ApiResponse_QaRepoConfig_ ee6bbd89cac8
-SCHEMA ApiResponse_QaRepoSyncResponse_ 2019787da9eb
-SCHEMA ApiResponse_QaSummary_ ae41e23ed741
-SCHEMA ApiResponse_QaTrends_ 69921acdb3f4
 SCHEMA ApiResponse_QuickAddParseResponse_ 172814005008
 SCHEMA ApiResponse_ReauthorizeResponse_ c9d0599713dc
 SCHEMA ApiResponse_ReembedPendingCounts_ 32d416163287
@@ -1696,7 +1601,6 @@ SCHEMA ApiResponse_StandingReplyTemplatePreview_ 562fff2a7adc
 SCHEMA ApiResponse_StateEntry_ ebe44a1f9a56
 SCHEMA ApiResponse_StoredFunctionFacts_ 099027e9cc43
 SCHEMA ApiResponse_SubmitResult_ 4437dc2eda24
-SCHEMA ApiResponse_SyntheticFindingResponse_ 40935e7e11c9
 SCHEMA ApiResponse_SystemCredentialDetail_ 347059c8ba34
 SCHEMA ApiResponse_SystemDeleteStatus_ 03a2116702ee
 SCHEMA ApiResponse_TasteSummary_ 038956439d7d
@@ -1723,7 +1627,6 @@ SCHEMA ApiResponse_dict_ e81539888d12
 SCHEMA ApiResponse_dict_str__Any__ c25cb6c5a8af
 SCHEMA ApiResponse_dict_str__ModelPricingResponse__ eb42c2620f15
 SCHEMA ApiResponse_dict_str__bool__ a729459b7679
-SCHEMA ApiResponse_list_AllowedRepo__ 98c5d1a855d2
 SCHEMA ApiResponse_list_ApprovalGatedTool__ 774913c71d65
 SCHEMA ApiResponse_list_ApprovalSummary__ 8f4d8208eade
 SCHEMA ApiResponse_list_AuditEvent__ c2abd19c0f62
@@ -1835,7 +1738,6 @@ SCHEMA BillModel 967986df1edd
 SCHEMA BlindSpotSignal 3bfe22ab83d2
 SCHEMA BlobStorageStatus 6ceaee39dfa6
 SCHEMA BlobStorageTestResult 245626d039e7
-SCHEMA BlurbSegment 0455939842d0
 SCHEMA BoardAggregates fb7726d03672
 SCHEMA BoardHourlyBucket 9ed3902333fa
 SCHEMA BoardResponse 8097dc5fcddc
@@ -1942,10 +1844,6 @@ SCHEMA ChroniclesRecentDay 202e8e90a41d
 SCHEMA ChroniclesStateClass e8ee7c2708c1
 SCHEMA ChroniclesStreaks 575063c293e4
 SCHEMA ChroniclesVoiceSource bcf3d2867e3b
-SCHEMA CircuitBreakerAttempt 042ee59333b3
-SCHEMA CircuitBreakerResetRequest c5e55d96e310
-SCHEMA CircuitBreakerResetResponse 0ee49796f67b
-SCHEMA Claim b6051d4d188b
 SCHEMA ClearPreferredChannelResponse d918dcb32c8f
 SCHEMA CliCredentialDetail 6da1df758f2f
 SCHEMA CliReauthorizeResponse cfdba3e66192
@@ -2024,7 +1922,6 @@ SCHEMA CoreDatesResponse c895173a3a7b
 SCHEMA CorrectionPrompt 8abaaa0b93e3
 SCHEMA CorrectionPrompts 20b932d6fc4a
 SCHEMA CostClaimModel 767cff8ff969
-SCHEMA CounterEvidenceItem 74d3e0386c4a
 SCHEMA CreateBackfillJobRequest bc123a06fcf2
 SCHEMA CreateCareDutyRequest 0a177f72f47a
 SCHEMA CreateDoor 8c10c74a3e98
@@ -2090,7 +1987,6 @@ SCHEMA DeviceBinding 827009035a55
 SCHEMA DeviceInventoryEntry ba18e6e70f99
 SCHEMA DeviceInventoryResponse d82d743561ce
 SCHEMA DevicePaginationMeta f6ea1c7fd744
-SCHEMA DiffLine ef34fd560a47
 SCHEMA DisagreeingPolicy 248b8465baa7
 SCHEMA DisconnectAccountResponse 2a4b9385aa4e
 SCHEMA DisconnectStatus 02c8f5766b1e
@@ -2100,7 +1996,6 @@ SCHEMA DismissPairResponse 15d6e023fbaf
 SCHEMA DismissQueueItemResult 97156ebc9b30
 SCHEMA DismissQueueRequest ceb3de04abd1
 SCHEMA DismissQueueResponse a28b8346b9b1
-SCHEMA DismissRequest 7e13ed32ed6d
 SCHEMA DispatchAttemptEntry 0523c6c89168
 SCHEMA DisplayedApprovalCall 3d1a7b6cdcf0
 SCHEMA DispositionRequest f8f21a32579e
@@ -2153,7 +2048,6 @@ SCHEMA EpisodeSourceStatus 26540e5d96c8
 SCHEMA ErrorDetail 238220605c5a
 SCHEMA ErrorResponse 92c9a4267aa8
 SCHEMA EvidenceChainLink 581cc96b39a7
-SCHEMA EvidenceLine c10ea5b1ec70
 SCHEMA ExpectedSignalResponse 6ece7b65f181
 SCHEMA ExpectedSignalsResponse f7320f03f18a
 SCHEMA ExpireStaleActionsResponse 97d79db7aff6
@@ -2176,7 +2070,6 @@ SCHEMA FleetCaseLinkEntry aff30403c4ec
 SCHEMA FleetCaseSummary a27583cf3bbf
 SCHEMA FleetHaltAttentionEpisode d8f5edfdcc34
 SCHEMA FleetHaltAttentionObservation 047407db2f80
-SCHEMA ForcePatrolResponse 1fb451361fa5
 SCHEMA ForecastDay 48afb5fca233
 SCHEMA ForecastResponse 70276ee6d590
 SCHEMA FrictionSummary b07dbbe64ad1
@@ -2214,8 +2107,6 @@ SCHEMA HaloEdge eb797b421452
 SCHEMA HaloResponse 9c897ab74d13
 SCHEMA HaloSatellite 9b3635c4fabe
 SCHEMA HeaderCounts be165972d475
-SCHEMA HealingAttempt c8ad480b032b
-SCHEMA HealingDispatchEvent 4821bbe5004a
 SCHEMA HeartbeatFacts a2f39fa2d434
 SCHEMA HeartbeatRequest 32995f9fe071
 SCHEMA HeartbeatResponse 03569862eb2b
@@ -2252,14 +2143,11 @@ SCHEMA InsightEfficacyResponse 56b3e4fb1b29
 SCHEMA InsightFeedbackResponse 7fe3d006ae3b
 SCHEMA InstanceFacts 11804c344f34
 SCHEMA InventoryData 2041d66eaff0
-SCHEMA InvestigationNotes 2f22f8168fe8
 SCHEMA Issue ba0c1bc2cbba
 SCHEMA KeysetMeta 756d21baa44d
 SCHEMA KeysetResponse_SessionSummary_ 23c565004ed5
 SCHEMA KillRequest c17df2ef3e5a
 SCHEMA KillResponse e305f49359bf
-SCHEMA KnownIssue 2a45bb3faa39
-SCHEMA KnownIssueLinkRequest f54c4732470d
 SCHEMA Label 917e5c6b6d48
 SCHEMA LatencyStats 73c304837e5f
 SCHEMA LatestMeasurementEntry 050b6d4e9df1
@@ -2422,9 +2310,6 @@ SCHEMA PaginatedResponse_Entity_ 4fbd8e7f38d7
 SCHEMA PaginatedResponse_Episode_ 4d08c92371cf
 SCHEMA PaginatedResponse_Fact_ 4b62f3c3624a
 SCHEMA PaginatedResponse_FailureEntry_ dd0ddf7e1177
-SCHEMA PaginatedResponse_HealingAttempt_ 64c725b1de4b
-SCHEMA PaginatedResponse_HealingDispatchEvent_ 262f87d74722
-SCHEMA PaginatedResponse_KnownIssue_ 87484406e3dc
 SCHEMA PaginatedResponse_Meal_ a8bf752edcab
 SCHEMA PaginatedResponse_Measurement_ 29647bec7e6e
 SCHEMA PaginatedResponse_Medication_ 3ac6d2cab8b7
@@ -2434,13 +2319,6 @@ SCHEMA PaginatedResponse_OpsSessionRow_ 623202d1d9d6
 SCHEMA PaginatedResponse_PriorityContactEntry_ b21ee00ab32e
 SCHEMA PaginatedResponse_ProjectSummary_ 8696dfc9c0e7
 SCHEMA PaginatedResponse_PromptVersion_ 1e609697d966
-SCHEMA PaginatedResponse_QaCaseSummary_ d071ef8ef8b6
-SCHEMA PaginatedResponse_QaDismissal_ 4dd43f051f42
-SCHEMA PaginatedResponse_QaFindingRecord_ 067edd898231
-SCHEMA PaginatedResponse_QaInvestigation_ f414536e169c
-SCHEMA PaginatedResponse_QaJournalEvent_ db63c2e5b4c0
-SCHEMA PaginatedResponse_QaMetaReviewFinding_ c75805862c33
-SCHEMA PaginatedResponse_QaPatrolSummary_ 4e1ae72c1d97
 SCHEMA PaginatedResponse_QuizResponseModel_ 2d715d7a8856
 SCHEMA PaginatedResponse_Research_ baa71189d5ee
 SCHEMA PaginatedResponse_RoutingEntry_ de381e8a9585
@@ -2497,44 +2375,6 @@ SCHEMA PublicMcpControl 374c4d5eb11e
 SCHEMA PublicMcpControlWrite 7133d5dbfcc6
 SCHEMA PublicMcpControls 244c8128cc77
 SCHEMA PublicMcpSummary 2b840c550458
-SCHEMA PytestRunReceipt 7d9fb8694000
-SCHEMA QaActiveBreakdown d40c17eb9585
-SCHEMA QaActiveDismissal 3ff14391ba8c
-SCHEMA QaAllTimeStats 8289d813f2fd
-SCHEMA QaAutonomyClassSummary a12776a2edb7
-SCHEMA QaAutonomyPromoteRequest 742b9345b8a3
-SCHEMA QaAutonomyPromoteResponse e590dcebb2ad
-SCHEMA QaAutonomySummary f461f0d6b7ca
-SCHEMA QaCaseDossier daa5df2fa4e5
-SCHEMA QaCaseSummary 0ea7d983c5d7
-SCHEMA QaCircuitBreaker f37bdf9d847f
-SCHEMA QaCredentialsStatus 456016a13c44
-SCHEMA QaDismissal 087ba4ff726a
-SCHEMA QaFindingRecord 95c578be2648
-SCHEMA QaFunnelStats 69727db72ae2
-SCHEMA QaGitAuthorStatus 11ca80ec0825
-SCHEMA QaGitAuthorUpdate ad009dd109f0
-SCHEMA QaHandoffFunnel 9a44fa68d1c2
-SCHEMA QaHandoffItem dfe7b4c1a87f
-SCHEMA QaHandoffPage 71766c4efc17
-SCHEMA QaInvestigation 371ef9cc455e
-SCHEMA QaJournalEvent dfab38c8e20c
-SCHEMA QaKnownIssueLink 211ae679aff7
-SCHEMA QaKpiBlock d8a56b1b3db3
-SCHEMA QaLoopCondition 147cc33769bb
-SCHEMA QaMetaReviewFinding 1a712e44641b
-SCHEMA QaPatrolDetail d38d7a03b3e4
-SCHEMA QaPatrolSummary d8e159e02dc5
-SCHEMA QaPrSummary 560ca14d74a4
-SCHEMA QaPublicationStatus 4d096810d3cd
-SCHEMA QaRepoConfig db996ebbcef2
-SCHEMA QaRepoConfigUpdate 200637e918ed
-SCHEMA QaRepoSyncResponse 926bbbab295c
-SCHEMA QaSourceBreakdown ec54c124482b
-SCHEMA QaStats24h 5c8a9f790694
-SCHEMA QaSummary 8ac3b1bc9da1
-SCHEMA QaTrends d7f92c83ca00
-SCHEMA QaTrendsDay fc8506ba0cc5
 SCHEMA QueueEntry 3c18fee920db
 SCHEMA QueueResponse 4835b6a2163c
 SCHEMA QuickAddDraft 9ffc3befcf92
@@ -2575,7 +2415,6 @@ SCHEMA RoutingEntry 527f144a1a74
 SCHEMA RoutingInstruction b169576412a1
 SCHEMA RoutingInstructionCreate c5da07f8a894
 SCHEMA RoutingInstructionUpdate 193a477ef0ec
-SCHEMA RuffRunReceipt 2d6a84237698
 SCHEMA Rule ebf9dabc8662
 SCHEMA RuleConstraintSuggestion 92a374a72f9f
 SCHEMA RuleEndorsement 5108fa5b7079
@@ -2696,8 +2535,6 @@ SCHEMA SubsourceCheckpoint 687be81cf735
 SCHEMA Symptom 5c819831846e
 SCHEMA SymptomCreateRequest 406de2a5bdc3
 SCHEMA SymptomUpdateRequest 77c364bd8eda
-SCHEMA SyntheticFindingCreate 494340954520
-SCHEMA SyntheticFindingResponse dd4a86789389
 SCHEMA SystemCredentialDetail 11362bcfa162
 SCHEMA SystemDeleteStatus 3aac842aaa47
 SCHEMA SystemSecretSummary fd3cd0f16519
@@ -2770,8 +2607,6 @@ SCHEMA UpsertAppCredentialsResponse bf6edcc16da2
 SCHEMA UserSecretDetail 57660bcf064e
 SCHEMA UserSecretSummary 1f7769ef1bac
 SCHEMA ValidationError ca285d0c0e64
-SCHEMA Verification 3677b9c64ef2
-SCHEMA VerificationReceipt 8805bf32068d
 SCHEMA VerifyAllResult 69b64e64e34d
 SCHEMA VerifyCodeRequest 39a98f8fc749
 SCHEMA VerifyCodeResponse dfa9f20315d0
@@ -2802,8 +2637,6 @@ SCHEMA butlers__api__models__memory__EntityInfoEntry 393f33db5535
 SCHEMA butlers__api__models__memory__EntitySummary 9f5a7b4e964b
 SCHEMA butlers__api__models__search__SearchResponse e0fc9de0b1ce
 SCHEMA butlers__api__routers__dashboard_briefing__Briefing 53310f1bef58
-SCHEMA butlers__api__routers__healing__CircuitBreakerStatus b3d61e99e989
-SCHEMA butlers__api__routers__qa__CircuitBreakerStatus 0234353d287e
 SCHEMA health_api_models__Briefing beb73165029a
 SCHEMA relationship_api_models_internal__EntityDetail 432c031e9e6c
 SCHEMA relationship_api_models_internal__EntityInfoEntry e42889ba8d9a

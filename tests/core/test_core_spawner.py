@@ -805,11 +805,7 @@ class TestSpawnerInvocation:
         # Adapter error wrapped in result; reset called once
         adapter = MockAdapter(error="adapter connection failed")
         spawner = Spawner(config=config, config_dir=config_dir, runtime=adapter)
-        with patch(
-            "butlers.core.qa.dispatch.dispatch_qa_investigation", new_callable=AsyncMock
-        ) as local_dispatch:
-            result = await spawner.trigger("fail", "tick")
-            local_dispatch.assert_not_awaited()
+        result = await spawner.trigger("fail", "tick")
         assert result.error is not None
         assert "RuntimeError" in result.error and "adapter connection failed" in result.error
         assert result.output is None and result.duration_ms >= 0

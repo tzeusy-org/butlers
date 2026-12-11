@@ -14,11 +14,10 @@ import butlers.core.service_plane.wiring as wiring
 from butlers.core.service_plane.registry import (
     CONTACTS_RESOLVE_CHANNEL,
     MEMORY_CATALOG_FETCH,
-    QA_REPORT_FINDING,
 )
 from butlers.core.service_plane.workload_identity import DAEMON_HEADER, TOKEN_HEADER
 from butlers.testing.fake_pool import fake_pool
-from tests.core.test_service_plane_relay_endpoint import _FINDING, _LOOKUP, _up_token
+from tests.core.test_service_plane_relay_endpoint import _LOOKUP, _up_token
 from tests.core.test_service_plane_workload_identity import _verifier
 
 _ROSTER = Path(__file__).resolve().parents[2] / "roster"
@@ -28,9 +27,9 @@ async def _post(
     monkeypatch,
     *,
     enabled: bool,
-    name: str = QA_REPORT_FINDING,
-    args: dict[str, Any] = _FINDING,
-    daemon: str = "travel",
+    name: str = CONTACTS_RESOLVE_CHANNEL,
+    args: dict[str, Any] = _LOOKUP,
+    daemon: str = "lifestyle",
     pool: Any = "POOL",
 ) -> tuple[httpx.Response, list[dict[str, Any]]]:
     if enabled:
@@ -107,7 +106,7 @@ async def test_a_catalog_fetch_reads_the_owner_from_switchboards_catalog_row(mon
     assert params == ["health", "facts", uuid.UUID(source_id)]
 
     # A roster butler without the memory module is never a catalog target.
-    pool = fake_pool(fetchrow={"source_butler": "qa", "memory_type": "fact"})
+    pool = fake_pool(fetchrow={"source_butler": "messenger", "memory_type": "fact"})
     refused, routed = await _post(
         monkeypatch,
         enabled=True,
@@ -120,22 +119,6 @@ async def test_a_catalog_fetch_reads_the_owner_from_switchboards_catalog_row(mon
     assert routed == []
 
 
-async def test_on_the_qa_relay_reaches_qa_through_switchboard_route(monkeypatch) -> None:
-    response, routed = await _post(monkeypatch, enabled=True)
-
-    assert response.status_code == 200
-    assert routed == [
-        {
-            "pool": "POOL",
-            "butler": "qa",
-            "tool": "report_finding",
-            "args": {**_FINDING, "source_butler": "travel"},
-            "source_butler": f"relay:{QA_REPORT_FINDING}",
-            "allow_stale": True,
-        }
-    ]
-
-
 async def test_switchboard_serves_relays_on_the_service_listener_and_never_the_session_one(
     monkeypatch,
 ) -> None:
@@ -146,7 +129,7 @@ async def test_switchboard_serves_relays_on_the_service_listener_and_never_the_s
 
     monkeypatch.setenv("BUTLERS_SERVICE_PLANE_AUTH", "1")
     monkeypatch.setattr(wiring, "cached_verifier", lambda audience: _verifier(audience))
-    path = f"/internal/service-plane/relay/{QA_REPORT_FINDING}"
+    path = f"/internal/service-plane/relay/{CONTACTS_RESOLVE_CHANNEL}"
     service = ButlerDaemon._build_mcp_http_app(
         FastMCP("switchboard"),
         butler_name="switchboard",
@@ -157,13 +140,13 @@ async def test_switchboard_serves_relays_on_the_service_listener_and_never_the_s
         transport=httpx.ASGITransport(app=service), base_url="http://service"
     ) as current:
         # Unauthenticated: the relay answers with its own typed refusal.
-        refused = await current.post(path, json={"args": _FINDING})
+        refused = await current.post(path, json={"args": _LOOKUP})
         assert refused.status_code == 403
         assert refused.json() == {"status": "refused", "code": "caller_unauthenticated"}
         await listener.start()
         try:
             async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{listener.port}") as session:
-                assert (await session.post(path, json={"args": _FINDING})).status_code == 404
+                assert (await session.post(path, json={"args": _LOOKUP})).status_code == 404
         finally:
             await listener.close()
 

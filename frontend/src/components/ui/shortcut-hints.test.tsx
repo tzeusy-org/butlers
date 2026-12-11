@@ -72,7 +72,7 @@ describe("ShortcutHints — On this page section (bu-qvnce.11)", () => {
     expect(document.body.textContent).toContain("Next approval");
   });
 
-  it("advertises the global QA chord in the help sheet", () => {
+  it("advertises global destination chords in the help sheet and omits retired QA", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -87,14 +87,14 @@ describe("ShortcutHints — On this page section (bu-qvnce.11)", () => {
     act(() => openHelpSheet());
 
     const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
-    expect(dialog.textContent).toContain("Go to QA");
-    const qaRow = Array.from(dialog.querySelectorAll('[role="listitem"]')).find((row) =>
-      row.textContent?.includes("Go to QA"),
+    expect(dialog.textContent).not.toContain("Go to QA");
+    expect(dialog.textContent).toContain("Go to Approvals");
+    const approvalsRow = Array.from(dialog.querySelectorAll('[role="listitem"]')).find((row) =>
+      row.textContent?.includes("Go to Approvals"),
     );
-    expect(Array.from(qaRow?.querySelectorAll("kbd") ?? []).map((key) => key.textContent)).toEqual([
-      "g",
-      "q",
-    ]);
+    expect(
+      Array.from(approvalsRow?.querySelectorAll("kbd") ?? []).map((key) => key.textContent),
+    ).toEqual(["g", "p"]);
   });
 
   it("drops the section's rows when the registering page unmounts (e.g. navigating away)", () => {

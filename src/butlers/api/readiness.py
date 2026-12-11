@@ -19,10 +19,6 @@ The fixed Boolean checks (RFC 0007 2026-09-23 amendment):
     receiver-verified at its current boot epoch, compatible, and accepting.
     ``paused`` is an intentional exclusion; quarantine and review-required are
     failures.
-``qa_patrol``
-    A qualifying scheduled QA patrol (see ``butlers.core.qa.patrol_provenance``)
-    completed under the current enabled-source configuration within its
-    overdue bound. A newer nonqualifying row neither renews nor erases it.
 ``supervisors``
     The process-fenced supervised-job health projection (``bu-c6wjr``) is
     available and reports each named readiness control loop ``ok``. It covers
@@ -57,11 +53,6 @@ from butlers.core.control_plane_identity import (
     expected_from_roster,
 )
 from butlers.core.job_health import JobHealthStore, record_tick
-from butlers.core.qa.patrol_provenance import (
-    LAST_QUALIFYING_PATROL_SQL,
-    QUALIFYING_PATROL_STATUSES,
-    qa_patrol_contract,
-)
 from butlers.core.switchboard_tls import internal_service_http_options
 
 logger = logging.getLogger(__name__)
@@ -130,7 +121,6 @@ class FleetReadiness:
         self._switchboard: ExpectedDaemon | None = next(
             (target for target in self._expected if target.name == "switchboard"), None
         )
-        self._qa_contract = qa_patrol_contract(configs)
         self._job_health = job_health
         self._clock = clock
         self._client_factory = client_factory or (
@@ -166,7 +156,6 @@ class FleetReadiness:
         roster, fleet, min_ttl = await self._guard_fleet()
         checks["roster"], checks["fleet"] = roster, fleet
         checks["observer"] = self._observer_fresh(min_ttl)
-        checks["qa_patrol"] = await self._guard("qa_patrol", self._qa_patrol())
         checks["supervisors"] = await self._guard("supervisors", self._supervisors())
         checks["route_canary"] = await self._guard("route_canary", self._route_canary())
         snapshot = ReadinessSnapshot(checks, self._clock())
@@ -226,19 +215,6 @@ class FleetReadiness:
             return False
         complete, at = last
         return complete and self._clock() - at <= min_ttl
-
-    async def _qa_patrol(self) -> bool:
-        contract = self._qa_contract
-        if contract is None:
-            return False
-        pool = self._pool()
-        last = await pool.fetchval(
-            LAST_QUALIFYING_PATROL_SQL, list(QUALIFYING_PATROL_STATUSES), contract.digest
-        )
-        if last is None:
-            return False
-        now = await pool.fetchval("SELECT clock_timestamp()")
-        return (now - last).total_seconds() <= contract.overdue_after_s
 
     async def _supervisors(self) -> bool:
         if self._job_health is None:

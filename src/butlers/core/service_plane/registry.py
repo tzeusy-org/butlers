@@ -32,7 +32,6 @@ from butlers.core.service_plane.relays import RelayEndpoint, RelayRefused, Servi
 
 #: The workload that hosts every domain and staffer daemon except Switchboard.
 DOMAIN_WORKLOAD = "butlers-up"
-QA_REPORT_FINDING = "qa.report_finding"
 DOMAIN_EVENT_RECEIVE = "domain_event.receive"
 MEDICATION_TRAVEL_SNAPSHOT = "medication.travel_snapshot"
 CONTACTS_RESOLVE_CHANNEL = "contacts.resolve_channel"
@@ -69,15 +68,6 @@ class _Strict(BaseModel):
 
 class NoArgs(_Strict):
     """A fixed-purpose read: the caller chooses nothing."""
-
-
-class QaFindingArgs(_Strict):
-    fingerprint: str = Field(min_length=1, max_length=256)
-    exception_type: str = Field(min_length=1, max_length=256)
-    call_site: str = Field(min_length=1, max_length=512)
-    severity: int
-    event_summary: str = Field(max_length=200)
-    context: str | None = None
 
 
 class DomainEventArgs(_Strict):
@@ -208,11 +198,6 @@ def _domain_callers(daemons: Iterable[str]) -> frozenset[ServiceCaller]:
     return frozenset(
         ServiceCaller(DOMAIN_WORKLOAD, daemon) for daemon in daemons if daemon != "switchboard"
     )
-
-
-async def _qa_prepare(caller: ServiceCaller, validated: BaseModel) -> tuple[str, dict[str, Any]]:
-    args = validated.model_dump(mode="json", exclude_none=True)
-    return "qa", {**args, "source_butler": caller.daemon}
 
 
 def _domain_event_prepare(contracts: DomainEventContractRegistry):
@@ -357,15 +342,6 @@ def build_relays(
             target_tool="location_retention_grants_ready_service",
             args_model=NoArgs,
             allowed_callers=frozenset({ServiceCaller(CONNECTOR_OWNTRACKS_WORKLOAD, "owntracks")}),
-        ),
-        QA_REPORT_FINDING: RelayEndpoint(
-            name=QA_REPORT_FINDING,
-            target_butlers=frozenset({"qa"}),
-            target_tool="report_finding",
-            args_model=QaFindingArgs,
-            allowed_callers=callers,
-            prepare=_qa_prepare,
-            allow_stale=True,
         ),
         DOMAIN_EVENT_RECEIVE: RelayEndpoint(
             name=DOMAIN_EVENT_RECEIVE,

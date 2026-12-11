@@ -20,7 +20,6 @@ import type { ReactNode } from "react";
 const mockGetDispatchAttempts = vi.fn();
 const mockGetFleetHaltAttention = vi.fn();
 const mockListLedger = vi.fn();
-const mockGetHealingEvents = vi.fn();
 const mockListDeliveries = vi.fn();
 const mockListSubscriptions = vi.fn();
 const mockListContracts = vi.fn();
@@ -32,7 +31,6 @@ vi.mock("@/api/client", () => ({
 
 vi.mock("@/api/index.ts", () => ({
   listDelegationLedger: (...args: unknown[]) => mockListLedger(...args),
-  getHealingDispatchEvents: (...args: unknown[]) => mockGetHealingEvents(...args),
   listDomainEventDeliveries: (...args: unknown[]) => mockListDeliveries(...args),
   listDomainEventSubscriptions: (...args: unknown[]) => mockListSubscriptions(...args),
   listDomainEventContracts: (...args: unknown[]) => mockListContracts(...args),
@@ -57,7 +55,6 @@ import {
   useDomainEventSubscriptions,
 } from "./use-domain-events";
 import { useFleetHaltStatus } from "./use-fleet-halt";
-import { useHealingDispatchEvents } from "./use-healing";
 
 const EMPTY_PAGE = { data: [], meta: { total: 0, offset: 0, limit: 10, has_more: false } };
 
@@ -87,7 +84,6 @@ beforeEach(() => {
   for (const mock of [
     mockGetDispatchAttempts,
     mockListLedger,
-    mockGetHealingEvents,
     mockListDeliveries,
     mockListSubscriptions,
     mockListContracts,
@@ -135,14 +131,6 @@ describe("polled hooks refresh within a minute with a healthy bus", () => {
     expect(mockListLedger).toHaveBeenCalledTimes(1);
     await advance(ONE_MINUTE_MS);
     expect(mockListLedger.mock.calls.length).toBeGreaterThan(1);
-  });
-
-  it("useHealingDispatchEvents refetches", async () => {
-    renderHook(() => useHealingDispatchEvents(), { wrapper: wrapper() });
-    await settle();
-    expect(mockGetHealingEvents).toHaveBeenCalledTimes(1);
-    await advance(ONE_MINUTE_MS);
-    expect(mockGetHealingEvents.mock.calls.length).toBeGreaterThan(1);
   });
 });
 

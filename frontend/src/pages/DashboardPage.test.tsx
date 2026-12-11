@@ -7,7 +7,7 @@
  * - AttentionList with items and empty-state fallback
  * - RuntimeSummaryKpi cells (total / healthy / sessions_24h / pending approvals)
  * - ButlerIndex rows
- * - OperationsNowList (pending approvals, QA state, notifications, recent activity)
+ * - OperationsNowList (pending approvals, notifications, recent activity)
  * - Six state_class values render without crashing
  *
  * Prior test contracts (Vertical-D hero/secondary regions) are replaced by
@@ -57,7 +57,6 @@ vi.mock("@/hooks/use-approval-decisions.ts", async (importOriginal) => ({
   UNDO_WINDOW_MS: 5_000,
 }));
 vi.mock("@/hooks/use-notifications", () => ({ useNotificationStats: vi.fn() }));
-vi.mock("@/hooks/use-qa", () => ({ useQaSummary: vi.fn() }));
 vi.mock("@/hooks/use-timeline", () => ({ useTimeline: vi.fn() }));
 vi.mock("@/hooks/use-fleet-halt", () => ({ useFleetHaltStatus: vi.fn() }));
 vi.mock("@/hooks/use-delegation", () => ({ useStuckDelegations: vi.fn() }));
@@ -80,7 +79,6 @@ import {
 } from "@/hooks/use-approvals";
 import { useApprovalDecisionMutations } from "@/hooks/use-approval-decisions.ts";
 import { useNotificationStats } from "@/hooks/use-notifications";
-import { useQaSummary } from "@/hooks/use-qa";
 import { useTimeline } from "@/hooks/use-timeline";
 import { useFleetHaltStatus } from "@/hooks/use-fleet-halt";
 import { useStuckDelegations } from "@/hooks/use-delegation";
@@ -310,12 +308,6 @@ function setDefaultData(
       data: { total: 0, sent: 0, failed: 0, by_channel: {}, by_butler: {} },
       meta: {},
     },
-    isLoading: false,
-    isError: false,
-    error: null,
-  } as AnyMock);
-  vi.mocked(useQaSummary).mockReturnValue({
-    data: undefined,
     isLoading: false,
     isError: false,
     error: null,
@@ -1296,111 +1288,6 @@ describe("DashboardPage -- OperationsNowList", () => {
     }
   });
 
-  it("renders a completed QA dispatch as last-24-hours activity, not active follow-up", () => {
-    vi.mocked(useQaSummary).mockReturnValue({
-      data: {
-        data: {
-          circuit_breaker: { tripped: false, consecutive_failures: 0 },
-          last_patrol: {
-            id: "p-dispatched",
-            started_at: "2026-05-14T11:00:00.000Z",
-            completed_at: "2026-05-14T11:01:00.000Z",
-            status: "findings_dispatched",
-            findings_count: 1,
-            novel_count: 0,
-            dispatched_count: 1,
-            log_lookback_minutes: 60,
-            sources_polled: [],
-            error_detail: null,
-          },
-          stats_24h: {
-            patrols_completed: 1,
-            total_findings: 1,
-            novel_findings: 0,
-            dispatched_investigations: 1,
-            prs_opened: 0,
-          },
-          kpis: { active_cases_now: 0 },
-        },
-        meta: {},
-      },
-      isLoading: false,
-      isError: false,
-      error: null,
-    } as AnyMock);
-
-    const html = renderPage();
-    expect(html).toContain(
-      "1 QA investigation dispatched in the last 24 hours",
-    );
-    expect(html).not.toContain("QA has active follow-up work.");
-  });
-
-  it("renders QA row when patrol fails", () => {
-    vi.mocked(useQaSummary).mockReturnValue({
-      data: {
-        data: {
-          staffer_status: "healthy",
-          last_patrol_at: null,
-          next_patrol_at: null,
-          last_patrol: {
-            id: "p1",
-            started_at: "2026-05-14T11:00:00.000Z",
-            completed_at: "2026-05-14T11:01:00.000Z",
-            status: "error",
-            findings_count: 0,
-            novel_count: 0,
-            dispatched_count: 0,
-            log_lookback_minutes: 60,
-            sources_polled: [],
-            error_detail: "scanner failed",
-          },
-          stats_24h: {
-            patrols_completed: 0,
-            total_findings: 0,
-            novel_findings: 0,
-            dispatched_investigations: 0,
-            prs_opened: 0,
-          },
-          stats_all_time: {
-            total_patrols: 1,
-            total_findings: 0,
-            novel_findings: 0,
-            dispatched_investigations: 0,
-            prs_merged: 0,
-            prs_failed: 0,
-            success_rate: 0,
-          },
-          kpis: {
-            prs_landed_24h: 0,
-            mttr_24h_seconds: null,
-            self_resolved_7d_pct: 0,
-            active_cases_now: 0,
-          },
-          active_breakdown: { awaiting_ci: 0, escalated_open_cases: 0 },
-          active_sources: [],
-          circuit_breaker: { tripped: false, consecutive_failures: 0 },
-          credentials_status: {
-            gh_token_present: null,
-            git_author_name_present: null,
-            git_author_email_present: null,
-            provisioning_hint: null,
-          },
-          port: null,
-          model: null,
-          patrol_interval_minutes: null,
-        },
-        meta: {},
-      },
-      isLoading: false,
-      isError: false,
-      error: null,
-    } as AnyMock);
-    const html = renderPage();
-    expect(html).toContain("QA patrol failed");
-    expect(html).toContain('href="/qa"');
-  });
-
   it("renders recent timeline activity rows", () => {
     vi.mocked(useTimeline).mockReturnValue({
       data: {
@@ -1423,18 +1310,6 @@ describe("DashboardPage -- OperationsNowList", () => {
     const html = renderPage();
     expect(html).toContain("general ran health check");
     expect(html).toContain('href="/timeline"');
-  });
-
-  it("renders a named 'QA status: unavailable' error row when qaSummary query fails", () => {
-    vi.mocked(useQaSummary).mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isError: true,
-      error: new Error("Network error"),
-    } as AnyMock);
-    const html = renderPage();
-    expect(html).toContain("QA status: unavailable");
-    expect(html).toContain('href="/qa"');
   });
 
   it("renders a named 'Notification status: unavailable' error row when notificationStats query fails", () => {

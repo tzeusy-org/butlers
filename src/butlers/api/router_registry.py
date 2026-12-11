@@ -60,8 +60,6 @@ _CORE_EXPORTS = (
     ("butlers.api.routers.model_settings", "pricing_router"),
     ("butlers.api.routers.model_settings", "butler_model_router"),
     ("butlers.api.routers.model_settings", "dispatch_router"),
-    ("butlers.api.routers.healing", "router"),
-    ("butlers.api.routers.qa", "router"),
     ("butlers.api.routers.provider_settings", "router"),
     ("butlers.api.routers.general_settings", "router"),
     ("butlers.api.routers.captures", "router"),

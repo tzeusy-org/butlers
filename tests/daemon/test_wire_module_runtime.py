@@ -335,7 +335,7 @@ async def test_every_roster_butler_starts_and_registers_exactly_its_declared_mod
 
     roster_root = _THIS_FILE.parents[2] / "roster"
     rosters = sorted(roster_root.glob("*/butler.toml"))
-    assert len(rosters) == 13
+    assert len(rosters) == 12
     for toml_path in rosters:
         config = load_config(toml_path.parent)
         assert "self_healing" not in config.modules
@@ -363,11 +363,9 @@ async def test_every_roster_butler_starts_and_registers_exactly_its_declared_mod
         expected = [m.name for m in discovered if m.name in config.modules]
         assert started == expected, (config.name, daemon._module_statuses)
         assert registered == expected, (config.name, daemon._module_statuses)
-        assert {t.name for t in (await daemon.mcp.list_tools())} >= {
-            "report_error",
-            "get_healing_status",
-        }
-        assert daemon._tool_module_map["report_error"] == "core"
+        registered_tool_names = {t.name for t in (await daemon.mcp.list_tools())}
+        assert "report_error" not in registered_tool_names
+        assert "get_healing_status" not in registered_tool_names
 
 
 # ---------------------------------------------------------------------------
@@ -402,109 +400,6 @@ async def test_wire_runtime_failure_is_non_fatal(tmp_path: Path) -> None:
     daemon = await _module_host(butler_dir, _registry(StubModuleWithBrokenWireRuntime))
 
     daemon._wire_module_runtime()  # must not raise
-
-
-# ---------------------------------------------------------------------------
-# Tests: Core QA relay wiring (AC 1)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "module_import, module_key",
-    [
-        ("butlers.modules.qa:QaModule", "qa"),  # AC 2
-    ],
-)
-async def test_concrete_module_switchboard_client_wired_on_startup(
-    tmp_path: Path, module_import: str, module_key: str
-) -> None:
-    """Concrete modules (qa) receive _switchboard_client from the wiring phase."""
-    import importlib
-
-    mod_path, cls_name = module_import.split(":")
-    module_cls = getattr(importlib.import_module(mod_path), cls_name)
-
-    butler_dir = _make_butler_toml(tmp_path, modules={module_key: {}})
-    daemon = await _module_host(butler_dir, _registry(module_cls))
-    daemon.switchboard_client = AsyncMock()
-
-    daemon._wire_module_runtime()
-
-    mod = next(m for m in daemon._modules if m.name == module_key)
-    assert mod._switchboard_client is not None
-
-
-# ---------------------------------------------------------------------------
-# Tests: _try_qa_relay reaches Switchboard route() (AC 3)
-# ---------------------------------------------------------------------------
-
-
-async def test_try_qa_relay_reaches_switchboard_route() -> None:
-    """_try_qa_relay() reaches Switchboard route() when client is wired (AC 3).
-
-    This test exercises the core QA relay path end-to-end, confirming
-    that with a real switchboard_client the route() tool is actually invoked
-    (not short-circuited by an early None return).
-    """
-    from butlers.core.qa.relay import QaRelay
-
-    route_calls: list[dict] = []
-
-    async def mock_call_tool(tool_name: str, args: dict | None = None) -> object:
-        if tool_name == "list_butlers":
-            return [{"name": "qa"}]
-        if tool_name == "route":
-            route_calls.append(args or {})
-            return {"accepted": True}
-        return {}
-
-    client = MagicMock()
-    client.call_tool = mock_call_tool
-
-    mod = QaRelay("test-butler", None, lambda: client)
-    mod._pool = None  # No DB in this unit test
-
-    result = await mod._handle_report_error(
-        error_type="ValueError",
-        error_message="something broke",
-        traceback_str=None,
-        call_site="module.py:func",
-        context="agent context",
-        tool_name=None,
-        severity_hint="high",
-    )
-
-    # AC 3: route() was actually called — relay reached Switchboard
-    assert len(route_calls) == 1, f"Expected 1 route() call, got {len(route_calls)}"
-    assert route_calls[0]["target_butler"] == "qa"
-    assert route_calls[0]["tool_name"] == "report_finding"
-    assert result["accepted"] is True
-
-
-# ---------------------------------------------------------------------------
-# Tests: QaModule wire_runtime() accepts switchboard_client kwarg
-# ---------------------------------------------------------------------------
-
-
-def test_qa_wire_runtime_stores_switchboard_client() -> None:
-    """QaModule.wire_runtime() stores the switchboard_client (AC 2 unit)."""
-    from butlers.modules.qa import QaModule
-
-    mod = QaModule()
-    client = MagicMock()
-    mod.wire_runtime(MagicMock(), "/repo", switchboard_client=client)
-
-    assert mod._switchboard_client is client
-
-
-def test_qa_wire_runtime_without_switchboard_client() -> None:
-    """QaModule.wire_runtime() defaults switchboard_client to None (graceful degradation)."""
-    from butlers.modules.qa import QaModule
-
-    mod = QaModule()
-    mod.wire_runtime(MagicMock(), "/repo")
-
-    assert mod._switchboard_client is None
 
 
 def test_wire_runtime_getter_follows_switchboard_client_replacement(tmp_path: Path) -> None:

@@ -51,7 +51,6 @@ import {
 } from "@/lib/command-registry";
 import { useLocationRetention } from "@/hooks/use-location-retention";
 import { usePublicMcpSummary } from "@/hooks/use-public-mcp-controls";
-import QaStafferCard from "@/components/settings/QaStafferCard";
 
 // Minimal types for per-panel summaries (pulled from their own endpoints)
 
@@ -818,12 +817,6 @@ export default function SettingsConsolePage() {
         {/* Location retention — independent fetch of the expiry switch */}
         <LocationRetentionPanel onNavigate={handleNavigate} />
       </div>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* QA Staffer card — operator-managed repo/credentials/whitelist      */}
-      {/* config wired to the existing use-qa hooks (qa-dashboard spec).      */}
-      {/* ------------------------------------------------------------------ */}
-      <QaStafferCard />
     </div>
   );
 }

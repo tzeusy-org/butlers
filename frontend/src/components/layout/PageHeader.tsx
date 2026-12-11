@@ -37,7 +37,6 @@ interface PageHeaderProps {
 // Known acronyms that should render fully uppercased rather than title-cased.
 // Keep this list tight — only true acronyms used as URL segments.
 const BREADCRUMB_ACRONYMS: Record<string, string> = {
-  qa: 'QA',
   api: 'API',
   ui: 'UI',
 }

@@ -9,7 +9,7 @@ import { fireEvent } from "@testing-library/react";
 import Sidebar from "@/components/layout/Sidebar";
 import { useNavIntent } from "@/hooks/use-nav-intent";
 import { useSpendSummary } from "@/hooks/use-spend";
-import { useBadgeCounts } from "@/hooks/use-qa-badge";
+import { useBadgeCounts } from "@/hooks/use-nav-badges";
 import { resetUseButlersMock, setUseButlersState } from "@/test-utils/use-butlers";
 
 vi.mock("@/hooks/use-butlers", () => ({
@@ -20,7 +20,7 @@ vi.mock("@/hooks/use-spend", () => ({
   useSpendSummary: vi.fn(),
 }));
 
-vi.mock("@/hooks/use-qa-badge", () => ({
+vi.mock("@/hooks/use-nav-badges", () => ({
   useBadgeCounts: vi.fn(() => ({})),
 }));
 
@@ -846,53 +846,6 @@ describe("Sidebar", () => {
       expect(chroniclesLink?.getAttribute("aria-label")).toBe(
         "Retrospective lived-time reconstruction",
       );
-    });
-  });
-
-  // -------------------------------------------------------------------------
-  // QA badge: red variant
-  // -------------------------------------------------------------------------
-
-  describe("QA badge variant", () => {
-    beforeEach(() => {
-      setButlersState({
-        data: {
-          data: [{ name: "qa", status: "ok", port: 40120, type: "butler" as const, sessions_24h: 0 }],
-          meta: {},
-        },
-      });
-    });
-
-    it("renders var(--red) on QA badge when count > 0 (rail mode)", () => {
-      vi.mocked(useBadgeCounts).mockReturnValue({ "qa-escalations": 3 });
-      render();
-
-      const redBadge = container.querySelector('[class*="bg-[var(--red)]"]');
-      expect(redBadge).toBeTruthy();
-    });
-
-    it("renders var(--red) on QA badge when count > 0 (mobile expanded mode)", () => {
-      vi.mocked(useBadgeCounts).mockReturnValue({ "qa-escalations": 5 });
-      renderMobile();
-
-      const redBadge = container.querySelector('[class*="bg-[var(--red)]"]');
-      expect(redBadge).toBeTruthy();
-    });
-
-    it("renders an accessible unavailable marker, not a calm zero, when QA escalations are unavailable", () => {
-      vi.mocked(useBadgeCounts).mockReturnValue({ "qa-escalations": { kind: "unavailable" } });
-      render();
-
-      expect(container.querySelector('[aria-label="QA escalations unavailable"]')).toBeTruthy();
-      expect(container.querySelector('[class*="bg-[var(--red)]"]')).toBeNull();
-    });
-
-    it("does not render a badge when qa-escalations count is zero", () => {
-      vi.mocked(useBadgeCounts).mockReturnValue({ "qa-escalations": 0 });
-      render();
-
-      const redBadge = container.querySelector('[class*="bg-[var(--red)]"]');
-      expect(redBadge).toBeNull();
     });
   });
 

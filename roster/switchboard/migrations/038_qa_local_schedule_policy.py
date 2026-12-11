@@ -59,7 +59,17 @@ def upgrade() -> None:
         $fn$;
     """)
     op.execute("REVOKE ALL ON FUNCTION public.qa_local_schedule_policy() FROM PUBLIC")
-    op.execute("GRANT EXECUTE ON FUNCTION public.qa_local_schedule_policy() TO butler_qa_rw")
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'butler_qa_rw') THEN
+                GRANT EXECUTE ON FUNCTION public.qa_local_schedule_policy() TO butler_qa_rw;
+            END IF;
+        END
+        $$;
+        """
+    )
 
 
 def downgrade() -> None:

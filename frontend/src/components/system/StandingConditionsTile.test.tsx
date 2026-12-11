@@ -10,8 +10,6 @@
 //   - Empty ledger (conditions_available=true, conditions=[]): empty-state
 //   - Populated: source, escalation level, state, summary rendered
 //   - Resolved condition: recovery provenance (resolved-relative + duration)
-//   - Suppressed QA dispatch count: rendered when the fingerprint matches
-//   - Suppression-count source degraded: never fabricates a 0 count
 //
 // bu-jyd6e adds the commitment-class panel (RFC 0026). A commitment is an
 // owner_conditions row whose metadata.class is "commitment"; everything else
@@ -51,8 +49,6 @@ let mockConditionsResult: ConditionsHookResult = { isPending: false }
 // exercising partial degradation (one ledger down, the other healthy) set
 // this explicitly.
 let mockOwnerConditionsResult: ConditionsHookResult | null = null
-let mockSuppressionCounts: Map<string, number> = new Map()
-let mockSuppressionIsError = false
 
 // Every params object the tile hands to useSystemConditions, in call order.
 let conditionsHookCalls: { ledger?: string; sphere?: string }[] = []
@@ -64,14 +60,6 @@ vi.mock("@/hooks/use-system", () => ({
       ? mockOwnerConditionsResult
       : mockConditionsResult
   },
-}))
-
-vi.mock("@/hooks/use-healing", () => ({
-  useInfraConditionSuppressionCounts: () => ({
-    counts: mockSuppressionCounts,
-    isLoading: false,
-    isError: mockSuppressionIsError,
-  }),
 }))
 
 // Counterparty name resolution (bu-jyd6e): the tile hydrates
@@ -189,7 +177,6 @@ describe("StandingConditionsTile -- populated", () => {
   }
 
   it("renders content container", () => {
-    mockSuppressionCounts = new Map()
     mockConditionsResult = { isPending: false, data: makeFacts({ conditions: [openCondition], total: 1 }) }
     const html = render()
     expect(html).toContain("standing-conditions-content")
@@ -197,7 +184,6 @@ describe("StandingConditionsTile -- populated", () => {
   })
 
   it("renders source, escalation level, and state", () => {
-    mockSuppressionCounts = new Map()
     mockConditionsResult = { isPending: false, data: makeFacts({ conditions: [openCondition], total: 1 }) }
     const html = render()
     expect(html).toContain("infra_state")
@@ -206,40 +192,8 @@ describe("StandingConditionsTile -- populated", () => {
   })
 
   it("renders the summary text", () => {
-    mockSuppressionCounts = new Map()
     mockConditionsResult = { isPending: false, data: makeFacts({ conditions: [openCondition], total: 1 }) }
     expect(render()).toContain("backup source unreachable")
-  })
-
-  it("renders a suppressed-count chip when the fingerprint has suppressions", () => {
-    mockSuppressionCounts = new Map([[openCondition.fingerprint, 3]])
-    mockConditionsResult = { isPending: false, data: makeFacts({ conditions: [openCondition], total: 1 }) }
-    const html = render()
-    expect(html).toContain("condition-suppressed-count")
-    expect(html).toContain("3 QA dispatches suppressed")
-  })
-
-  it("omits the suppressed-count chip when there are none", () => {
-    mockSuppressionCounts = new Map()
-    mockConditionsResult = { isPending: false, data: makeFacts({ conditions: [openCondition], total: 1 }) }
-    expect(render()).not.toContain("condition-suppressed-count")
-  })
-
-  it("renders a degraded note when the suppression-count source errors, instead of a fabricated 0", () => {
-    mockSuppressionIsError = true
-    mockSuppressionCounts = new Map()
-    mockConditionsResult = { isPending: false, data: makeFacts({ conditions: [openCondition], total: 1 }) }
-    const html = render()
-    expect(html).toContain("standing-conditions-suppression-degraded")
-    expect(html).not.toContain("condition-suppressed-count")
-    mockSuppressionIsError = false
-  })
-
-  it("does not render the suppression-degraded note when the source is healthy", () => {
-    mockSuppressionIsError = false
-    mockSuppressionCounts = new Map()
-    mockConditionsResult = { isPending: false, data: makeFacts({ conditions: [openCondition], total: 1 }) }
-    expect(render()).not.toContain("standing-conditions-suppression-degraded")
   })
 })
 
@@ -263,8 +217,6 @@ describe("StandingConditionsTile -- resolved condition (auto-resolve provenance)
   }
 
   it("renders 'Resolved' provenance with recovery duration", () => {
-    mockSuppressionCounts = new Map()
-    mockSuppressionIsError = false
     mockConditionsResult = {
       isPending: false,
       data: makeFacts({ conditions: [resolvedCondition], total: 1 }),
@@ -275,8 +227,6 @@ describe("StandingConditionsTile -- resolved condition (auto-resolve provenance)
   })
 
   it("renders supersession rather than recovery for an identity-version successor", () => {
-    mockSuppressionCounts = new Map()
-    mockSuppressionIsError = false
     mockConditionsResult = {
       isPending: false,
       data: makeFacts({
@@ -349,7 +299,6 @@ describe("StandingConditionsTile -- ledger badge", () => {
   })
 
   it("merges rows from both ledgers into one list, most-recently-detected first", () => {
-    mockSuppressionCounts = new Map()
     mockConditionsResult = {
       isPending: false,
       data: makeFacts({ conditions: [infraCondition], total: 1 }),
@@ -363,7 +312,6 @@ describe("StandingConditionsTile -- ledger badge", () => {
   })
 
   it("labels an infra row 'Infra' and an owner row 'Owner'", () => {
-    mockSuppressionCounts = new Map()
     mockConditionsResult = {
       isPending: false,
       data: makeFacts({ conditions: [infraCondition], total: 1 }),
@@ -379,7 +327,6 @@ describe("StandingConditionsTile -- ledger badge", () => {
   })
 
   it("shows an infra-degraded note when only the owner ledger is available", () => {
-    mockSuppressionCounts = new Map()
     mockConditionsResult = { isPending: false, data: makeFacts({ conditions_available: false }) }
     mockOwnerConditionsResult = {
       isPending: false,
@@ -392,7 +339,6 @@ describe("StandingConditionsTile -- ledger badge", () => {
   })
 
   it("shows an owner-degraded note when only the infra ledger is available", () => {
-    mockSuppressionCounts = new Map()
     mockConditionsResult = {
       isPending: false,
       data: makeFacts({ conditions: [infraCondition], total: 1 }),
@@ -402,17 +348,6 @@ describe("StandingConditionsTile -- ledger badge", () => {
     expect(html).toContain("standing-conditions-owner-degraded")
     expect(html).toContain('data-degraded="true"')
     expect(html).toContain("deploy_drift")
-  })
-
-  it("does not compute a suppression count for an owner-ledger row", () => {
-    mockSuppressionCounts = new Map([[ownerCondition.fingerprint, 5]])
-    mockConditionsResult = { isPending: false, data: makeFacts() }
-    mockOwnerConditionsResult = {
-      isPending: false,
-      data: makeFacts({ conditions: [ownerCondition], total: 1 }),
-    }
-    const html = render()
-    expect(html).not.toContain("condition-suppressed-count")
   })
 })
 
@@ -482,8 +417,6 @@ const plainOwnerCondition = {
 
 function resetCommitmentMocks(): void {
   conditionsHookCalls = []
-  mockSuppressionCounts = new Map()
-  mockSuppressionIsError = false
   mockOwnerConditionsResult = null
   mockEntityItems = [{ id: SAM_ENTITY_ID, canonical_name: "Sam Rivera" }]
 }

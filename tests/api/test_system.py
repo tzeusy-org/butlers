@@ -806,17 +806,10 @@ def _paging_condition_rows() -> list[dict]:
     from butlers.core.fleet_conditions import (
         FLEET_FINGERPRINT,
         FLEET_SOURCE,
-        QA_PATROL_OVERDUE_FINGERPRINT,
-        QA_PATROL_SOURCE,
     )
 
     fleet = {**_make_condition_row(source=FLEET_SOURCE), "fingerprint": FLEET_FINGERPRINT}
-    qa = {
-        **_make_condition_row(source=QA_PATROL_SOURCE),
-        "id": "22222222-2222-2222-2222-222222222222",
-        "fingerprint": QA_PATROL_OVERDUE_FINGERPRINT,
-    }
-    return [fleet, qa, _make_condition_row()]
+    return [fleet, _make_condition_row()]
 
 
 async def test_conditions_link_attention_status_for_paging_identities():
@@ -838,19 +831,6 @@ async def test_conditions_link_attention_status_for_paging_identities():
                 "delivery_error_detail": "worker_recovery",
                 "delivery_worker_live": True,
             },
-            {
-                "condition_id": rows[1]["id"],
-                "condition_kind": "qa_patrol_overdue",
-                "episode_id": "44444444-4444-4444-4444-444444444444",
-                "lifecycle_state": "pending",
-                "outbox_retained": True,
-                "created_at": _NOW,
-                "updated_at": _NOW,
-                "delivered_at": None,
-                "delivery_error_class": None,
-                "delivery_error_detail": None,
-                "delivery_worker_live": False,
-            },
         ]
     )
     mock_db = MagicMock(spec=DatabaseManager)
@@ -861,37 +841,11 @@ async def test_conditions_link_attention_status_for_paging_identities():
     ) as client:
         resp = await client.get("/api/system/conditions")
     assert resp.status_code == 200
-    fleet, qa, other = resp.json()["data"]["conditions"]
+    fleet, other = resp.json()["data"]["conditions"]
     assert fleet["attention"]["status"] == "uncertain"
     assert fleet["attention"]["delivered_at"] is None
     assert fleet["attention"]["safe_reason"] == "A dead delivery claim was fenced as uncertain"
-    assert qa["attention"]["status"] == "worker_unavailable"
     assert other["attention"] is None
-
-
-async def test_conditions_handoff_mismatch_is_listed_but_never_paged():
-    """bu-vfobja: the split-handoff condition shows on the infra ledger with no attention."""
-    from butlers.core.fleet_conditions import QA_HANDOFF_MISMATCH_FINGERPRINT, QA_PATROL_SOURCE
-
-    mismatch = {
-        **_make_condition_row(source=QA_PATROL_SOURCE),
-        "fingerprint": QA_HANDOFF_MISMATCH_FINGERPRINT,
-        "summary": "Fleet-condition handoff differs: Dashboard=0, QA=1.",
-    }
-    attention_pool = AsyncMock()
-    attention_pool.fetch = AsyncMock(side_effect=AssertionError("must not read attention"))
-    mock_db = MagicMock(spec=DatabaseManager)
-    mock_db.pool.return_value = _make_conditions_pool_mock(rows=[mismatch])
-    mock_db.credential_shared_pool.return_value = attention_pool
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=_make_app_with_db(mock_db)), base_url="http://test"
-    ) as client:
-        resp = await client.get("/api/system/conditions")
-    assert resp.status_code == 200
-    [condition] = resp.json()["data"]["conditions"]
-    assert condition["source"] == QA_PATROL_SOURCE
-    assert condition["attention"] is None
-    attention_pool.fetch.assert_not_called()
 
 
 async def test_conditions_attention_unreadable_is_unavailable_not_silent():
@@ -907,8 +861,7 @@ async def test_conditions_attention_unreadable_is_unavailable_not_silent():
         resp = await client.get("/api/system/conditions")
     data = resp.json()["data"]
     assert data["conditions_available"] is True
-    fleet, qa, other = data["conditions"]
-    assert fleet["attention"] == qa["attention"]
+    fleet, other = data["conditions"]
     assert fleet["attention"]["status"] == "unavailable"
     assert other["attention"] is None
 

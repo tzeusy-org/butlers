@@ -73,7 +73,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -83,7 +82,6 @@ import asyncpg
 from butlers.api.db import DatabaseManager
 from butlers.api.deps import discover_butlers
 from butlers.core import audit as audit_router
-from butlers.core.healing.tracking import create_or_join_attempt, update_attempt_status
 from butlers.core.infra_conditions import (
     ConditionTransition,
     Observation,
@@ -309,38 +307,19 @@ async def get_drift_escalation_state(
 async def _escalate_drift_l1(
     pool: asyncpg.Pool, transition: ConditionTransition, summary: str
 ) -> dict[str, Any]:
-    """Open the terminal human-action QA case for one episode's first (L1) due transition."""
+    """Record the L1 escalation audit entry for sustained migration drift."""
     try:
-        attempt_id, _is_new = await create_or_join_attempt(
-            pool,
-            fingerprint=transition.fingerprint,
-            butler_name="switchboard",
-            severity=1,  # "high" -- see core.qa.severity.map_severity
-            exception_type="MigrationDriftDetected",
-            call_site="butlers.jobs.deploy_drift:migration_drift_sentinel",
-            session_id=uuid.uuid4(),
-            sanitized_msg=summary,
-        )
-        await update_attempt_status(
-            pool,
-            attempt_id,
-            "unfixable",
-            error_detail=(
-                "Escalated: human action required — migration drift persisted past its "
-                f"initial {DRIFT_ESCALATION_THRESHOLD_HOURS}h grace period. {summary}"
-            ),
-        )
         await audit_router.append(
             pool,
             _DRIFT_ACTOR,
             _ESCALATED_ACTION,
             target=transition.fingerprint,
-            note=str(attempt_id),
+            note=summary,
             result="escalated",
         )
     except Exception:
         mark_tick_incomplete()
-        logger.exception("migration drift sentinel: QA escalation failed")
+        logger.exception("migration drift sentinel: escalation audit failed")
         return {
             "fingerprint": transition.fingerprint,
             "transition": transition.transition,
@@ -351,7 +330,6 @@ async def _escalate_drift_l1(
         "fingerprint": transition.fingerprint,
         "transition": transition.transition,
         "escalated": True,
-        "healing_attempt_id": str(attempt_id),
     }
 
 

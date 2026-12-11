@@ -7,8 +7,8 @@
 //
 // Red clause when the codebase's Alembic head has drifted from what a
 // schema's alembic_version table actually holds (the bu-zhfd0 incident: a
-// merged migration that never got deployed). Escalates to a QA case once the
-// drift has persisted more than 24h (see butlers.jobs.deploy_drift).
+// merged migration that never got deployed). Escalates once the drift has
+// persisted more than 24h (see butlers.jobs.deploy_drift).
 // ---------------------------------------------------------------------------
 
 import {
@@ -57,7 +57,7 @@ function TileSkeleton() {
  *   - Aligned (is_drifted=false): green "In sync" badge.
  *   - Drifted (is_drifted=true): red badge, one row per out-of-sync chain,
  *     plus first-detected time and whether it has already been escalated
- *     to QA (>24h persistence).
+ *     (>24h persistence).
  */
 export function DriftTile() {
   const q = useDriftFacts()
@@ -135,7 +135,7 @@ function DriftContent({ response }: {
         {facts.first_detected_at && (
           <p className="text-muted-foreground mt-3 text-xs">
             First detected <Time value={facts.first_detected_at} mode="relative" />
-            {facts.escalated ? ", escalated to QA" : ""}
+            {facts.escalated ? ", escalated" : ""}
           </p>
         )}
       </TileContent>

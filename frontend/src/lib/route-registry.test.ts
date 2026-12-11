@@ -57,12 +57,12 @@ describe("route-registry", () => {
     expect(paths).toContain("/approvals");
   });
 
-  it("does not index /groups or /qa/investigations (bu-86c4c.19 retired /groups into the Circles lens at /entities/circles and folded /qa/investigations into /qa's own URL-persisted filters)", () => {
+  it("does not index /groups or retired /qa routes", () => {
     const paths = ALL_ROUTES.map((r) => r.path);
     expect(paths).not.toContain("/groups");
+    expect(paths).not.toContain("/qa");
     expect(paths).not.toContain("/qa/investigations");
     expect(paths).toContain("/entities/circles");
-    expect(paths).toContain("/qa");
   });
 
   it("still indexes every sidebar-promoted route (sanity — sidebar routes are a subset)", () => {

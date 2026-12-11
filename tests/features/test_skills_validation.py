@@ -128,9 +128,6 @@ def test_repo_skill_files_use_yaml_frontmatter() -> None:
     assert missing_description == []
 
 
-# RFC 0038 D18 grants engineering executors a shell in an isolated worktree.
-_ENGINEERING_ONLY_SKILL = "roster:qa/.agents/skills/investigation-notes/SKILL.md"
-_ENGINEERING_SKILL_POINTER = "`.agents/skills/investigation-notes/SKILL.md`"
 _SKILL_SHELL_OR_HTTP = re.compile(
     r"\b(?:import_csv|urllib|subprocess)\b|\brequests\.|\bcurl\s+|"
     r"\b(?:write|run|execute)\s+(?:a|the)\s+script\b|"
@@ -176,8 +173,6 @@ def test_roster_skills_use_capabilities_without_shell_or_http() -> None:
         f"roster:{source.relative_to(roster).as_posix()}": source.read_text(encoding="utf-8")
         for source in (*roster.glob("**/SKILL.md"), *roster.glob("shared/*.md"))
     }
-    assert _ENGINEERING_ONLY_SKILL in documents
-    del documents[_ENGINEERING_ONLY_SKILL]
 
     for config in sorted(roster.glob("*/butler.toml")):
         butler = config.parent.name
@@ -185,10 +180,7 @@ def test_roster_skills_use_capabilities_without_shell_or_http() -> None:
         for source in resolved.sources:
             if source.status != "present" or not source.content:
                 continue
-            text = source.content
-            if source.source == "roster:qa/AGENTS.md":
-                text = text.replace(_ENGINEERING_SKILL_POINTER, "")
-            documents[source.source] = text
+            documents[source.source] = source.content
 
         settings = tomllib.loads(config.read_text(encoding="utf-8"))
         for schedule in settings["butler"].get("schedule", []):

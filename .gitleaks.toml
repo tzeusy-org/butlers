@@ -31,7 +31,6 @@ condition = "AND"
 targetRules = ["generic-api-key"]
 paths = [
   '''^tests/config/test_credentials\.py$''',
-  '''^tests/core/healing/test_anonymizer\.py$''',
   '''^tests/connectors/test_home_assistant_bearer_scrub\.py$''',
   '''^tests/test_ingestion_bearer_scrub\.py$''',
 ]
@@ -61,8 +60,6 @@ condition = "AND"
 targetRules = ["generic-api-key"]
 paths = [
   '''^docs/connectors/bearer-material-custody-audit\.md$''',
-  '''^openspec/changes/archive/2026-10-07-relationship-fact-content-authority/proposal\.md$''',
-  '''^openspec/changes/specify-host-authorized-dashboard-enrollment/design\.md$''',
 ]
 regexes = ['''^cancellation/expiry$''', '''^histories/prep/correction/approval$''', '''^missing/forged/revoked$''']
 

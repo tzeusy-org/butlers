@@ -31,7 +31,6 @@
  *                                approve/deny/defer rows below (falls back to
  *                                the useApprovalMetrics aggregate row on error)
  *   useNotificationStats({ since: now - 24h, until: now }) -- closed, time-bounded notification pressure row
- *   useQaSummary()          -- OperationsNowList QA state row
  *   useTimeline()           -- OperationsNowList recent activity rows
  *
  * bu-1fpvp.2   -- Frontend: replace DashboardPage with editorial layout.
@@ -75,7 +74,6 @@ import {
   type DecisionVerb,
 } from "@/hooks/use-approval-decisions.ts";
 import { useNotificationStats } from "@/hooks/use-notifications";
-import { useQaSummary } from "@/hooks/use-qa";
 import { useTickingNow } from "@/hooks/use-ticking-now";
 import { useTimeline } from "@/hooks/use-timeline";
 import { useFleetHaltStatus } from "@/hooks/use-fleet-halt";
@@ -181,7 +179,6 @@ export default function DashboardPage() {
   // Date.now() recomputed between this render and the eventual click.
   const sessionsSince = notificationSince;
   const sessionsUntil = notificationUntil;
-  const qaSummaryQuery = useQaSummary();
   const timelineQuery = useTimeline({ limit: 5 });
   // Monthly spend-ceiling fleet-halt state (bu-7o89u.3): the drawer itself
   // lives on /spend -- Overview only needs the summary shape for the
@@ -215,7 +212,6 @@ export default function DashboardPage() {
   );
   const approvals = pendingApprovalsQuery.data?.data;
   const notificationStats = notificationStatsQuery.data?.data;
-  const qaSummary = qaSummaryQuery.data?.data;
   const timeline = timelineQuery.data?.data;
   const toggleInternal = useCallback(() => {
     setSearchParams((prev) => {
@@ -244,8 +240,6 @@ export default function DashboardPage() {
           notificationSince,
           notificationUntil,
           notificationStatsError: notificationStatsQuery.isError,
-          qaSummary: qaSummaryQuery.isError ? null : qaSummary,
-          qaSummaryError: qaSummaryQuery.isError,
           timeline: timelineQuery.isError ? [] : (timeline ?? []),
           timelineError: timelineQuery.isError,
           fleetHalt: {
@@ -282,8 +276,6 @@ export default function DashboardPage() {
       ownerTimezone,
       pendingApprovalsQuery.isError,
       pendingApprovalMetricSources,
-      qaSummary,
-      qaSummaryQuery.isError,
       stuckDelegations.isError,
       stuckDelegations.rows,
       timeline,

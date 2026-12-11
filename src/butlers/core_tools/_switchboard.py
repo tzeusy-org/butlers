@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
-from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -17,41 +16,11 @@ from butlers.core_tools._base import ToolContext
 
 logger = logging.getLogger(__name__)
 
-#: QA staffer butler name — the target of the ``report_finding`` relay used
-#: by ``file_bug_report`` (mirrors ``self_healing``'s QA relay path).
-_QA_BUTLER_NAME = "qa"
-_QA_REPORT_FINDING_TOOL = "report_finding"
-
-#: Maps the ``file_bug_report`` caller-supplied integer severity (0-4) to the
-#: hint string accepted by ``compute_fingerprint_from_report`` — mirrors
-#: ``butlers.modules.qa._SEVERITY_INT_TO_HINT``.
-_BUG_REPORT_SEVERITY_HINT: dict[int, str] = {
-    0: "critical",
-    1: "high",
-    2: "medium",
-    3: "low",
-    4: "info",
-}
-
-#: ``_routing_ctx`` dict keys used to enforce lane exclusivity within a single
-#: dashboard chat-widget classification session (bu-j5jqv gen-1 reconciliation
-#: gap G4; extended to four lanes by bu-0ynlk.2). Only meaningful when the
-#: session's ``dashboard_context`` carries a ``conversation_id`` — non-dashboard
-#: switchboard flows never read or write these keys and are unaffected.
-#: Values: ``"route"`` (route_to_butler), ``"bug"`` (file_bug_report),
-#: ``"answer"`` (answer_question), ``"cannot_answer"`` (cannot_answer). Bug
-#: reports are terminal and always file — never refused by this guard, only
-#: surfaced as a co-occurrence — but they still refuse a *later* route_to_butler
-#: (and, by the same rule, a later answer_question/cannot_answer). The
-#: question-lane tools (answer_question, cannot_answer) are strict single-shot
-#: per turn: either refuses if the lane was already claimed by anything at all,
-#: including a repeat call to themselves.
 _DASHBOARD_LANE_CLAIM_KEY = "_dashboard_lane_claimed"
 _DASHBOARD_LANE_TARGET_KEY = "_dashboard_lane_claim_target"
-_DASHBOARD_LANE_CONFLICT_KEYS_FOR_ROUTE = frozenset({"bug", "answer", "cannot_answer"})
+_DASHBOARD_LANE_CONFLICT_KEYS_FOR_ROUTE = frozenset({"answer", "cannot_answer"})
 _DASHBOARD_LANE_CLAIM_TOOL_NAME: dict[str, str] = {
     "route": "route_to_butler",
-    "bug": "file_bug_report",
     "answer": "answer_question",
     "cannot_answer": "cannot_answer",
 }
@@ -883,11 +852,8 @@ def register_switchboard_tools(ctx: ToolContext, mcp: Any, _core_tool: Callable)
         this tool (not a shell command) to route messages. It may also appear
         in your tool list as ``mcp__switchboard__route_to_butler``.
 
-        Dashboard chat-widget bug/system reports (e.g. "this chart is empty",
-        "the page is broken") must NOT be routed here — use ``file_bug_report``
-        instead so they reach QA rather than a domain butler. A dashboard
-        QUESTION (the owner is asking something, not asserting a fact or
-        requesting an action) must NOT be routed here either — use
+        A dashboard QUESTION (the owner is asking something, not asserting a
+        fact or requesting an action) must NOT be routed here — use
         ``answer_question`` instead.
 
         Args:
@@ -926,12 +892,11 @@ def register_switchboard_tools(ctx: ToolContext, mcp: Any, _core_tool: Callable)
             _routing_ctx = {}
 
         # Dashboard lane exclusivity guard (bu-j5jqv; extended to the question
-        # lane by bu-0ynlk.2): once file_bug_report, answer_question, or
-        # cannot_answer has claimed this dashboard classification session,
-        # route_to_butler must refuse to dispatch to a domain butler. Scoped to
-        # dashboard-source sessions only (a dashboard_context with a
-        # conversation_id); non-dashboard switchboard flows never populate this
-        # key and are unaffected.
+        # lane by bu-0ynlk.2): once answer_question or cannot_answer has claimed
+        # this dashboard classification session, route_to_butler must refuse to
+        # dispatch to a domain butler. Scoped to dashboard-source sessions only
+        # (a dashboard_context with a conversation_id); non-dashboard
+        # switchboard flows never populate this key and are unaffected.
         _dashboard_context = _routing_ctx.get("dashboard_context")
         _dashboard_conversation_id = _dashboard_conversation_id_from_context(_dashboard_context)
         _prior_claim_for_route = (
@@ -1362,254 +1327,6 @@ def register_switchboard_tools(ctx: ToolContext, mcp: Any, _core_tool: Callable)
             "answered": False,
             "dead_letter_id": dead_letter_id,
             "filed": filed,
-        }
-
-    @_core_tool("switchboard_routing")
-    @tool_span("file_bug_report", butler_name=butler_name)
-    async def file_bug_report(
-        summary: str,
-        severity: int | float | str | bool | None = 2,
-    ) -> dict[str, Any]:
-        """BUG/SYSTEM-REPORT TOOL — file a dashboard bug or data-problem report.
-
-        Call this instead of ``route_to_butler`` when a dashboard chat-widget
-        message is a bug or system report (e.g. "the concentration chart is
-        empty for child-of", "this page is broken") rather than a data
-        statement/correction. Bug reports are NEVER routed to a domain
-        butler — this tool files a fingerprinted finding directly with the
-        QA staffer (the same plumbing QA canary injection uses) and replies
-        in-thread with the case reference so the owner sees the report was
-        received.
-
-        Args:
-            summary: Concise description of the bug/problem, in the owner's
-                own words plus any grounding detail (e.g. the page/route).
-            severity: 0=critical, 1=high, 2=medium (default), 3=low, 4=info.
-                Caller values may be integer-like numeric strings or floats;
-                booleans, non-finite, fractional, and malformed values use medium.
-        """
-        from butlers.core.healing.fingerprint import compute_fingerprint_from_report
-
-        _routing_ctx = _routing_ctx_var.get() or {}
-        if not isinstance(_routing_ctx, dict):
-            _routing_ctx = {}
-        _dashboard_context = _routing_ctx.get("dashboard_context")
-        conversation_id: str | None = None
-        page_route: str | None = None
-        if isinstance(_dashboard_context, dict):
-            _conv_id = _dashboard_context.get("conversation_id")
-            conversation_id = str(_conv_id) if _conv_id else None
-            _page_context = _dashboard_context.get("page_context")
-            if isinstance(_page_context, dict):
-                page_route = _page_context.get("route")
-        _source_metadata = _routing_ctx.get("source_metadata")
-        if not isinstance(_source_metadata, dict):
-            _source_metadata = {}
-        try:
-            dashboard_turn_id = _dashboard_turn_id_from_context(
-                _source_metadata,
-                _dashboard_context if isinstance(_dashboard_context, dict) else None,
-            )
-        except ValueError as exc:
-            logger.warning("file_bug_report refused invalid dashboard turn id: %s", exc)
-            return {
-                "status": "error",
-                "filed": False,
-                "error": "Dashboard turn control identity is invalid.",
-            }
-
-        # Dashboard lane exclusivity (bu-j5jqv): bug reports are terminal and
-        # always file — never suppressed — but if route_to_butler already
-        # dispatched a domain butler earlier in this same classification
-        # session, that co-occurrence indicates a misclassification and must
-        # be visible (logged + surfaced in the result) rather than silently
-        # absorbed. Scoped to dashboard sessions only (conversation_id set).
-        _prior_lane_claim = _routing_ctx.get(_DASHBOARD_LANE_CLAIM_KEY) if conversation_id else None
-        _prior_route_target = (
-            _routing_ctx.get(_DASHBOARD_LANE_TARGET_KEY) if _prior_lane_claim == "route" else None
-        )
-        if conversation_id and _prior_lane_claim == "route":
-            logger.warning(
-                "Dashboard lane conflict: file_bug_report called after "
-                "route_to_butler already dispatched to %s in this same "
-                "classification session (conversation_id=%s); filing the bug "
-                "report regardless — bug reports are never suppressed — but "
-                "this co-occurrence indicates a misclassification.",
-                _prior_route_target,
-                conversation_id,
-            )
-        if conversation_id:
-            _routing_ctx[_DASHBOARD_LANE_CLAIM_KEY] = "bug"
-
-        if isinstance(severity, bool):
-            normalized_severity = 2
-        else:
-            try:
-                parsed_severity = Decimal(str(severity))
-                is_integral = (
-                    parsed_severity.is_finite()
-                    and parsed_severity == parsed_severity.to_integral_value()
-                )
-            except (InvalidOperation, TypeError, ValueError):
-                parsed_severity = None
-                is_integral = False
-            if parsed_severity is None or not is_integral:
-                normalized_severity = 2
-            elif parsed_severity <= 0:
-                normalized_severity = 0
-            elif parsed_severity >= 4:
-                normalized_severity = 4
-            else:
-                normalized_severity = int(parsed_severity)
-        clamped_severity = normalized_severity
-        call_site = f"dashboard:{page_route or 'unknown'}"
-
-        fp_result = compute_fingerprint_from_report(
-            error_type="DashboardBugReport",
-            error_message=summary,
-            call_site=call_site,
-            traceback_str=None,
-            severity_hint=_BUG_REPORT_SEVERITY_HINT.get(clamped_severity),
-        )
-        case_reference = fp_result.fingerprint[:12]
-
-        filed = False
-        file_error: str | None = None
-        dashboard_action_claimed = False
-        if dashboard_turn_id is not None:
-            from butlers.core.dashboard_turns import claim_bug_report
-
-            raw_request_id = _routing_ctx.get("request_id")
-            if raw_request_id in (None, "") and isinstance(
-                _routing_ctx.get("request_context"), dict
-            ):
-                raw_request_id = _routing_ctx["request_context"].get("request_id")
-            dashboard_request_id = UUID(_coerce_request_id(raw_request_id))
-            try:
-                dashboard_control = await claim_bug_report(
-                    pool,
-                    message_id=dashboard_turn_id,
-                    request_id=dashboard_request_id,
-                )
-            except Exception:
-                logger.exception(
-                    "file_bug_report could not claim dashboard action for message %s",
-                    dashboard_turn_id,
-                )
-                return {
-                    "status": "error",
-                    "filed": False,
-                    "error": "Dashboard turn control is unavailable.",
-                }
-            if dashboard_control.outcome == "cancelled":
-                return {
-                    "status": "cancelled",
-                    "filed": False,
-                    "cancelled": True,
-                }
-            if dashboard_control.outcome == "external_action_in_progress":
-                return {
-                    "status": "error",
-                    "filed": False,
-                    "error": (
-                        "A prior dashboard bug-report action is still being reconciled; "
-                        "it cannot be reported as filed yet."
-                    ),
-                }
-            if dashboard_control.outcome != "claimed":
-                return {
-                    "status": "error",
-                    "filed": False,
-                    "error": (
-                        "Dashboard bug-report action was not authorized: "
-                        f"{dashboard_control.outcome}."
-                    ),
-                }
-            dashboard_action_claimed = True
-        try:
-            route_result = await _switchboard_route(
-                pool,
-                target_butler=_QA_BUTLER_NAME,
-                tool_name=_QA_REPORT_FINDING_TOOL,
-                args={
-                    "fingerprint": fp_result.fingerprint,
-                    "exception_type": "DashboardBugReport",
-                    "call_site": call_site,
-                    "severity": fp_result.severity,
-                    "event_summary": summary,
-                    "source_butler": "switchboard",
-                    "context": (
-                        f"Filed from dashboard chat widget (conversation_id={conversation_id})"
-                    ),
-                },
-                source_butler="switchboard",
-            )
-            if isinstance(route_result, dict) and route_result.get("error"):
-                file_error = str(route_result["error"])
-            else:
-                filed = True
-        except Exception as exc:
-            logger.warning("file_bug_report: relay to QA staffer failed: %s", exc)
-            file_error = f"{type(exc).__name__}: {exc}"
-
-        if dashboard_action_claimed and dashboard_turn_id is not None:
-            from butlers.core.dashboard_turns import mark_terminal
-
-            try:
-                await mark_terminal(
-                    pool,
-                    message_id=dashboard_turn_id,
-                    state="completed" if filed else "failed",
-                )
-            except Exception:
-                # The external action was claimed before the relay. Never retry
-                # it implicitly after a terminal-marker write failure.
-                logger.exception(
-                    "file_bug_report could not mark dashboard terminal for message %s",
-                    dashboard_turn_id,
-                )
-
-        if conversation_id:
-            reply_message = (
-                f"Filed as case {case_reference} for QA review."
-                if filed
-                else (
-                    f"I couldn't file that automatically (case {case_reference}) — "
-                    "a human will need to look into this."
-                )
-            )
-            try:
-                from butlers.api.conversations import conversation_reply_create
-
-                await conversation_reply_create(pool, UUID(conversation_id), message=reply_message)
-            except Exception:
-                logger.warning(
-                    "file_bug_report: failed to post conversation_reply for conversation %s",
-                    conversation_id,
-                    exc_info=True,
-                )
-        else:
-            logger.warning(
-                "file_bug_report: no conversation_id in routing context — owner not "
-                "notified in-thread (case=%s)",
-                case_reference,
-            )
-
-        return {
-            "status": "ok" if filed else "error",
-            "case_reference": case_reference,
-            "filed": filed,
-            **({"error": file_error} if file_error else {}),
-            **(
-                {
-                    "dashboard_lane_conflict": {
-                        "conflicting_lane": "route_to_butler",
-                        "conflicting_target": _prior_route_target,
-                    }
-                }
-                if _prior_route_target
-                else {}
-            ),
         }
 
     @_core_tool("switchboard_routing", name="connector.heartbeat")

@@ -877,7 +877,7 @@ def test_core_255_bootstrap_install_grants_visibility_without_peer_row_authority
     assert bootstrap_fixture._INIT_DB == production_path
     assert production_path.read_text() == production
     original_rows = _amendment_rows(admin_url)
-    assert len(original_rows) == 43
+    assert len(original_rows) == 1 + 3 * len(roles)
 
     psql_deadline = time.monotonic() + 150
 
@@ -1323,7 +1323,9 @@ def test_core_255_bootstrap_install_grants_visibility_without_peer_row_authority
         assert before_fn["owner"] == before_transfer["catalog"]["identity"]["session_user"]
         assert after_fn == {**before_fn, "owner": target_name, "acl": after_fn["acl"]}
     assert _run(admin_url, definer_execute) == runtime_definer_execute
-    assert _run(db_url, "SELECT count(*) FROM public.insight_amendments") == 43  # owner RLS bypass
+    assert _run(db_url, "SELECT count(*) FROM public.insight_amendments") == len(
+        original_rows
+    )  # owner RLS bypass
     repeated_success = asyncio.run(psql(production_path))
     assert snapshot(admin_url) == after_transfer
     # The bootstrap converged the table and both definers (bu-jjv2du), so the ordinary
@@ -1358,12 +1360,9 @@ def test_core_255_bootstrap_install_grants_visibility_without_peer_row_authority
                     ).scalar_one()
                     if role == "butler_switchboard_rw":
                         assert can_select
-                        assert (
-                            conn.execute(
-                                text("SELECT count(*) FROM public.insight_amendments")
-                            ).scalar_one()
-                            == 43
-                        )
+                        assert conn.execute(
+                            text("SELECT count(*) FROM public.insight_amendments")
+                        ).scalar_one() == len(original_rows)
                     else:
                         if can_select:
                             assert (

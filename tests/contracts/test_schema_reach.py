@@ -1021,10 +1021,6 @@ SCHEMA_REACH_ALLOWLIST: dict[tuple[str, str], str] = {
         "switchboard.message_inbox",
     ): "burn-down: existing switchboard.message_inbox coupling; route through owning service or make local schema authority explicit",
     (
-        "src/butlers/core/fleet_conditions.py",
-        "switchboard.butler_registry_control_plane",
-    ): "burn-down: existing switchboard.butler_registry_control_plane coupling; route through owning service or make local schema authority explicit",
-    (
         "src/butlers/core/spend_pools.py",
         "switchboard.budget_pools",
     ): "sanctioned:RFC-0038 D10: the monthly spend pools reserved in the admission transaction and charged in the goal budget's transaction on the Switchboard runtime role (sw_084, bu-jv1moa.1)",

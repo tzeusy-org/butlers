@@ -326,29 +326,28 @@ _REPLAY_WIDENED: dict[str, RelationGrant] = {
     ),
     "qa_handoffs": _replay_widened(
         _NONE,
-        {"butler_qa_rw": frozenset({"SELECT", "INSERT", "UPDATE"})},
-        "core_396: QA handoff outbox; QA butler writes (dashboard reads as owner); "
-        "RLS fences a replay",
+        {},
+        "core_396: retired QA handoff outbox; owner-only",
     ),
     "qa_known_issue_links": _replay_widened(
         _NONE,
-        {"butler_qa_rw": _DML},
-        "migration: QA suppression control; QA butler only, no other butler or connector",
+        {},
+        "migration: retired QA suppression control; owner-only",
     ),
     "qa_publication_exports": _replay_widened(
         _NONE,
-        {"butler_qa_rw": frozenset({"SELECT", "INSERT"})},
-        "core_395: QA butler only (dashboard reads as table owner); FORCE RLS fences a replay",
+        {},
+        "core_395: retired QA exports; owner-only",
     ),
     "qa_publication_operations": _replay_widened(
         _SELECT,
-        {"butler_qa_rw": frozenset({"SELECT", "INSERT", "UPDATE"})},
-        "migration: QA butler writes; others read",
+        {},
+        "migration: retired QA publication ops; read-only for runtime roles",
     ),
     "qa_publication_refusals": _replay_widened(
         _SELECT,
-        {"butler_qa_rw": frozenset({"SELECT", "INSERT"})},
-        "migration: QA butler appends; others read",
+        {},
+        "migration: retired QA publication refusals; read-only for runtime roles",
     ),
     "runtime_attention_operator_control": _replay_widened(_NONE, {}, "migration: " + _OWNER_ONLY),
     "runtime_probe_control_receipts": _replay_widened(
@@ -375,26 +374,16 @@ _BOUNDARIES: dict[str, RelationGrant] = {
     "perception_suppressions": RelationGrant(_NONE, reason=_PERCEPTION_OWNER),
     "qa_autonomy_classes": RelationGrant(
         _NONE,
-        {"butler_qa_rw": frozenset({"SELECT", "INSERT", "UPDATE"})},
-        reason=(
-            "core_399: QA per-failure-class trust ladder; butler_qa_rw and owner only, "
-            "re-converged on init-db replay"
-        ),
+        reason="core_399: retired QA autonomy classes; owner-only, re-converged on init-db replay",
     ),
     "qa_autonomy_events": RelationGrant(
         _NONE,
-        {"butler_qa_rw": frozenset({"SELECT", "INSERT"})},
-        reason=(
-            "core_399: QA autonomy immutable event ledger; butler_qa_rw appends only, "
-            "re-converged on init-db replay"
-        ),
+        reason="core_399: retired QA autonomy events; owner-only, re-converged on init-db replay",
     ),
     "qa_autonomy_suggestions": RelationGrant(
         _NONE,
-        {"butler_qa_rw": frozenset({"SELECT", "INSERT", "UPDATE"})},
         reason=(
-            "core_399: QA autonomy promotion suggestions; butler_qa_rw and owner only, "
-            "re-converged on init-db replay"
+            "core_399: retired QA autonomy suggestions; owner-only, re-converged on init-db replay"
         ),
     ),
     "situation_slots": RelationGrant(_NONE, reason=_PERCEPTION_OWNER),

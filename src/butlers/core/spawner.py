@@ -116,15 +116,9 @@ from butlers.core.purpose_lane import (
     PurposeLane,
     purpose_lane_from_routing_context,
 )
-from butlers.core.qa.executor_profile import (
-    EXECUTOR_ENV_UNFIT_OUTCOME,
-    executor_prompt_receipt,
-    is_executor_trigger,
-)
 from butlers.core.route_inbox import RouteInboxLeaseLost
 from butlers.core.runtimes import DEFAULT_RUNTIME_TYPE
 from butlers.core.runtimes.base import (
-    QaJobLaunch,
     RuntimeAdapter,
     validated_session_timeout_overhead_s,
 )
@@ -974,7 +968,6 @@ class Spawner:
         dashboard_turn_id: uuid.UUID | None = None,
         route_lease_lost: asyncio.Event | None = None,
         attachments: Sequence[Mapping[str, Any]] | None = None,
-        qa_job_launch: QaJobLaunch | None = None,
     ) -> SpawnerResult:
         """Spawn an ephemeral runtime instance.
 
@@ -1077,13 +1070,7 @@ class Spawner:
         ------
         RuntimeError
             If the spawner has been stopped and is no longer accepting triggers.
-        ValueError
-            If ``qa_job_launch`` is given with a non-executor ``trigger_source``.
         """
-        if qa_job_launch is not None and not is_executor_trigger(trigger_source):
-            # A caller that asked for per-attempt isolation must never get an in-daemon run.
-            raise ValueError("qa_job_launch is only valid for an executor trigger source")
-
         if route_lease_lost is not None and route_lease_lost.is_set():
             raise RouteInboxLeaseLost("route inbox processing lease was already lost")
 
@@ -1189,7 +1176,6 @@ class Spawner:
                         dashboard_turn_id=dashboard_turn_id,
                         route_lease_lost=route_lease_lost,
                         attachments=attachments,
-                        qa_job_launch=qa_job_launch,
                     )
                 finally:
                     self._metrics.spawner_active_sessions_dec()
@@ -1222,7 +1208,6 @@ class Spawner:
                             dashboard_turn_id=dashboard_turn_id,
                             route_lease_lost=route_lease_lost,
                             attachments=attachments,
-                            qa_job_launch=qa_job_launch,
                         )
                     finally:
                         self._metrics.spawner_active_sessions_dec()
@@ -1595,7 +1580,6 @@ class Spawner:
         dashboard_turn_id: uuid.UUID | None = None,
         route_lease_lost: asyncio.Event | None = None,
         attachments: Sequence[Mapping[str, Any]] | None = None,
-        qa_job_launch: QaJobLaunch | None = None,
     ) -> SpawnerResult:
         """Internal: run the runtime invocation (called under lock)."""
         session_id: uuid.UUID | None = None
@@ -1626,7 +1610,6 @@ class Spawner:
         # and emitted the suppressed metric for this exception.  The outer except
         # block skips classification for exceptions that are already classified.
         _failover_already_classified: bool = False
-        _terminal_executor_env_unfit: bool = False
         routing_context = _capture_pipeline_routing_context()
         purpose_lane = purpose_lane_from_routing_context(routing_context)
         # Ledger token tracking: set as soon as the adapter reports usage so that
@@ -1714,9 +1697,7 @@ class Spawner:
                     self._pool,
                     self._config.name,
                     complexity,
-                    # An executor resolves at its exact rung: no silent downgrade to a
-                    # cheaper, specialty or local entry (RFC 0038 D16/D18, bu-ejow5p.5).
-                    allow_tier_fallthrough=not is_executor_trigger(trigger_source),
+                    allow_tier_fallthrough=True,
                     quota_aware=True,
                     intent=dispatch_intent,
                     receipt_sink=_resolution_receipts,
@@ -2422,114 +2403,96 @@ class Spawner:
             if span.is_recording():
                 trace_id = format(span.get_span_context().trace_id, "032x")
 
-            # Engineering executors (QA) get one core-owned profile: no persona, DB prompt
-            # override, memory, situational/timezone preamble or blind-spot disclosure
-            # (RFC 0038 D18). A missing profile refuses the launch (fail closed).
-            executor_receipt = (
-                executor_prompt_receipt() if is_executor_trigger(trigger_source) else None
-            )
-
             # Pre-row stage readings (the session clock starts at row creation).
             pre_row_marks: dict[str, float] = {}
 
-            # An executor neither recalls memory nor stores an episode from its session.
-            memory_enabled = executor_receipt is None and _memory_module_enabled(self._config)
-            if executor_receipt is not None:
-                prompt_receipt = executor_receipt
-                system_prompt = prompt_receipt.prompt
-                _composed_prompt_digest = compose_prompt_digest(system_prompt, None)
-                now_mark = time.monotonic()
-                for stage in ("prompt_context_ms", "memory_context_ms", "blind_spot_ms"):
-                    pre_row_marks[stage] = now_mark
-            else:
-                # Read system prompt. The live override (HEAD of
-                # public.system_prompt_history, set via the dashboard prompt editor)
-                # takes precedence over the on-disk CLAUDE.md seed when present.
-                shared_pool = (
-                    self._credential_store.shared_pool
-                    if self._credential_store is not None
-                    else None
-                )
-                prompt_override = await fetch_system_prompt_override(
-                    shared_pool or self._pool, self._config.name
-                )
-                resolved_system_prompt = read_system_prompt_with_sources(
-                    self._config_dir, self._config.name, db_override=prompt_override
-                )
-                system_prompt = resolved_system_prompt.prompt
+            memory_enabled = _memory_module_enabled(self._config)
+            # Read system prompt. The live override (HEAD of
+            # public.system_prompt_history, set via the dashboard prompt editor)
+            # takes precedence over the on-disk CLAUDE.md seed when present.
+            shared_pool = (
+                self._credential_store.shared_pool if self._credential_store is not None else None
+            )
+            prompt_override = await fetch_system_prompt_override(
+                shared_pool or self._pool, self._config.name
+            )
+            resolved_system_prompt = read_system_prompt_with_sources(
+                self._config_dir, self._config.name, db_override=prompt_override
+            )
+            system_prompt = resolved_system_prompt.prompt
 
-                # Fetch situational context preamble (fail-open)
-                context_preamble_ctx = await fetch_situational_context_preamble(
-                    self._pool, self._config.name
-                )
-                general_timezone_instruction = await fetch_general_timezone_instruction(
+            # Fetch situational context preamble (fail-open)
+            context_preamble_ctx = await fetch_situational_context_preamble(
+                self._pool, self._config.name
+            )
+            general_timezone_instruction = await fetch_general_timezone_instruction(
+                self._pool,
+                self._config.name,
+                self._credential_store,
+            )
+
+            # Fetch owner routing instructions (switchboard only)
+            # Intentional name check: routing instructions are the switchboard's classifier
+            # context. No other staffer or domain butler uses this context injection.
+            routing_ctx: str | None = None
+            if self._config.name == "switchboard":
+                routing_ctx = await fetch_routing_instructions(self._pool, self._config.name)
+            pre_row_marks["prompt_context_ms"] = time.monotonic()
+
+            memory_ctx: str | None = None
+            # A consolidation session's dedup context is already partition-filtered
+            # in its prompt. Recall-based injection would show an owner-partition
+            # session facts of every authority, which it could restate as
+            # owner-evidenced new facts.
+            if memory_enabled and trigger_source != "schedule:consolidation":
+                memory_ctx = await fetch_memory_context(
                     self._pool,
                     self._config.name,
-                    self._credential_store,
+                    final_prompt,
+                    token_budget=_memory_context_token_budget(self._config),
                 )
+            pre_row_marks["memory_context_ms"] = time.monotonic()
 
-                # Fetch owner routing instructions (switchboard only)
-                # Intentional name check: routing instructions are the switchboard's classifier
-                # context. No other staffer or domain butler uses this context injection.
-                routing_ctx: str | None = None
-                if self._config.name == "switchboard":
-                    routing_ctx = await fetch_routing_instructions(self._pool, self._config.name)
-                pre_row_marks["prompt_context_ms"] = time.monotonic()
-
-                memory_ctx: str | None = None
-                # A consolidation session's dedup context is already partition-filtered
-                # in its prompt. Recall-based injection would show an owner-partition
-                # session facts of every authority, which it could restate as
-                # owner-evidenced new facts.
-                if memory_enabled and trigger_source != "schedule:consolidation":
-                    memory_ctx = await fetch_memory_context(
-                        self._pool,
+            blind_spot_preamble_enabled = True
+            if self._runtime_config_accessor is not None:
+                try:
+                    blind_spot_preamble_enabled = (
+                        await self._runtime_config_accessor.get()
+                    ).blind_spot_preamble_enabled
+                except Exception:
+                    logger.warning(
+                        "Failed to read blind_spot_preamble_enabled for %s; defaulting to on",
                         self._config.name,
-                        final_prompt,
-                        token_budget=_memory_context_token_budget(self._config),
+                        exc_info=True,
                     )
-                pre_row_marks["memory_context_ms"] = time.monotonic()
+            blind_spot_preamble = await fetch_blind_spot_preamble(
+                self._pool,
+                self._config.name,
+                self._config,
+                enabled=blind_spot_preamble_enabled,
+            )
+            pre_row_marks["blind_spot_ms"] = time.monotonic()
 
-                blind_spot_preamble_enabled = True
-                if self._runtime_config_accessor is not None:
-                    try:
-                        blind_spot_preamble_enabled = (
-                            await self._runtime_config_accessor.get()
-                        ).blind_spot_preamble_enabled
-                    except Exception:
-                        logger.warning(
-                            "Failed to read blind_spot_preamble_enabled for %s; defaulting to on",
-                            self._config.name,
-                            exc_info=True,
-                        )
-                blind_spot_preamble = await fetch_blind_spot_preamble(
-                    self._pool,
-                    self._config.name,
-                    self._config,
-                    enabled=blind_spot_preamble_enabled,
-                )
-                pre_row_marks["blind_spot_ms"] = time.monotonic()
-
-                _composed_prompt_digest = compose_prompt_digest(
-                    system_prompt,
-                    memory_ctx,
-                    general_timezone_instruction=general_timezone_instruction,
-                    routing_instructions=routing_ctx,
-                    context_preamble=context_preamble_ctx,
-                )
-                prompt_receipt = compose_effective_system_prompt_receipt(
-                    system_prompt,
-                    memory_ctx,
-                    base_sources=[
-                        (source.source, source.status, source.content)
-                        for source in resolved_system_prompt.sources
-                    ],
-                    general_timezone_instruction=general_timezone_instruction,
-                    routing_instructions=routing_ctx,
-                    context_preamble=context_preamble_ctx,
-                    blind_spot_preamble=blind_spot_preamble,
-                )
-                system_prompt = prompt_receipt.prompt
+            _composed_prompt_digest = compose_prompt_digest(
+                system_prompt,
+                memory_ctx,
+                general_timezone_instruction=general_timezone_instruction,
+                routing_instructions=routing_ctx,
+                context_preamble=context_preamble_ctx,
+            )
+            prompt_receipt = compose_effective_system_prompt_receipt(
+                system_prompt,
+                memory_ctx,
+                base_sources=[
+                    (source.source, source.status, source.content)
+                    for source in resolved_system_prompt.sources
+                ],
+                general_timezone_instruction=general_timezone_instruction,
+                routing_instructions=routing_ctx,
+                context_preamble=context_preamble_ctx,
+                blind_spot_preamble=blind_spot_preamble,
+            )
+            system_prompt = prompt_receipt.prompt
 
             # effective_request_id was minted before the quota-skip loop above
             # (non-null for both connector-sourced and internal triggers).
@@ -2838,18 +2801,7 @@ class Spawner:
                     runtime_invoked = True
                     if runtime_session_id:
                         session_timing.mark(runtime_session_id, "invoke_start_ms")
-                    if qa_job_launch is not None and is_executor_trigger(trigger_source):
-                        # bu-ejow5p.11: an isolated QA attempt runs in a per-attempt Job.
-                        invoke_coro = runtime.invoke_in_job(
-                            prompt=invoke_kwargs["prompt"],
-                            system_prompt=invoke_kwargs["system_prompt"],
-                            mcp_servers=invoke_kwargs["mcp_servers"],
-                            launch=qa_job_launch,
-                            model=invoke_kwargs["model"],
-                            runtime_args=invoke_kwargs.get("runtime_args"),
-                        )
-                    else:
-                        invoke_coro = runtime.invoke(**invoke_kwargs)
+                    invoke_coro = runtime.invoke(**invoke_kwargs)
                     invoke_task = asyncio.create_task(invoke_coro)
                     if runtime_session_id:
                         self._invoke_tasks_by_session[runtime_session_id] = invoke_task
@@ -3040,9 +2992,6 @@ class Spawner:
                         exception=_attempt_exc,
                         tool_calls=_attempt_tool_calls,
                         process_info=runtime.last_process_info,
-                        executor_env=is_executor_trigger(trigger_source)
-                        and env_override is not None,
-                        job_isolated=qa_job_launch is not None,
                     )
                 )
 
@@ -3206,21 +3155,12 @@ class Spawner:
                 # A plan usage-limit is account-scoped, not a model fault: it gets its
                 # own outcome (the breaker ignores it) and exhausts every entry on the
                 # provider account until the reset window (bu-q7vx1q.13).
-                _is_executor_env_unfit = _failover_decision.reason.startswith(
-                    EXECUTOR_ENV_UNFIT_OUTCOME
-                )
                 if self._pool is not None and _failed_catalog_entry_id is not None:
                     _failed_attempt_row_id = await _write_dispatch_attempt(
                         self._pool,
                         catalog_entry_id=_failed_catalog_entry_id,
                         butler=self._config.name,
-                        outcome=(
-                            ALLOWANCE_OUTCOME
-                            if _is_usage_limit
-                            else EXECUTOR_ENV_UNFIT_OUTCOME
-                            if _is_executor_env_unfit
-                            else "runtime_failure"
-                        ),
+                        outcome=(ALLOWANCE_OUTCOME if _is_usage_limit else "runtime_failure"),
                         attempt_index=_failed_attempt_index,
                         session_id=session_id,
                         failure_reason=_failover_decision.reason,
@@ -3262,7 +3202,6 @@ class Spawner:
                     or _next_attempt_index >= _MAX_FAILOVER_ATTEMPTS
                 ):
                     # No catalog tier pinned, no pool, or safety cap reached.
-                    _terminal_executor_env_unfit = _is_executor_env_unfit
                     preconsumed_runtime_tool_calls = _attempt_tool_calls
                     raise _attempt_exc
 
@@ -3325,7 +3264,6 @@ class Spawner:
                                 selection_reason=_receipt_selection_reason,
                             ),
                         )
-                    _terminal_executor_env_unfit = _is_executor_env_unfit
                     preconsumed_runtime_tool_calls = _attempt_tool_calls
                     raise _attempt_exc
 
@@ -3810,11 +3748,7 @@ class Spawner:
             elif runtime_session_id:
                 captured_on_failure = consume_runtime_session_tool_calls(runtime_session_id)
             duration_ms = int((time.monotonic() - t0) * 1000)
-            error_msg = (
-                f"{EXECUTOR_ENV_UNFIT_OUTCOME}: {type(exc).__name__}: {exc}"
-                if _terminal_executor_env_unfit
-                else f"{type(exc).__name__}: {exc}"
-            )
+            error_msg = f"{type(exc).__name__}: {exc}"
 
             # Guardrail exceptions raised from the post-invocation success path
             # (degenerate_tool_loop, tool_call_budget_exceeded, token_budget_exceeded)

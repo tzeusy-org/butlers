@@ -1,10 +1,8 @@
-import { useRef, useState } from 'react'
-import { RotateCw } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router'
 import { useButlers } from '@/hooks/use-butlers'
 import { useSpendSummary } from '@/hooks/use-spend'
-import { type AvailabilityBadgeState, useBadgeCounts } from '@/hooks/use-qa-badge'
+import { type AvailabilityBadgeState, useBadgeCounts } from '@/hooks/use-nav-badges'
 import { useNavIntent } from '@/hooks/use-nav-intent'
 import { ButlerMark } from '@/components/ui/ButlerMark'
 import { KbMono } from '@/components/ui/KbMono'
@@ -133,9 +131,7 @@ function resolveSidebarBadge(
       value.kind === 'unavailable'
         ? item.badgeKey === 'approvals-pending'
           ? 'Pending approvals unavailable'
-          : item.badgeKey === 'qa-escalations'
-            ? 'QA escalations unavailable'
-            : 'Badge unavailable'
+          : 'Badge unavailable'
         : undefined,
   }
 }
@@ -154,54 +150,6 @@ function UnavailableBadgeMarker({
       className={className}
       aria-label={label}
     />
-  )
-}
-
-function QaBadgeFeedback({
-  item,
-  badgeCounts,
-  compact = false,
-  linkRef,
-}: {
-  item: NavFlatItem
-  badgeCounts?: SidebarBadgeCounts
-  compact?: boolean
-  linkRef: { current: HTMLAnchorElement | null }
-}) {
-  const value = item.badgeKey === 'qa-escalations' ? badgeCounts?.[item.badgeKey] : undefined
-  const feedback = typeof value === 'object' ? value.qaSource : undefined
-  if (!feedback) return null
-  const label = `QA ${feedback.source} unavailable${feedback.stale ? '; cached data is stale' : ''}`
-  const retryLabel = `Retry QA ${feedback.source}`
-  return (
-    <div
-      role="alert"
-      className={compact
-        ? 'flex justify-center px-1 pb-1 text-[var(--amber-text)]'
-        : 'mx-3 mb-1 flex items-center gap-2 rounded-sm border border-[var(--amber)]/40 bg-[var(--amber)]/10 px-2 py-1 text-xs text-[var(--amber-text)]'}
-    >
-      <span className={compact ? 'sr-only' : 'min-w-0'}>{label}</span>
-      <Button
-        type="button"
-        variant="ghost"
-        size={compact ? 'icon' : 'sm'}
-        className={compact ? 'size-7' : 'ml-auto h-7 shrink-0 px-2 text-xs'}
-        aria-label={retryLabel}
-        title={compact ? label : undefined}
-        disabled={feedback.retrying}
-        onClick={async (event) => {
-          const button = event.currentTarget
-          const recovered = await feedback.retry()
-          // When recovery removes the focused retry, return to its destination.
-          // A deliberate focus move or an auth-unmounted link is left alone.
-          if (recovered && (document.activeElement === button || (!button.isConnected && document.activeElement === document.body))) {
-            linkRef.current?.focus()
-          }
-        }}
-      >
-        {compact ? <RotateCw className="size-3.5" aria-hidden="true" /> : 'Retry'}
-      </Button>
-    </div>
   )
 }
 
@@ -302,7 +250,6 @@ function FlatNavLink({
 }) {
   // Radix TooltipTrigger asChild stringifies a function className via clsx,
   // so we compute isActive here and pass className as a string.
-  const linkRef = useRef<HTMLAnchorElement>(null)
   const location = useLocation()
   const isActive = isPathActive(location.pathname, item.path, item.end)
   const butlerStatus = item.butler ? butlerStatusMap?.[item.butler] : undefined
@@ -314,7 +261,6 @@ function FlatNavLink({
       <Tooltip>
         <TooltipTrigger asChild>
           <NavLink
-            ref={linkRef}
             to={item.path}
             end={item.end}
             onClick={() => {
@@ -344,7 +290,6 @@ function FlatNavLink({
           </span>
         </TooltipContent>
       </Tooltip>
-      <QaBadgeFeedback item={item} badgeCounts={badgeCounts} compact linkRef={linkRef} />
     </div>
   )
 }
@@ -650,7 +595,7 @@ export default function Sidebar({
   onNavClick,
 }: SidebarProps) {
   const { sections: filteredSections, butlerStatusMap, isLoading, isError } = useFilteredNavSections(navSections)
-  const badgeCounts = useBadgeCounts({ qaSourceDetails: true })
+  const badgeCounts = useBadgeCounts()
 
   // Mobile sheet variant: render with labels (not icon rail)
   if (mobileExpanded) {
@@ -854,7 +799,6 @@ function MobileFlatLink({
   butlerStatusMap?: ButlerStatusMap
   badgeCounts?: SidebarBadgeCounts
 }) {
-  const linkRef = useRef<HTMLAnchorElement>(null)
   const { count, unavailableLabel } = resolveSidebarBadge(item, badgeCounts)
   const butlerStatus = item.butler ? butlerStatusMap?.[item.butler] : undefined
   const useButlerMark = section.title === 'Dedicated Butlers' && !!item.butler
@@ -863,7 +807,6 @@ function MobileFlatLink({
   return (
     <div>
       <NavLink
-        ref={linkRef}
         to={item.path}
         end={item.end}
         onClick={() => {
@@ -914,7 +857,6 @@ function MobileFlatLink({
           </span>
         ) : null}
       </NavLink>
-      <QaBadgeFeedback item={item} badgeCounts={badgeCounts} linkRef={linkRef} />
     </div>
   )
 }

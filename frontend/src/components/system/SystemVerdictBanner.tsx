@@ -163,8 +163,7 @@ export function SystemVerdictBanner() {
     // assert "Instance healthy: ... backed up 3h ago" on the exact morning
     // the run died, because pg_dump.sh leaves yesterday's artifact in place.
     // result="unknown" raises nothing: it is the default for every deployment
-    // predating the run receipt, and the QA source deliberately files no
-    // finding on it either.
+    // predating the run receipt.
     if (backupData?.last_run?.result === "failed") {
       problems.push({ key: "backup-run-failed", text: "last backup run failed" });
     }
@@ -223,7 +222,7 @@ export function SystemVerdictBanner() {
     problems.push({
       key: "drift",
       text: driftData.escalated
-        ? `${chainCount} migration chain${chainCount === 1 ? "" : "s"} drifted, escalated to QA`
+        ? `${chainCount} migration chain${chainCount === 1 ? "" : "s"} drifted, escalated`
         : `${chainCount} migration chain${chainCount === 1 ? "" : "s"} drifted`,
     });
   }

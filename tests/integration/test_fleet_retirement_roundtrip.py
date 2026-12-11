@@ -3,13 +3,48 @@
 from __future__ import annotations
 
 import shutil
+import uuid
 
 import asyncpg
 import pytest
 
 from butlers.api.deps import DiscoveryDiagnostics
 
-from .test_infra_state_condition_suppression_roundtrip import _cycle, _seed_legacy_liveness
+
+def _cycle(complete: bool, unready: dict[str, str], *, expected: int = 13, paused=()):
+    from butlers.core.control_plane_identity import ShadowCycle, UnreadyDaemon
+
+    daemons = tuple(
+        UnreadyDaemon(name, category, "paused" if name in paused else "active")
+        for name, category in unready.items()
+    )
+    recorded = expected if complete else expected - 1
+    return ShadowCycle(complete, expected, recorded, 0, expected - len(daemons), daemons)
+
+
+async def _seed_legacy_liveness(pool: asyncpg.Pool, butler: str) -> str:
+    from butlers.core.infra_conditions import Observation, reconcile_snapshot
+
+    fingerprint = uuid.uuid4().hex * 2
+    await reconcile_snapshot(
+        pool,
+        source="infra_state",
+        observations=[
+            Observation(
+                fingerprint=fingerprint,
+                summary=f"Butler '{butler}' heartbeat is stale",
+                metadata={
+                    "exception_type": "ButlerHeartbeatStale",
+                    "source_butler": butler,
+                    "call_site": f"butler_heartbeat:{butler}",
+                },
+            )
+        ],
+        snapshot_complete=False,
+        initial_grace_seconds=3600,
+    )
+    return fingerprint
+
 
 docker_available = shutil.which("docker") is not None
 pytestmark = [

@@ -1,5 +1,4 @@
 import DashboardPage from "@/pages/DashboardPage";
-import QaOverviewPage from "@/pages/QaOverviewPage";
 import ApprovalsPage from "@/pages/ApprovalsPage";
 import MemoryPage from "@/pages/MemoryPage";
 import PlexPage from "@/components/relationship/PlexPage";
@@ -34,7 +33,7 @@ import ChatPage from "@/pages/ChatPage";
 
 /** Real page components exercised by route-pages.a11y.test.tsx. */
 export const ROUTE_AXE_CASES = [
-  ["/", DashboardPage], ["/qa", QaOverviewPage], ["/approvals", ApprovalsPage],
+  ["/", DashboardPage], ["/approvals", ApprovalsPage],
   ["/memory", MemoryPage], ["/entities", PlexPage], ["/secrets", SecretsPage],
   ["/settings", SettingsConsolePage], ["/education", EducationPage], ["/health", HealthOverviewPage],
   ["/calendar", CalendarWorkspacePage], ["/chronicles", ChroniclesPage], ["/notifications", NotificationsPage],

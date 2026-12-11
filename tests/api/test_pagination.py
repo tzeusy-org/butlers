@@ -158,7 +158,6 @@ _CURSOR_ENVELOPE_EXCEPTIONS = {
     "/api/calendar/workspace": "ApiResponse payload; moves with the calendar workspace refactor",
     "/api/calendar/workspace/invitations": "ApiResponse payload; same calendar refactor",
     "/api/calendar/workspace/time-asks": "ApiResponse payload with `available`; same envelope as invitations",
-    "/api/qa/cases/{case_id}/journal": "tail-follow by event timestamp, not a keyset position",
 }
 
 #: Offset routes whose envelope is not PaginatedResponse. Drop an entry when it converts.

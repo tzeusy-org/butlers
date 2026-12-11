@@ -19,7 +19,7 @@ from butlers.testing.migration import (
 
 pytestmark = pytest.mark.integration
 
-_ROLES = ("butler_general_rw", "butler_qa_rw", "connector_writer")
+_ROLES = ("butler_general_rw", "butler_health_rw", "connector_writer")
 _WRITES = (
     "INSERT INTO public.state (key, value) VALUES ('forged', '{}'::jsonb)",
     "UPDATE public.state SET value = '{\"forged\": true}'::jsonb WHERE key = 'probe'",

@@ -34,7 +34,6 @@ from butlers.core.service_plane.registry import (
     MEDICATION_TRAVEL_SNAPSHOT,
     MEMORY_CATALOG_FETCH,
     OWNER_CHAT_SPANS,
-    QA_REPORT_FINDING,
     OwnerChatSpansArgs,
     _owner_chat_local,
     build_relays,
@@ -61,13 +60,8 @@ _RELAYS = build_relays(
     roster_daemons(), _CONTRACTS, contacts_daemons=roster_module_daemons("contacts")
 )
 _SWITCHBOARD_URL = "http://butlers-control:41100/sse"
-_FINDING = {
-    "fingerprint": "fp1",
-    "exception_type": "ValueError",
-    "call_site": "travel.tools:12",
-    "severity": 2,
-    "event_summary": "boom",
-}
+_REQUEST_ID = "6f1c1a52-8f1e-4c43-9a43-2f5d1b0c9d11"
+_LOOKUP = {"channel_type": "email", "channel_value": "a@test", "request_id": _REQUEST_ID}
 
 
 def _up_token(audience: str = RELAY_AUDIENCE) -> str:
@@ -131,52 +125,37 @@ class _Harness:
         )
 
 
-async def test_the_qa_relay_attributes_the_finding_to_the_authenticated_daemon(
-    tmp_path: Path,
-) -> None:
-    harness = _Harness()
-
-    result = await harness.call(
-        QA_REPORT_FINDING, _FINDING, tmp_path, daemon="travel", token=_up_token()
-    )
-
-    assert result == {"accepted": True}
-    assert harness.calls == [
-        ("qa", "report_finding", {**_FINDING, "source_butler": "travel"}, True)
-    ]
-
-
 @pytest.mark.parametrize(
     ("name", "args", "daemon", "token", "code"),
     [
         (
-            QA_REPORT_FINDING,
-            {**_FINDING, "source_butler": "health"},
-            "travel",
+            CONTACTS_RESOLVE_CHANNEL,
+            {**_LOOKUP, "extra_field": "nope"},
+            "lifestyle",
             _up_token(),
             "args_invalid",
         ),
         (
-            QA_REPORT_FINDING,
-            _FINDING,
-            "travel",
+            CONTACTS_RESOLVE_CHANNEL,
+            _LOOKUP,
+            "lifestyle",
             _up_token(DELIVERY_AUDIENCE),
             "caller_unauthenticated",
         ),
         # Switchboard's own daemon name presented from butlers-up is not an allowed caller.
-        (QA_REPORT_FINDING, _FINDING, "switchboard", _up_token(), "caller_not_allowed"),
+        (CONTACTS_RESOLVE_CHANNEL, _LOOKUP, "switchboard", _up_token(), "caller_not_allowed"),
         # The control workload is not a domain workload.
         (
-            QA_REPORT_FINDING,
-            _FINDING,
-            "travel",
+            CONTACTS_RESOLVE_CHANNEL,
+            _LOOKUP,
+            "lifestyle",
             _token(_claims(aud=[RELAY_AUDIENCE])),
             "caller_not_allowed",
         ),
-        ("no.such.relay", _FINDING, "travel", _up_token(), "unknown_relay"),
+        ("no.such.relay", _LOOKUP, "lifestyle", _up_token(), "unknown_relay"),
     ],
     ids=[
-        "source_butler-in-body",
+        "extra-field-in-body",
         "delivery-audience-token",
         "switchboard-name-from-butlers-up",
         "control-workload",
@@ -200,7 +179,7 @@ async def test_the_switch_off_serves_no_relay(tmp_path: Path) -> None:
 
     with pytest.raises(RelayRefused) as refused:
         await harness.call(
-            QA_REPORT_FINDING, _FINDING, tmp_path, daemon="travel", token=_up_token()
+            CONTACTS_RESOLVE_CHANNEL, _LOOKUP, tmp_path, daemon="lifestyle", token=_up_token()
         )
 
     assert refused.value.code == "not_found"
@@ -230,9 +209,9 @@ async def test_only_a_403_refusal_is_permanent(
 
     with pytest.raises(RelayRefused) as refused:
         await call_relay(
-            QA_REPORT_FINDING,
-            _FINDING,
-            daemon="travel",
+            CONTACTS_RESOLVE_CHANNEL,
+            _LOOKUP,
+            daemon="lifestyle",
             switchboard_url=_SWITCHBOARD_URL,
             token_dir=tmp_path,
             transport=transport,
@@ -252,7 +231,7 @@ async def test_a_caller_that_cannot_be_verified_now_is_503_and_retryable(
 
     with pytest.raises(RelayRefused) as refused:
         await harness.call(
-            QA_REPORT_FINDING, _FINDING, tmp_path, daemon="travel", token=_up_token()
+            CONTACTS_RESOLVE_CHANNEL, _LOOKUP, tmp_path, daemon="lifestyle", token=_up_token()
         )
 
     assert (refused.value.code, refused.value.status) == ("auth_unavailable", 503)
@@ -265,7 +244,11 @@ async def test_an_invalid_token_is_still_a_permanent_403(tmp_path: Path) -> None
 
     with pytest.raises(RelayRefused) as refused:
         await harness.call(
-            QA_REPORT_FINDING, _FINDING, tmp_path, daemon="travel", token=_up_token("other.aud")
+            CONTACTS_RESOLVE_CHANNEL,
+            _LOOKUP,
+            tmp_path,
+            daemon="lifestyle",
+            token=_up_token("other.aud"),
         )
 
     assert (refused.value.code, refused.value.status) == ("caller_unauthenticated", 403)
@@ -367,25 +350,17 @@ async def test_a_body_with_anything_beside_args_is_refused(tmp_path: Path) -> No
 
     async with app_client as client:
         response = await client.post(
-            f"/internal/service-plane/relay/{QA_REPORT_FINDING}",
-            json={"args": _FINDING, "source_butler": "health"},
+            f"/internal/service-plane/relay/{CONTACTS_RESOLVE_CHANNEL}",
+            json={"args": _LOOKUP, "source_butler": "health"},
             headers={
                 "x-butlers-workload-token": _up_token(),
-                "x-butlers-workload-daemon": "travel",
+                "x-butlers-workload-daemon": "lifestyle",
             },
         )
 
     assert response.status_code == 400
     assert response.json() == {"status": "refused", "code": "args_invalid"}
     assert harness.calls == []
-
-
-def test_the_qa_relay_admits_every_domain_daemon_on_butlers_up_and_not_switchboard() -> None:
-    callers = _RELAYS[QA_REPORT_FINDING].allowed_callers
-
-    assert ServiceCaller("butlers-up", "travel") in callers
-    assert ServiceCaller("butlers-up", "switchboard") not in callers
-    assert {caller.workload for caller in callers} == {"butlers-up"}
 
 
 @pytest.mark.parametrize(
@@ -406,9 +381,9 @@ async def test_a_reply_outside_the_contract_is_unavailable_not_refused(
 
     with pytest.raises(RelayUnavailable):
         await call_relay(
-            QA_REPORT_FINDING,
-            _FINDING,
-            daemon="travel",
+            CONTACTS_RESOLVE_CHANNEL,
+            _LOOKUP,
+            daemon="lifestyle",
             switchboard_url=_SWITCHBOARD_URL,
             token_dir=tmp_path,
             transport=transport,
@@ -462,9 +437,7 @@ def test_the_medication_relay_targets_a_non_presentable_twin_only_from_travel() 
     assert target_is_llm_presentable("medication_travel_snapshot")
 
 
-_REQUEST_ID = "6f1c1a52-8f1e-4c43-9a43-2f5d1b0c9d11"
 _SUBJECT = "0b8f0a8e-7a0e-4d5e-8a52-3c2b1d0e9f77"
-_LOOKUP = {"channel_type": "email", "channel_value": "a@test", "request_id": _REQUEST_ID}
 _REPORT = {
     "subject": _SUBJECT,
     "channel_type": "email",
@@ -680,7 +653,7 @@ async def test_a_catalog_fetch_reaches_the_owner_its_catalog_row_names(
         ({}, _POINTER, "finance", "catalog_pointer_not_found"),
         # The catalog names an owner that hosts no memory module.
         (
-            {("health", "facts", _FACT): {"source_butler": "qa", "memory_type": "fact"}},
+            {("health", "facts", _FACT): {"source_butler": "messenger", "memory_type": "fact"}},
             _POINTER,
             "finance",
             "target_not_allowed",
@@ -719,7 +692,7 @@ def test_the_catalog_fetch_relay_targets_memory_daemons_non_presentable_twin() -
     endpoint = relays[MEMORY_CATALOG_FETCH]
 
     assert endpoint.target_butlers == roster_module_daemons("memory")
-    assert "qa" not in endpoint.target_butlers
+    assert "messenger" not in endpoint.target_butlers
     assert endpoint.allowed_callers == frozenset(
         ServiceCaller("butlers-up", d) for d in roster_daemons() if d != "switchboard"
     )
@@ -932,6 +905,6 @@ async def test_switchboards_wired_reader_runs_the_roster_projection() -> None:
 
 def test_the_relay_url_is_on_the_switchboard_service_listener() -> None:
     assert (
-        relay_url(_SWITCHBOARD_URL, QA_REPORT_FINDING)
-        == "http://butlers-control:41100/internal/service-plane/relay/qa.report_finding"
+        relay_url(_SWITCHBOARD_URL, CONTACTS_RESOLVE_CHANNEL)
+        == "http://butlers-control:41100/internal/service-plane/relay/contacts.resolve_channel"
     )

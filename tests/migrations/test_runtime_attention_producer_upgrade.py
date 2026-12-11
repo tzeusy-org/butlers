@@ -636,10 +636,15 @@ def test_core_251_condition_producer_pins_the_controller_identities() -> None:
     overdue-QA fingerprints written into init-db.  If the controller's identity
     version moved without the SQL, conditions would open and never page.
     """
-    from butlers.core.fleet_conditions import (
-        FLEET_FINGERPRINT,
-        QA_PATROL_OVERDUE_FINGERPRINT,
-        QA_PATROL_STOPPED_FINGERPRINT,
+    from butlers.core.fleet_conditions import FLEET_FINGERPRINT, IDENTITY_VERSION
+    from butlers.core.infra_conditions import compute_fingerprint
+
+    qa_patrol_source = "qa_patrol_assurance"
+    qa_patrol_overdue_fingerprint = compute_fingerprint(
+        qa_patrol_source, IDENTITY_VERSION, {"condition": "patrol_overdue"}
+    )
+    qa_patrol_stopped_fingerprint = compute_fingerprint(
+        qa_patrol_source, IDENTITY_VERSION, {"condition": "patrol_stopped_by_policy"}
     )
 
     root = Path(__file__).resolve().parents[2]
@@ -654,8 +659,8 @@ def test_core_251_condition_producer_pins_the_controller_identities() -> None:
     start = init_db.index("CREATE OR REPLACE FUNCTION public.append_runtime_attention_condition")
     body = init_db[start : init_db.index("$append_runtime_attention_condition$;", start)]
     assert f"'{FLEET_FINGERPRINT}'" in body
-    assert f"'{QA_PATROL_OVERDUE_FINGERPRINT}'" in body
-    assert QA_PATROL_STOPPED_FINGERPRINT not in body
+    assert f"'{qa_patrol_overdue_fingerprint}'" in body
+    assert qa_patrol_stopped_fingerprint not in body
 
 
 def test_core_251_upgrade_requires_the_bootstrap_upgrader_and_then_revokes_it(

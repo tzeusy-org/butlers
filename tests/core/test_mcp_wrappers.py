@@ -178,7 +178,6 @@ async def test_failed_tool_call_routes_to_scanned_log_and_parses_as_finding(tmp_
     import json
 
     from butlers.core.logging import configure_logging, set_butler_context
-    from butlers.core.qa.sources.log_scanner import LogScannerSource
 
     root_logger = logging.getLogger()
     saved_handlers = list(root_logger.handlers)
@@ -230,15 +229,6 @@ async def test_failed_tool_call_routes_to_scanned_log_and_parses_as_finding(tmp_
     entry = error_lines[0]
     assert entry["exception"] == "RuntimeError"
     assert entry["butler"] == "finance"
-
-    findings = await LogScannerSource(log_root=tmp_path, repo_root=tmp_path).discover(
-        lookback_minutes=15
-    )
-    finance_findings = [f for f in findings if "detect_recurring" in f.event_summary]
-    assert finance_findings, "log-scanner must surface the failed tool call as a finding"
-    finding = finance_findings[0]
-    assert finding.source_type == "log_scanner"
-    assert finding.exception_type == "RuntimeError"
 
 
 @pytest.mark.parametrize("proxy_cls", [_SpanWrappingMCP, _ToolCallLoggingMCP])
