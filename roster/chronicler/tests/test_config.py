@@ -36,10 +36,11 @@ def test_chronicler_is_not_staffer(butler_toml: dict) -> None:
 
 def test_chronicler_configures_own_module_plus_memory(butler_toml: dict) -> None:
     """Projection adapters are scheduled jobs, while the read/bundle tool surface
-    is provided by Chronicler's own MCP module."""
+    is provided by Chronicler's own MCP module plus its dedicated memory schema."""
     modules = butler_toml.get("modules", {})
-    assert set(modules) == {"chronicler"}
+    assert set(modules) == {"chronicler", "memory"}
     assert modules["chronicler"] == {}
+    assert modules["memory"] == {"memory_schema": "chronicler_mem"}
 
 
 def test_chronicler_schedule_uses_jobs_for_projection(butler_toml: dict) -> None:
