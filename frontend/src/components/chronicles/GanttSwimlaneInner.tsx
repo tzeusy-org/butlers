@@ -97,6 +97,8 @@ export interface GanttSwimlaneInnerProps {
    * position in the SVG bar area (D12 — scrubber drives Gantt cursor).
    */
   cursorMs?: number | null
+  /** When true, omit the automated butler_ops lane and its episodes. */
+  hideButlerOps?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -191,11 +193,13 @@ function buildLanes(
   episodes: ChroniclerEpisode[],
   windowStartMs: number,
   windowEndMs: number,
+  hideButlerOps = false,
 ): LaneLayout[] {
   // Group by category.
   const grouped = new Map<Category, ChroniclerEpisode[]>()
   for (const ep of episodes) {
     const cat = categoryFor(ep)
+    if (hideButlerOps && cat === "butler_ops") continue
     let arr = grouped.get(cat)
     if (!arr) {
       arr = []
@@ -204,11 +208,14 @@ function buildLanes(
     arr.push(ep)
   }
 
-  // All categories in sortOrder — always include every LANE_TAXONOMY entry.
+  // All categories in sortOrder — optionally omitting butler_ops when hidden.
+  const categories = hideButlerOps
+    ? ALL_CATEGORIES.filter((cat) => cat !== "butler_ops")
+    : ALL_CATEGORIES
   const lanes: LaneLayout[] = []
   let yOffset = 0
 
-  for (const category of ALL_CATEGORIES) {
+  for (const category of categories) {
     const catEpisodes = grouped.get(category) ?? []
     const positioned = assignRows(catEpisodes, windowStartMs, windowEndMs)
     const rowCount = positioned.length === 0 ? 1 : Math.max(...positioned.map((p) => p.row)) + 1
@@ -431,6 +438,7 @@ export function GanttSwimlaneInner({
   windowEnd,
   onEpisodeClick,
   cursorMs,
+  hideButlerOps = false,
 }: GanttSwimlaneInnerProps) {
   const windowStartMs = windowStart.getTime()
   const windowEndMs = windowEnd.getTime()
@@ -439,18 +447,23 @@ export function GanttSwimlaneInner({
   // Owner timezone from context (default: Asia/Singapore).
   const tz = useTimezone()
 
+  const scopedEpisodes = useMemo(
+    () => (hideButlerOps ? episodes.filter((ep) => categoryFor(ep) !== "butler_ops") : episodes),
+    [episodes, hideButlerOps],
+  )
+
   // Categories that have at least one episode in the current window. Derived
-  // from the raw `episodes` prop (NOT from `lanes`) so the chip row stays
+  // from the scoped episodes prop (NOT from `lanes`) so the chip row stays
   // stable while a user toggles filters on/off.
   const availableCategories = useMemo<Category[]>(() => {
     const seen = new Set<Category>()
-    for (const ep of episodes) {
+    for (const ep of scopedEpisodes) {
       seen.add(categoryFor(ep))
     }
     return [...seen].sort(
       (a, b) => LANE_TAXONOMY[a].sortOrder - LANE_TAXONOMY[b].sortOrder,
     )
-  }, [episodes])
+  }, [scopedEpisodes])
 
   // Visible-category filter (bug 4). Defaults to "all visible". Stored as a
   // Set so per-chip toggle is O(1). Component-local — not URL-persisted.
@@ -471,13 +484,13 @@ export function GanttSwimlaneInner({
   }
 
   const visibleEpisodes = useMemo(
-    () => episodes.filter((ep) => !hiddenCategories.has(categoryFor(ep))),
-    [episodes, hiddenCategories],
+    () => scopedEpisodes.filter((ep) => !hiddenCategories.has(categoryFor(ep))),
+    [scopedEpisodes, hiddenCategories],
   )
 
   const lanes = useMemo(
-    () => buildLanes(visibleEpisodes, windowStartMs, windowEndMs),
-    [visibleEpisodes, windowStartMs, windowEndMs],
+    () => buildLanes(visibleEpisodes, windowStartMs, windowEndMs, hideButlerOps),
+    [visibleEpisodes, windowStartMs, windowEndMs, hideButlerOps],
   )
 
   const ticks = useMemo(
@@ -536,7 +549,7 @@ export function GanttSwimlaneInner({
   const hasAnyEpisodes = visibleEpisodes.length > 0
 
   // When no episodes exist at all (no filters active), show the simple empty state.
-  if (!hasAnyEpisodes && hiddenCategories.size === 0 && episodes.length === 0) {
+  if (!hasAnyEpisodes && hiddenCategories.size === 0 && scopedEpisodes.length === 0) {
     return (
       <div className="relative" data-testid="gantt-container">
         {filterChipRow}

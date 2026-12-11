@@ -34,8 +34,13 @@ vi.mock("@/hooks/use-general", () => ({
   useSetEligibility: vi.fn(),
 }));
 
+vi.mock("@/hooks/use-plugins", () => ({
+  usePlugins: vi.fn(),
+}));
+
 import { useButlerStatusBoard } from "@/hooks/use-butler-status-board";
 import { useSetEligibility } from "@/hooks/use-general";
+import { usePlugins } from "@/hooks/use-plugins";
 
 // ---------------------------------------------------------------------------
 // Fixture helpers
@@ -125,6 +130,11 @@ function renderPage(): string {
 // ---------------------------------------------------------------------------
 
 beforeEach(() => {
+  vi.mocked(usePlugins).mockReturnValue({
+    data: { data: [] },
+    isLoading: false,
+    isError: false,
+  } as unknown as ReturnType<typeof usePlugins>);
   vi.mocked(useSetEligibility).mockReturnValue({
     mutate: mockMutate,
     mutateAsync: vi.fn(),
@@ -463,5 +473,51 @@ describe("ButlersPage — needs-you strip", () => {
     expect(html).toContain("unreachable-butler");
     expect(html).toContain("liveness unknown, heartbeat unavailable");
     expect(html).not.toContain("All 2 butlers healthy");
+  });
+
+  it("renders the Domain plugins hairline grid when plugins are loaded in-process", () => {
+    setHookState([makeRow({ name: "jarvis", activity: "idle" })], makeAggregates({ total: 1, butlerCount: 1, active: 1 }));
+    vi.mocked(usePlugins).mockReturnValue({
+      data: {
+        data: [
+          {
+            name: "finance",
+            display_name: "Finance",
+            description: "Transactions, bills, subscriptions, and budgets.",
+            schema_name: "finance",
+            enabled: true,
+            modules: ["finance"],
+            schedule_count: 3,
+            has_api_router: true,
+            has_migrations: true,
+            skills: ["bill-reminder"],
+            keywords: ["bill"],
+          },
+          {
+            name: "health",
+            display_name: "Health",
+            description: "Measurements, medications, and meals.",
+            schema_name: "health",
+            enabled: false,
+            modules: ["health"],
+            schedule_count: 1,
+            has_api_router: true,
+            has_migrations: true,
+            skills: [],
+            keywords: ["health"],
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof usePlugins>);
+
+    const html = renderPage();
+    expect(html).toContain("domain-plugins-section");
+    expect(html).toContain("1 of 2 loaded in-process");
+    expect(html).toContain("domain-plugin-cell-finance");
+    expect(html).toContain("3 schedules");
+    expect(html).toContain("1 skill");
+    expect(html).toContain("domain-plugin-cell-health");
   });
 });

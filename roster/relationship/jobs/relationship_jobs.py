@@ -482,7 +482,10 @@ async def run_insight_scan(db_pool: asyncpg.Pool) -> dict[str, Any]:
     tier_ranking = get_tier_ranking(all_scores, overrides)
     dunbar_by_entity: dict = {entry["entity_id"]: entry for entry in tier_ranking}
 
-    # Query all listed contacts with interaction info via contact_entity_map → entities
+    # Query all identified, listed, active contacts with interaction info.
+    # Explicitly exclude unidentified/placeholder entities (e.g. "Unknown WhatsApp sender <uuid>")
+    # as well as merged or soft-deleted entities so they never generate check-in reminders
+    # or prepared reach-out approval cards.
     stale_rows = await db_pool.fetch(
         """
         SELECT
@@ -504,6 +507,10 @@ async def run_insight_scan(db_pool: asyncpg.Pool) -> dict[str, Any]:
            AND f.validity = 'active'
         WHERE e.listed = true
           AND e.posture = 'active'
+          AND COALESCE(e.metadata->>'unidentified', 'false') <> 'true'
+          AND e.metadata->>'merged_into' IS NULL
+          AND e.metadata->>'deleted_at' IS NULL
+          AND COALESCE(e.canonical_name, '') !~* '^(unknown|unidentified)\\b'
         GROUP BY cem.contact_id, cem.entity_id, e.stay_in_touch_days, e.canonical_name
         ORDER BY e.canonical_name
         """
@@ -519,6 +526,17 @@ async def run_insight_scan(db_pool: asyncpg.Pool) -> dict[str, Any]:
         entity_id = row["entity_id"]
         stay_in_touch = row["stay_in_touch_days"]
         contact_name = row["contact_name"]
+
+        # Defensive guard for mock-pool tests and placeholder names without metadata flags.
+        lowered_name = (contact_name or "").strip().lower()
+        if (
+            not lowered_name
+            or lowered_name == "unknown"
+            or lowered_name.startswith("unknown ")
+            or lowered_name.startswith("unidentified ")
+            or lowered_name == "unidentified"
+        ):
+            continue
 
         # Determine effective cadence:
         # 1. Explicit stay_in_touch_days override

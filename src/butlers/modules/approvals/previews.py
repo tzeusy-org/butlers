@@ -111,13 +111,26 @@ def resolve_call_preview(tool_name: str, tool_args: Any) -> CallPreview | None:
     return None
 
 
-def dashboard_call_preview(tool_name: str, tool_args: Any) -> dict[str, Any] | None:
+def dashboard_call_preview(
+    tool_name: str,
+    tool_args: Any,
+    *,
+    resolved_recipient: str | None = None,
+) -> dict[str, Any] | None:
     """Return only complete registered facts; oversized/unshowable calls are Open-only.
 
     This has no model text, secret-field fallback or raw-argument dump. The
     dashboard renders every fact as inert plain text before using the snapshot.
     """
     preview = resolve_call_preview(tool_name, tool_args)
+    if preview is None and tool_name == "notify" and isinstance(tool_args, Mapping):
+        try:
+            preview = _notify_entity_dashboard_preview(
+                tool_args, resolved_recipient=resolved_recipient
+            )
+        except PreviewError as exc:
+            logger.info("dashboard approval preview for %s fails closed: %s", tool_name, exc)
+            preview = None
     if preview is None:
         return None
     result = {
@@ -362,6 +375,76 @@ def _notify_preview(args: Mapping[str, Any]) -> CallPreview:
     return CallPreview(title="Send notification", facts=tuple(facts))
 
 
+def _notify_entity_dashboard_preview(
+    args: Mapping[str, Any], *, resolved_recipient: str | None = None
+) -> CallPreview:
+    """Dashboard-only exact preview for entity-targeted ``notify`` calls.
+
+    Telegram push cards keep entity-id-only ``notify`` calls as ``open_dashboard``
+    so the owner opens the dashboard dossier where ``public.entities`` can resolve
+    the human contact name. Inside the dashboard, every argument is still strictly
+    checked and shown verbatim so prepared reach-outs are reviewable and approvable.
+    """
+    _reject_unshown(
+        args,
+        frozenset({"channel", "entity_id", "subject", "message"}),
+        ignorable=frozenset({"intent", "priority", "emoji"}),
+    )
+    intent = args.get("intent")
+    if intent not in (None, "send"):
+        raise PreviewError("only send intent has a preview")
+    entity_id = _require_text(args, "entity_id")
+    channel = _optional_text(args, "channel") or "telegram"
+    facts = [PreviewFact("Channel", channel)]
+    if resolved_recipient and resolved_recipient.strip():
+        facts.append(PreviewFact("To", resolved_recipient.strip()))
+    facts.append(PreviewFact("Recipient entity", entity_id))
+    subject = _optional_text(args, "subject")
+    if subject:
+        facts.append(PreviewFact("Subject", subject))
+    facts.append(PreviewFact("Message", _require_text(args, "message")))
+    return CallPreview(title="Send notification", facts=tuple(facts))
+
+
+def _telegram_edit_preview(args: Mapping[str, Any]) -> CallPreview:
+    _reject_unshown(args, frozenset({"chat_id", "message_id", "text"}))
+    message_id = args.get("message_id")
+    if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
+        raise PreviewError("message_id is missing or not a positive integer")
+    return CallPreview(
+        title="Edit Telegram message",
+        facts=(
+            PreviewFact("Chat", _require_text(args, "chat_id")),
+            PreviewFact("Message ID", str(message_id)),
+            PreviewFact("Text", _require_text(args, "text")),
+        ),
+    )
+
+
+def _whatsapp_reply_preview(args: Mapping[str, Any]) -> CallPreview:
+    _reject_unshown(args, frozenset({"chat_jid", "message_id", "text"}))
+    return CallPreview(
+        title="Reply to WhatsApp message",
+        facts=(
+            PreviewFact("Chat", _require_text(args, "chat_jid")),
+            PreviewFact("Reply to", _require_text(args, "message_id")),
+            PreviewFact("Message", _require_text(args, "text")),
+        ),
+    )
+
+
+def _memory_reclassify_preview(args: Mapping[str, Any]) -> CallPreview:
+    _reject_unshown(args, frozenset({"memory_type", "memory_id", "permanence_target"}))
+    return CallPreview(
+        title="Reclassify memory permanence",
+        facts=(
+            PreviewFact("Type", _require_text(args, "memory_type")),
+            PreviewFact("Memory ID", _require_text(args, "memory_id")),
+            PreviewFact("New permanence", _require_text(args, "permanence_target")),
+        ),
+    )
+
+
 def _unknown_sender_ignore_preview(args: Mapping[str, Any]) -> CallPreview:
     """Switchboard's pre-cutover unknown-sender Ignore card (bu-p7glz9)."""
     _reject_unshown(args, frozenset({"entity_id", "channel", "address", "display_name"}))
@@ -387,12 +470,15 @@ def _unknown_sender_ignore_preview(args: Mapping[str, Any]) -> CallPreview:
 register_preview("email_send_message", _email_preview)
 register_preview("telegram_send_message", _telegram_preview)
 register_preview("telegram_reply_to_message", _telegram_reply_preview)
+register_preview("telegram_edit_message_text", _telegram_edit_preview, effect_class="communicate")
 register_preview("email_reply_to_thread", _email_reply_preview)
 register_preview(
     "telegram_react_to_message", _telegram_reaction_preview, effect_class="communicate"
 )
 register_preview("whatsapp_send_message", _whatsapp_preview)
+register_preview("whatsapp_reply_to_message", _whatsapp_reply_preview)
 register_preview("notify", _notify_preview)
+register_preview("memory_reclassify", _memory_reclassify_preview, effect_class="record")
 register_preview(
     "identity_ignore_unknown_sender", _unknown_sender_ignore_preview, effect_class="record"
 )

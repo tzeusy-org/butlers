@@ -109,4 +109,34 @@ describe("BalanceRings — states", () => {
     expect(html).toContain("balance-ring-sleep-unavailable")
     expect(html).toContain("unavailable")
   })
+
+  it("omits the butler_ops ring when hideButlerOps is true", () => {
+    const data = makeResponse({
+      lanes: [
+        {
+          lane: "butler_ops",
+          seconds: 36000,
+          baseline_seconds: 30000,
+          delta_seconds: 6000,
+          baseline_sample_days: 7,
+          unavailable: false,
+        },
+        {
+          lane: "work",
+          seconds: 7200,
+          baseline_seconds: 7200,
+          delta_seconds: 0,
+          baseline_sample_days: 7,
+          unavailable: false,
+        },
+      ],
+    })
+    const hiddenHtml = renderToStaticMarkup(<BalanceRings data={data} hideButlerOps />)
+    expect(hiddenHtml).not.toContain("balance-ring-butler_ops")
+    expect(hiddenHtml).toContain("balance-ring-work")
+
+    const shownHtml = renderToStaticMarkup(<BalanceRings data={data} hideButlerOps={false} />)
+    expect(shownHtml).toContain("balance-ring-butler_ops")
+    expect(shownHtml).toContain("balance-ring-work")
+  })
 })

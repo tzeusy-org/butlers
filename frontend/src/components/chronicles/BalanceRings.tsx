@@ -29,6 +29,8 @@ export interface BalanceRingsProps {
   isLoading?: boolean;
   isError?: boolean;
   onRetry?: () => void;
+  /** When true, hide the automated butler_ops ring from the human balance view. */
+  hideButlerOps?: boolean;
 }
 
 const RING_RADIUS = 18;
@@ -125,7 +127,13 @@ function Ring({
   );
 }
 
-export function BalanceRings({ data, isLoading, isError, onRetry }: BalanceRingsProps) {
+export function BalanceRings({
+  data,
+  isLoading,
+  isError,
+  onRetry,
+  hideButlerOps = false,
+}: BalanceRingsProps) {
   if (isLoading) {
     return (
       <div
@@ -173,6 +181,7 @@ export function BalanceRings({ data, isLoading, isError, onRetry }: BalanceRings
   // context (a genuine zero-with-baseline lane is meaningful; a zero-with-no-
   // baseline lane is just noise).
   const rings = [...data.lanes]
+    .filter((l) => (!hideButlerOps || l.lane !== "butler_ops"))
     .filter((l) => l.seconds > 0 || (l.baseline_seconds ?? 0) > 0 || l.unavailable)
     .sort((a, b) => laneConfig(a.lane).sortOrder - laneConfig(b.lane).sortOrder);
 

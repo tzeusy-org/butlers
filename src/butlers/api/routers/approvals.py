@@ -831,7 +831,11 @@ def _pending_action_to_detail(
         call_preview=(
             None
             if external_review is not None or is_entity_merge_tool(action.tool_name)
-            else dashboard_call_preview(action.tool_name, action.tool_args)
+            else dashboard_call_preview(
+                action.tool_name,
+                action.tool_args,
+                resolved_recipient=target_contact.name if target_contact is not None else None,
+            )
         ),
         rule_eligible=per_event_rule_refusal(action.tool_name) is None,
         external_proposal_review=external_review,
