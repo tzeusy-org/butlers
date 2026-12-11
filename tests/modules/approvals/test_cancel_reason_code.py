@@ -24,9 +24,7 @@ import pytest
 from butlers.core.approval_delivery_worker import SAFE_REASON_CODES
 from butlers.core.approvals_policy import get_approvals_policy_quiet_hours
 from butlers.modules.approvals import delivery_lifecycle
-from butlers.modules.approvals.delivery_lifecycle import transition_pending_action
 from butlers.modules.approvals.delivery_recovery import ApprovalDeliveryRepository
-from butlers.modules.approvals.goal_park import cancel_goal_effects
 from butlers.modules.approvals.models import ActionStatus
 from butlers.modules.approvals.park import approval_push_deliver_at, park_pending_action
 
@@ -117,33 +115,6 @@ async def _fence_reasons(pool, action_id: uuid.UUID) -> set[str | None]:
         action_id,
     )
     return {row["last_reason_code"] for row in rows}
-
-
-@_pg
-@pytest.mark.integration
-@pytest.mark.asyncio(loop_scope="session")
-async def test_stop_fences_the_prompt_as_cancelled_and_rejection_is_unchanged(approvals_pool):
-    goal_id = uuid.uuid4()
-    cancelled = await _park(approvals_pool, goal_id)
-    rejected = await _park(approvals_pool)
-    assert await _fence_reasons(approvals_pool, cancelled) == {None}  # an open prompt
-
-    assert await cancel_goal_effects(approvals_pool, goal_id, [cancelled]) == [cancelled]
-    await transition_pending_action(
-        approvals_pool,
-        action_id=rejected,
-        target_status=ActionStatus.REJECTED,
-        decided_by="owner",
-        event_actor="owner",
-        event_reason="owner rejected",
-    )
-
-    assert await _fence_reasons(approvals_pool, cancelled) == {"action_cancelled"}
-    assert await _fence_reasons(approvals_pool, rejected) == {"action_rejected"}
-    events = await approvals_pool.fetch(
-        "SELECT event_type FROM approval_events WHERE action_id = $1", cancelled
-    )
-    assert "action_cancelled" in {row["event_type"] for row in events}
 
 
 @_pg

@@ -8,6 +8,7 @@ import asyncio
 import importlib.util
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import uuid4
 
 import asyncpg
@@ -20,13 +21,16 @@ from sqlalchemy.exc import DBAPIError
 
 from butlers.core.catalog_publication import CatalogPublisher
 from butlers.core.catalog_reader import DOMAINS, PublishedCatalogProvider
-from butlers.core.goal_admission import EvidenceRefused, GoalAdmission, SourceRef
+from butlers.core.goal_admission import EvidenceRefused
 from butlers.db import register_jsonb_codec
-from butlers.testing.migration import create_migrated_test_db, migration_db_name
+from butlers.testing.migration import (
+    _bootstrap_migration_prerequisites,
+    create_migrated_test_db,
+    migration_bootstrap_db_url,
+    migration_db_name,
+)
 from tests.contracts.test_catalog_publication import registered_catalog
 from tests.polling import poll_until
-from tests.switchboard.goal_admission_fixtures import Sources, limits
-from tests.switchboard.goal_ledger_fixtures import configure
 
 pytestmark = pytest.mark.integration
 
@@ -84,47 +88,18 @@ async def publish_all(url):
     return identities
 
 
-async def test_migrated_complete_fleet_actual_goal_admission_and_reader(publication_url, fleet):
-    await publish_all(publication_url)
-    await configure(fleet, limits())
-    async with runtime_pool(publication_url, "switchboard") as pool:
-        result = await GoalAdmission(pool, Sources()).admit_submission(
-            SourceRef("message", str(uuid4())),
-            uuid4(),
-        )
-        assert result.result == "admitted"
-        # Separate actual owner acquisition observes committed goal and digest.
-        stored = await fleet.fetchrow(
-            "SELECT catalog_digest,ceiling FROM switchboard.goals WHERE id=$1",
-            result.goal_id,
-        )
-        assert stored["catalog_digest"] and any(
-            grant["capability"] == "health__lookup" for grant in stored["ceiling"]
-        )
-        async with pool.acquire() as connection, connection.transaction():
-            snapshot = await PublishedCatalogProvider().snapshot(connection)
-            assert stored["catalog_digest"] == snapshot.digest
-            health = snapshot.registration("health")
-            assert (
-                await PublishedCatalogProvider().require_registration(
-                    connection,
-                    domain="health",
-                    revision_id=health.revision_id,
-                    generation_digest=health.catalog.generation_digest,
-                )
-                == health
-            )
-
-
 async def test_real_roles_bootstrap_immutability_and_bad_publisher(
     publication_url,
     fleet,
     postgres_container,
 ):
-    from tests.migrations.test_goal_ledger_migration import bootstrap_again
-
+    parsed = urlparse(publication_url)
     # Bootstrap deliberately regrants public DML; non-owner runtime RLS must still fence.
-    await asyncio.to_thread(bootstrap_again, postgres_container, publication_url)
+    await asyncio.to_thread(
+        _bootstrap_migration_prerequisites,
+        migration_bootstrap_db_url(postgres_container, parsed.path[1:]),
+        parsed.username,
+    )
     await publish_all(publication_url)
     # Ordinary database-owner maintenance is not a runtime authority. Creator
     # changes during managed re-upgrade must not change this stable ownership.
@@ -140,12 +115,9 @@ async def test_real_roles_bootstrap_immutability_and_bad_publisher(
         r["database_owned"] and r["relrowsecurity"] and not r["relforcerowsecurity"]
         for r in posture
     )
-    from tests.migrations.test_goal_ledger_migration import (
-        BOOTSTRAP_RUNTIME_ROLES,
-        OPTIONAL_BOOTSTRAP_ROLES,
-    )
+    from butlers.db_authority.roles import runtime_roles
 
-    for role in sorted(BOOTSTRAP_RUNTIME_ROLES | OPTIONAL_BOOTSTRAP_ROLES):
+    for role in sorted({*runtime_roles(), "butler_calendar_rw"}):
         privileges = await fleet.fetchrow(
             "SELECT rolsuper,rolbypassrls,pg_has_role(r.oid,d.datdba,'MEMBER') AS owner_member "
             "FROM pg_roles r CROSS JOIN pg_database d "
