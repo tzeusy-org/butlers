@@ -1531,7 +1531,6 @@ BEGIN
         'butler_home_rw',
         'butler_lifestyle_rw',
         'butler_messenger_rw',
-        'butler_qa_rw',
         'butler_relationship_rw',
         'butler_switchboard_rw',
         'butler_travel_rw',
@@ -2946,7 +2945,6 @@ BEGIN
         'butler_home_rw',
         'butler_lifestyle_rw',
         'butler_messenger_rw',
-        'butler_qa_rw',
         'butler_relationship_rw',
         'butler_switchboard_rw',
         'butler_travel_rw',
@@ -4902,7 +4900,7 @@ BEGIN
         IF v_active_role = ANY (ARRAY[
             'butler_chronicler_rw', 'butler_concierge_rw', 'butler_education_rw',
             'butler_finance_rw', 'butler_general_rw', 'butler_health_rw', 'butler_home_rw',
-            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_qa_rw', 'butler_relationship_rw',
+            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_relationship_rw',
             'butler_switchboard_rw', 'butler_travel_rw'
         ]) AND COALESCE(
             current_setting('butlers.runtime_attention_producer_abi', true), ''
@@ -4990,7 +4988,7 @@ BEGIN
         IF COALESCE(current_setting('role', true), '') <> ALL (ARRAY[
             'butler_chronicler_rw', 'butler_concierge_rw', 'butler_education_rw',
             'butler_finance_rw', 'butler_general_rw', 'butler_health_rw', 'butler_home_rw',
-            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_qa_rw', 'butler_relationship_rw',
+            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_relationship_rw',
             'butler_switchboard_rw', 'butler_travel_rw'
         ]) THEN
             RAISE EXCEPTION 'runtime-attention producer requires an active canonical SET ROLE'
@@ -5474,7 +5472,7 @@ BEGIN
               'runtime_attention_outbox_owner',
               'butler_chronicler_rw', 'butler_concierge_rw', 'butler_education_rw',
               'butler_finance_rw', 'butler_general_rw', 'butler_health_rw', 'butler_home_rw',
-              'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_qa_rw',
+              'butler_lifestyle_rw', 'butler_messenger_rw',
               'butler_relationship_rw', 'butler_switchboard_rw', 'butler_travel_rw'
           ]::name[])
     LOOP
@@ -5525,7 +5523,6 @@ BEGIN
         'butler_home_rw',
         'butler_lifestyle_rw',
         'butler_messenger_rw',
-        'butler_qa_rw',
         'butler_relationship_rw',
         'butler_switchboard_rw',
         'butler_travel_rw',
@@ -5567,7 +5564,6 @@ BEGIN
         'butler_home_rw',
         'butler_lifestyle_rw',
         'butler_messenger_rw',
-        'butler_qa_rw',
         'butler_relationship_rw',
         'butler_switchboard_rw',
         'butler_travel_rw'
@@ -5637,7 +5633,7 @@ BEGIN
         FOREACH v_runtime_role IN ARRAY ARRAY[
             'butler_chronicler_rw', 'butler_concierge_rw', 'butler_education_rw',
             'butler_finance_rw', 'butler_general_rw', 'butler_health_rw', 'butler_home_rw',
-            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_qa_rw', 'butler_relationship_rw',
+            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_relationship_rw',
             'butler_switchboard_rw', 'butler_travel_rw',
             'connector_writer'
         ]::name[] LOOP
@@ -6101,7 +6097,7 @@ BEGIN
         IF COALESCE(current_setting('role', true), '') <> ALL (ARRAY[
             'butler_chronicler_rw', 'butler_concierge_rw', 'butler_education_rw',
             'butler_finance_rw', 'butler_general_rw', 'butler_health_rw', 'butler_home_rw',
-            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_qa_rw', 'butler_relationship_rw',
+            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_relationship_rw',
             'butler_switchboard_rw', 'butler_travel_rw'
         ]) THEN
             RAISE EXCEPTION 'runtime-attention producer requires an active canonical SET ROLE'
@@ -6207,7 +6203,7 @@ BEGIN
         IF COALESCE(current_setting('role', true), '') <> ALL (ARRAY[
             'butler_chronicler_rw', 'butler_concierge_rw', 'butler_education_rw',
             'butler_finance_rw', 'butler_general_rw', 'butler_health_rw', 'butler_home_rw',
-            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_qa_rw', 'butler_relationship_rw',
+            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_relationship_rw',
             'butler_switchboard_rw', 'butler_travel_rw'
         ]) THEN
             RAISE EXCEPTION 'runtime-attention producer requires an active canonical SET ROLE'
@@ -6335,7 +6331,7 @@ BEGIN
         IF COALESCE(current_setting('role', true), '') <> ALL (ARRAY[
             'butler_chronicler_rw', 'butler_concierge_rw', 'butler_education_rw',
             'butler_finance_rw', 'butler_general_rw', 'butler_health_rw', 'butler_home_rw',
-            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_qa_rw', 'butler_relationship_rw',
+            'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_relationship_rw',
             'butler_switchboard_rw', 'butler_travel_rw'
         ]) THEN
             RAISE EXCEPTION 'runtime-attention producer requires an active canonical SET ROLE'
@@ -6823,7 +6819,7 @@ BEGIN
  FOR n IN SELECT rolname FROM pg_roles WHERE rolname=r OR rolname IN(
   'butler_chronicler_rw','butler_concierge_rw','butler_education_rw','butler_finance_rw',
   'butler_general_rw','butler_health_rw','butler_home_rw','butler_lifestyle_rw',
-  'butler_messenger_rw','butler_qa_rw','butler_relationship_rw','butler_switchboard_rw',
+  'butler_messenger_rw','butler_relationship_rw','butler_switchboard_rw',
   'butler_travel_rw','butler_calendar_rw') LOOP
   EXECUTE format('GRANT USAGE ON SCHEMA dashboard_attention TO %I',n);
   EXECUTE format('REVOKE ALL ON dashboard_attention.tickets,dashboard_attention.stamps,dashboard_attention.final_claims,public.break_through_clauses FROM %I',n);
@@ -7527,7 +7523,7 @@ BEGIN
  FOR grantee IN SELECT rolname FROM pg_roles WHERE rolname=migration_name OR rolname IN(
   'butler_chronicler_rw','butler_concierge_rw','butler_education_rw','butler_finance_rw',
   'butler_general_rw','butler_health_rw','butler_home_rw','butler_lifestyle_rw',
-  'butler_messenger_rw','butler_qa_rw','butler_relationship_rw','butler_switchboard_rw',
+  'butler_messenger_rw','butler_relationship_rw','butler_switchboard_rw',
   'butler_travel_rw','butler_calendar_rw') LOOP
   EXECUTE format('GRANT USAGE ON SCHEMA dashboard_stepup TO %I',grantee);
   EXECUTE format('REVOKE ALL ON TABLE dashboard_stepup.bindings FROM %I',grantee);
@@ -8340,7 +8336,7 @@ BEGIN
     FOREACH v_role IN ARRAY ARRAY[
         'butler_chronicler_rw', 'butler_concierge_rw', 'butler_education_rw',
         'butler_finance_rw', 'butler_general_rw', 'butler_health_rw', 'butler_home_rw',
-        'butler_lifestyle_rw', 'butler_messenger_rw', 'butler_qa_rw',
+        'butler_lifestyle_rw', 'butler_messenger_rw',
         'butler_relationship_rw', 'butler_switchboard_rw', 'butler_travel_rw'
     ] LOOP
         IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = v_role) THEN

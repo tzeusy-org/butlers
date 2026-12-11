@@ -120,7 +120,6 @@ def _seed(*, items=(), failed=(), statuses=()):
         "_fetch_board_state": ([], list(statuses), "board" in failed),
         "_fetch_approvals_state": (0, "approvals" in failed),
         "_fetch_notifications_state": (0, "notifications" in failed),
-        "_fetch_qa_state": (None, "qa" in failed),
     }
     for name, result in sources.items():
         stack.enter_context(patch(f"{BRIEFING}.{name}", new=AsyncMock(return_value=result)))
@@ -276,7 +275,7 @@ async def test_household_glance_carries_no_names_health_or_amounts(harness):
     ("items", "failed", "expected"),
     [
         ([_item("high", "runtime", "x is offline")], (), "urgent"),
-        ([_item("medium", "approval", "1 pending approval")], ("qa",), "mild"),
+        ([_item("medium", "approval", "1 pending approval")], ("notifications",), "mild"),
         ([], ("board",), "degraded"),
         ([], (), "quiet"),
     ],

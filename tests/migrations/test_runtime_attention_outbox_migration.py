@@ -2855,9 +2855,16 @@ def test_condition_producer_appends_one_safe_episode_per_condition_even_after_re
     from butlers.core.fleet_conditions import (
         FLEET_FINGERPRINT,
         FLEET_SOURCE,
-        QA_PATROL_OVERDUE_FINGERPRINT,
-        QA_PATROL_SOURCE,
-        QA_PATROL_STOPPED_FINGERPRINT,
+        IDENTITY_VERSION,
+    )
+    from butlers.core.infra_conditions import compute_fingerprint
+
+    qa_patrol_source = "qa_patrol_assurance"
+    qa_patrol_overdue_fingerprint = compute_fingerprint(
+        qa_patrol_source, IDENTITY_VERSION, {"condition": "patrol_overdue"}
+    )
+    qa_patrol_stopped_fingerprint = compute_fingerprint(
+        qa_patrol_source, IDENTITY_VERSION, {"condition": "patrol_stopped_by_policy"}
     )
 
     db_url, bootstrap_url = _fresh_condition_database(postgres_container)
@@ -2872,10 +2879,10 @@ def test_condition_producer_appends_one_safe_episode_per_condition_even_after_re
         try:
             fleet = await _insert_condition(admin, FLEET_SOURCE, FLEET_FINGERPRINT)
             qa = await _insert_condition(
-                admin, QA_PATROL_SOURCE, QA_PATROL_OVERDUE_FINGERPRINT, age=timedelta(0)
+                admin, qa_patrol_source, qa_patrol_overdue_fingerprint, age=timedelta(0)
             )
             stopped = await _insert_condition(
-                admin, QA_PATROL_SOURCE, QA_PATROL_STOPPED_FINGERPRINT
+                admin, qa_patrol_source, qa_patrol_stopped_fingerprint
             )
             resolved = await _insert_condition(
                 admin, FLEET_SOURCE, FLEET_FINGERPRINT, state="resolved", episode=2
@@ -3052,8 +3059,13 @@ def test_condition_attention_survives_bootstrap_replay_and_rollback_keeps_eviden
     from butlers.core.fleet_conditions import (
         FLEET_FINGERPRINT,
         FLEET_SOURCE,
-        QA_PATROL_OVERDUE_FINGERPRINT,
-        QA_PATROL_SOURCE,
+        IDENTITY_VERSION,
+    )
+    from butlers.core.infra_conditions import compute_fingerprint
+
+    qa_patrol_source = "qa_patrol_assurance"
+    qa_patrol_overdue_fingerprint = compute_fingerprint(
+        qa_patrol_source, IDENTITY_VERSION, {"condition": "patrol_overdue"}
     )
 
     db_url, bootstrap_url = _fresh_condition_database(postgres_container)
@@ -3239,7 +3251,7 @@ def test_condition_attention_survives_bootstrap_replay_and_rollback_keeps_eviden
             await admin.execute("SELECT public.runtime_attention_deactivate_condition_v4()")
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
                 await pool.execute("SELECT public.runtime_attention_deactivate_condition_v4()")
-            qa = await _insert_condition(admin, QA_PATROL_SOURCE, QA_PATROL_OVERDUE_FINGERPRINT)
+            qa = await _insert_condition(admin, qa_patrol_source, qa_patrol_overdue_fingerprint)
             assert await append(pool, qa) is None
             assert await append(pool, fleet) is None
             assert await admin.fetchval(_CONDITION_OUTBOX_COUNT) == 1

@@ -33,7 +33,17 @@ def upgrade() -> None:
         LEFT JOIN {quoted_schema}.butler_registry_control_plane AS c USING (name)
     """)
     op.execute(f"REVOKE ALL ON {_VIEW} FROM PUBLIC")
-    op.execute(f"GRANT SELECT ON {_VIEW} TO butler_qa_rw")
+    op.execute(
+        f"""
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'butler_qa_rw') THEN
+                GRANT SELECT ON {_VIEW} TO butler_qa_rw;
+            END IF;
+        END
+        $$;
+        """
+    )
 
 
 def downgrade() -> None:

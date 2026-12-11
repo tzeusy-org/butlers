@@ -744,29 +744,23 @@ async def test_delivery_logs_carry_typed_outcomes_and_no_secrets(
 # ---------------------------------------------------------------------------
 
 
-async def _seed_due_condition(pool: asyncpg.Pool, *, qa: bool = False) -> uuid.UUID:
+async def _seed_due_condition(pool: asyncpg.Pool, *, episode: int = 1) -> uuid.UUID:
     """Open one paging condition already past the producer's attention grace."""
     from butlers.core.fleet_conditions import (
         FLEET_FINGERPRINT,
         FLEET_SOURCE,
-        QA_PATROL_OVERDUE_FINGERPRINT,
-        QA_PATROL_SOURCE,
     )
 
-    source, fingerprint = (
-        (QA_PATROL_SOURCE, QA_PATROL_OVERDUE_FINGERPRINT)
-        if qa
-        else (FLEET_SOURCE, FLEET_FINGERPRINT)
-    )
     return await pool.fetchval(
         """
         INSERT INTO public.infra_conditions (
             source, fingerprint, episode, first_detected_at, summary
-        ) VALUES ($1, $2, 1, now() - interval '6 minutes', 'general: 127.0.0.1:41101 refused')
+        ) VALUES ($1, $2, $3, now() - interval '6 minutes', 'general: 127.0.0.1:41101 refused')
         RETURNING id
         """,
-        source,
-        fingerprint,
+        FLEET_SOURCE,
+        FLEET_FINGERPRINT,
+        episode,
     )
 
 
@@ -797,9 +791,8 @@ async def test_condition_episodes_deliver_fixed_copy_once(migrated_core_postgres
 
     async with migrated_core_postgres_pool(min_pool_size=3, max_pool_size=6) as pool:
         fleet = await _seed_due_condition(pool)
-        qa = await _seed_due_condition(pool, qa=True)
         episodes = await _controller_append(pool)
-        assert len(set(episodes)) == 2 and None not in episodes
+        assert len(set(episodes)) == 1 and None not in episodes
 
         messages: list[str] = []
 
@@ -809,19 +802,16 @@ async def test_condition_episodes_deliver_fixed_copy_once(migrated_core_postgres
 
         repository = RuntimeAttentionOutbox(pool, instance_id="worker-a")
         cycle = await _worker(repository, transport).run_once()
-        assert cycle.delivered == 2
-        assert sorted(messages) == [
+        assert cycle.delivered == 1
+        assert messages == [
             "Runtime attention: butler fleet control is unhealthy; expected daemons are not "
             f"receiver-ready. Open {_DASHBOARD}/system to review.",
-            "Runtime attention: no qualifying QA patrol has completed within its expected "
-            f"window. Open {_DASHBOARD}/system to review.",
         ]
         for leaked in ("general", "127.0.0.1", "refused"):
             assert not any(leaked in message for message in messages)
 
         statuses = await _condition_statuses(pool)
         assert statuses[fleet] == ("sent", None)
-        assert statuses[qa] == ("sent", None)
 
         # Every later controller pass returns the same episodes; nothing re-pages.
         assert sorted(await _controller_append(pool)) == sorted(episodes)
@@ -873,19 +863,20 @@ async def test_condition_delivery_outcomes_stay_distinct_without_resend(
 
         # A proven pre-send failure alone follows the bounded backoff, then fails
         # terminally without minting another episode.
-        qa = await _seed_due_condition(pool, qa=True)
-        episodes = await _controller_append(pool)
-        qa_episode = next(e for e in episodes if e != fleet_episode)
+        await _resolve_condition(pool, fleet)
+        fleet_next = await _seed_due_condition(pool, episode=2)
+        [next_episode] = await _controller_append(pool)
+        assert next_episode != fleet_episode
         unavailable = _Spy(RECIPIENT_UNAVAILABLE)
         sleeps: list[float] = []
         await _worker(repo_b, unavailable, sleeps).run_once()
-        assert unavailable.calls == [qa_episode] * MAX_TRANSPORT_ATTEMPTS
+        assert unavailable.calls == [next_episode] * MAX_TRANSPORT_ATTEMPTS
         assert sleeps == list(RETRY_BACKOFF_SECONDS)
-        assert (await _condition_statuses(pool))[qa] == (
+        assert (await _condition_statuses(pool))[fleet_next] == (
             "failed",
             "Recipient unavailable before delivery",
         )
-        assert sorted(await _controller_append(pool)) == sorted([fleet_episode, qa_episode])
+        assert await _controller_append(pool) == [next_episode]
         assert (
             await pool.fetchval(
                 "SELECT count(*) FROM public.observe_runtime_attention_conditions()"

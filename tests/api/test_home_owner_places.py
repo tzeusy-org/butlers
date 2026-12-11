@@ -18,6 +18,7 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+from sqlalchemy import create_engine
 
 from butlers.api import dashboard_audit_middleware
 from butlers.api.app import create_app
@@ -26,9 +27,34 @@ from butlers.api.deps import get_db_optional
 from butlers.db import register_jsonb_codec
 from butlers.owner_places import load_active_owner_places
 from butlers.testing.db_manager import db_manager
-from butlers.testing.migration import create_migrated_test_db, migration_db_name
+from butlers.testing.migration import (
+    create_migrated_test_db,
+    init_db_sql_for_dbapi,
+    migration_bootstrap_db_url,
+    migration_db_name,
+)
 from tests.api.auth_helpers import _DomainOwnerState, create_authenticated_domain_app
-from tests.migrations.test_qa_publication_operations_migration import _bootstrap_rerun
+
+
+def _bootstrap_rerun(postgres_container, db_name: str, migration_user: str) -> None:
+    engine = create_engine(
+        migration_bootstrap_db_url(postgres_container, db_name), isolation_level="AUTOCOMMIT"
+    )
+    source = init_db_sql_for_dbapi()
+    try:
+        raw = engine.raw_connection()
+        try:
+            raw.autocommit = True
+            with raw.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('butlers.connecting_user', %s, false)", (migration_user,)
+                )
+                cursor.execute(source)
+        finally:
+            raw.close()
+    finally:
+        engine.dispose()
+
 
 _DOCKER_AVAILABLE = shutil.which("docker") is not None
 _ROUTE = "/api/home/places"

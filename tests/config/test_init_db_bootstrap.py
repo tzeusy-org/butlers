@@ -29,7 +29,6 @@ _NORMAL_RUNTIME_ROLES = (
     "butler_home_rw",
     "butler_lifestyle_rw",
     "butler_messenger_rw",
-    "butler_qa_rw",
     "butler_relationship_rw",
     "butler_switchboard_rw",
     "butler_travel_rw",
@@ -314,18 +313,18 @@ def test_init_db_bootstrap_grants_relationship_read_access_to_switchboard_messag
     assert row["inbox_select"] is False
 
 
-def test_init_db_bootstrap_repairs_membership_set_option_for_qa(postgres_container):
-    """bootstrap repairs stale role membership so SET ROLE succeeds for QA."""
+def test_init_db_bootstrap_repairs_membership_set_option_for_runtime_role(postgres_container):
+    """bootstrap repairs stale role membership so SET ROLE succeeds for a runtime role."""
     host, port, admin_user, admin_password = _admin_params(postgres_container)
     admin_url = f"postgresql://{admin_user}:{admin_password}@{host}:{port}/postgres"
     engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as conn:
             conn.execute(text("DROP DATABASE IF EXISTS butlers"))
-            conn.execute(text("DROP ROLE IF EXISTS butler_qa_rw"))
+            conn.execute(text("DROP ROLE IF EXISTS butler_health_rw"))
             conn.execute(text("DROP ROLE IF EXISTS butlers"))
             conn.execute(text("CREATE ROLE butlers LOGIN PASSWORD 'butlers'"))
-            conn.execute(text("CREATE ROLE butler_qa_rw LOGIN"))
+            conn.execute(text("CREATE ROLE butler_health_rw LOGIN"))
             conn.execute(text("CREATE DATABASE butlers OWNER butlers"))
     finally:
         engine.dispose()
@@ -334,9 +333,9 @@ def test_init_db_bootstrap_repairs_membership_set_option_for_qa(postgres_contain
     engine = create_engine(broken_membership_url, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as conn:
-            conn.execute(text("GRANT butler_qa_rw TO butlers WITH ADMIN TRUE"))
-            conn.execute(text("GRANT butler_qa_rw TO butlers WITH INHERIT FALSE"))
-            conn.execute(text("GRANT butler_qa_rw TO butlers WITH SET FALSE"))
+            conn.execute(text("GRANT butler_health_rw TO butlers WITH ADMIN TRUE"))
+            conn.execute(text("GRANT butler_health_rw TO butlers WITH INHERIT FALSE"))
+            conn.execute(text("GRANT butler_health_rw TO butlers WITH SET FALSE"))
     finally:
         engine.dispose()
 
@@ -363,7 +362,7 @@ def test_init_db_bootstrap_repairs_membership_set_option_for_qa(postgres_contain
                         "FROM pg_auth_members am "
                         "JOIN pg_roles role_r ON role_r.oid = am.roleid "
                         "JOIN pg_roles member_r ON member_r.oid = am.member "
-                        "WHERE role_r.rolname = 'butler_qa_rw' "
+                        "WHERE role_r.rolname = 'butler_health_rw' "
                         "  AND member_r.rolname = 'butlers' "
                         "  AND am.set_option IS TRUE"
                     )
@@ -371,7 +370,7 @@ def test_init_db_bootstrap_repairs_membership_set_option_for_qa(postgres_contain
                 .mappings()
                 .one()
             )
-            conn.execute(text('SET ROLE "butler_qa_rw"'))
+            conn.execute(text('SET ROLE "butler_health_rw"'))
             current_user = conn.execute(text("SELECT current_user")).scalar_one()
             conn.execute(text("RESET ROLE"))
     finally:
@@ -379,7 +378,7 @@ def test_init_db_bootstrap_repairs_membership_set_option_for_qa(postgres_contain
 
     assert row["inherit_option"] is True
     assert row["set_option"] is True
-    assert current_user == "butler_qa_rw"
+    assert current_user == "butler_health_rw"
 
 
 def test_init_db_bootstrap_normalizes_existing_normal_role_privileges(postgres_container):

@@ -1708,11 +1708,12 @@ def test_current_schema_event_chains_widen_core013_status_without_rewriting(post
         engine.dispose()
 
 
-def test_current_schema_event_chains_qa_role_tick_and_foreign_write_refusal(postgres_container):
-    """Real QA policy reads and scheduler tick work without granting foreign writes."""
+def test_current_schema_event_chains_runtime_role_tick_and_foreign_write_refusal(
+    postgres_container,
+):
+    """Runtime-role scheduler ticks work without granting cross-schema writes."""
     import asyncpg
 
-    from butlers.core.scheduler.claim import QaSchedulePolicy, read_qa_schedule_policy
     from butlers.core.scheduler.dispatch import tick
     from butlers.db import register_jsonb_codec
 
@@ -1721,7 +1722,7 @@ def test_current_schema_event_chains_qa_role_tick_and_foreign_write_refusal(post
         postgres_container,
         db_name,
         chains=["core", "switchboard"],
-        schemas={"core": "qa", "switchboard": "switchboard"},
+        schemas={"core": "health", "switchboard": "switchboard"},
     )
     _replay_init_db(postgres_container, db_name, db_url)
     engine = create_engine(db_url)
@@ -1730,58 +1731,57 @@ def test_current_schema_event_chains_qa_role_tick_and_foreign_write_refusal(post
             conn.execute(
                 text("""
                 INSERT INTO switchboard.butler_registry (name, endpoint_url)
-                VALUES ('qa', 'http://qa:41100/mcp') ON CONFLICT (name) DO NOTHING
+                VALUES ('health', 'http://health:41102/mcp') ON CONFLICT (name) DO NOTHING
             """)
             )
             conn.execute(
                 text("""
                 UPDATE switchboard.butler_registry_control_plane
-                SET policy_state = 'active', policy_provenance = 'operator' WHERE name = 'qa'
+                SET policy_state = 'active', policy_provenance = 'operator' WHERE name = 'health'
             """)
             )
-        for role, destination in (("butler_general_rw", "qa"), ("butler_qa_rw", "general")):
+        for role, destination in (("butler_general_rw", "health"), ("butler_health_rw", "general")):
             with pytest.raises(ProgrammingError) as error:
                 _execute_as_role(
                     db_url,
                     role,
                     f"INSERT INTO {destination}.event_chains "
                     "(name, trigger_type, actions, butler_name) "
-                    "VALUES ('forbidden', 'deadline_passed', '[]'::jsonb, 'qa')",
+                    "VALUES ('forbidden', 'deadline_passed', '[]'::jsonb, 'health')",
                 )
             assert error.value.orig.pgcode == "42501"
 
-        async def exercise_qa():
-            async def as_qa_role(conn):
-                await conn.execute('SET ROLE "butler_qa_rw"')
+        async def exercise_health():
+            async def as_health_role(conn):
+                await conn.execute('SET ROLE "butler_health_rw"')
 
             pool = await asyncpg.create_pool(
                 db_url,
                 min_size=1,
                 max_size=1,
                 init=register_jsonb_codec,
-                setup=as_qa_role,
-                server_settings={"search_path": "qa,public"},
+                setup=as_health_role,
+                server_settings={"search_path": "health,public"},
             )
             try:
-                assert await read_qa_schedule_policy(pool) is QaSchedulePolicy.ALLOW
                 await pool.execute("""
                     INSERT INTO event_chains (name, trigger_type, actions, butler_name)
-                    VALUES ('historical-calendar', 'calendar_event_end', '[]'::jsonb, 'qa')
+                    VALUES ('historical-calendar', 'calendar_event_end', '[]'::jsonb, 'health')
                 """)
-                before = _event_chains_history(db_url, "qa")
+                before = _event_chains_history(db_url, "health")
 
                 async def no_dispatch(**kwargs):
                     raise AssertionError("historical calendar chain must remain inert")
 
-                assert await tick(pool, no_dispatch, butler_name="qa") == 0
-                assert _event_chains_history(db_url, "qa") == before
+                assert await tick(pool, no_dispatch, butler_name="health") == 0
+                assert _event_chains_history(db_url, "health") == before
                 assert await pool.fetchval("SELECT count(*) FROM event_chains") == 1
                 await pool.execute("DELETE FROM event_chains WHERE name = 'historical-calendar'")
-                assert _event_chains_history(db_url, "qa") == []
+                assert _event_chains_history(db_url, "health") == []
             finally:
                 await pool.close()
 
-        asyncio.run(exercise_qa())
+        asyncio.run(exercise_health())
     finally:
         engine.dispose()
 

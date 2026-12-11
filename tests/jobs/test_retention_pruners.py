@@ -365,7 +365,6 @@ class TestRetentionJobRegistry:
             "home",
             "lifestyle",
             "switchboard",
-            "qa",
         }
         for butler in butlers_with_session_tables:
             jobs = registry.get(butler, {})

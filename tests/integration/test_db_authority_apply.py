@@ -80,17 +80,12 @@ def test_apply_after_replay_restores_the_fresh_migrated_state(postgres_container
             changes = apply_public_grants(conn)
         with engine.connect() as conn:
             columns_after = column_acls(conn)
-            prune_ok = conn.exec_driver_sql(
-                "SELECT has_column_privilege('butler_qa_rw', 'public.qa_publication_exports',"
-                " 'pruned_at', 'UPDATE')"
-            ).scalar()
     finally:
         engine.dispose()
 
     # Column grants live outside the manifest; a table-level REVOKE drops them unless apply
-    # restores them (QA export pruning updates pruned_at under a column-only grant).
+    # restores them.
     assert columns_after == columns_before
-    assert prune_ok, "butler_qa_rw lost UPDATE (pruned_at) on qa_publication_exports"
 
     # Definer-owned relations (the migration login is neither owner nor member) cannot be
     # revoked by this login; apply must list them as skipped rather than pretend.
