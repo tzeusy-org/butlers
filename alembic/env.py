@@ -13,7 +13,7 @@ import os
 import re
 from pathlib import Path
 
-from sqlalchemy import create_engine, pool
+from sqlalchemy import create_engine, pool, text
 
 from alembic import context
 from butlers.bootstrap_prerequisite import check_bootstrap_connection
@@ -170,9 +170,19 @@ def run_migrations_online() -> None:
         connection.rollback()
         if target_schema is not None:
             own_schema = _quote_ident(target_schema)
-            # Alembic ensures version_table before running revisions, so create
-            # the target schema first when running schema-scoped migrations.
-            connection.exec_driver_sql(f"CREATE SCHEMA IF NOT EXISTS {own_schema}")
+            # Only run CREATE SCHEMA when the target schema does not yet exist:
+            # PostgreSQL checks database-level CREATE privilege even for
+            # IF NOT EXISTS, which fails for least-privilege migrator roles on
+            # pre-provisioned schemas (e.g. CNPG / scripts/init-db.sql).
+            schema_exists = (
+                connection.execute(
+                    text("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = :schema)"),
+                    {"schema": target_schema},
+                ).scalar()
+                is True
+            )
+            if not schema_exists:
+                connection.exec_driver_sql(f"CREATE SCHEMA IF NOT EXISTS {own_schema}")
             connection.exec_driver_sql(f"SET search_path TO {own_schema}, public")
             # SQLAlchemy opens an implicit transaction for the preflight DDL/SET
             # above; commit it so Alembic controls the migration transaction.

@@ -618,3 +618,33 @@ def test_direct_online_environment_admits_before_ddl_and_offline_never_attests()
     ):
         runpy.run_path(str(env))
     admission.assert_not_called()
+
+
+def test_online_environment_skips_create_schema_when_schema_already_exists() -> None:
+    """Pre-provisioned schemas must not issue CREATE SCHEMA (least-privilege migrator)."""
+    import runpy
+
+    env = Path(__file__).resolve().parents[2] / "alembic" / "env.py"
+    context = MagicMock()
+    context.is_offline_mode.return_value = False
+    context.config.get_main_option.side_effect = lambda name: {
+        "sqlalchemy.url": "postgresql://unused",
+        "butlers.target_schema": "switchboard",
+        "version_table_schema": "switchboard",
+    }.get(name)
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    connection.execute.return_value.scalar.return_value = True
+    engine = MagicMock()
+    engine.connect.return_value = connection
+    executed_sql: list[str] = []
+    connection.exec_driver_sql.side_effect = executed_sql.append
+
+    with (
+        patch("alembic.context", context),
+        patch("sqlalchemy.create_engine", return_value=engine),
+        patch("butlers.bootstrap_prerequisite.check_bootstrap_connection"),
+    ):
+        runpy.run_path(str(env))
+
+    assert executed_sql == ['SET search_path TO "switchboard", public']
